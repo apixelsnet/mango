@@ -251,3 +251,10 @@ Not checked: a real authenticator app scanning the picture.
 - **Behind more than one proxy**: `MANGO_PROXY_HOPS` says how many stand in front (see the table above), so behind a CDN and a proxy of the owner's own, wrong passwords are counted by the address the CDN saw, not the CDN's own.
 
 Checked by unit tests (`two_step` covers tokens, `callers_are_told_apart_by_network` the hops) and on Linux against a running Mango.
+
+## Metrics, and the tray hears of new releases (2026-12-09)
+
+- `GET /api/metrics` gives the account's and the server's numbers in the Prometheus text format: titles, chapters and unread chapters in the library, downloaded chapters, the download queue and its failures, titles whose last update failed, when the update and the backup last ran, whether the last backup copy worked, the page cache's size, whether the extension host runs and how often it started. A session or an API token reads it (`Authorization: Bearer`), so a monitoring tool needs no password. Checked with `promtool check metrics`.
+- `mango newer` prints the newest release and its page when it is newer than the running one, from the release list Mango already keeps (Settings › About); nothing otherwise, and nothing with no database. It opens the database read-only.
+- The desktop shell asks it once Mango is up and every six hours, and on a newer release puts "Mango 1.x.y is out" at the top of the tray menu, which opens the release page, and in the icon's tooltip. Only `https` pages are opened.
+- Checked: `mango newer` on Linux in the container and on Windows, with and without a newer release. The shell was built for Windows and passed clippy; its tray was not run by hand.

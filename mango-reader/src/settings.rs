@@ -9,9 +9,10 @@ use serde_json::{Map, Value};
 const MAX_VALUE: usize = 64 * 1024;
 
 /// Keys kept in this table that are not the UI's: the solver and the proxy, with the
-/// proxy's password, and the header that signs notifications in. Only their own routes read
+/// proxy's password, the header that signs notifications in, and where backups are copied
+/// with its secret. Only their own routes read
 /// and write them, with their checks; `all` leaves them out and `put` refuses them.
-const RESERVED: [&str; 3] = [crate::host::Solver::KEY, crate::host::Proxy::KEY, crate::notify::HEADER];
+const RESERVED: [&str; 4] = [crate::host::Solver::KEY, crate::host::Proxy::KEY, crate::notify::HEADER, crate::offsite::KEY];
 
 pub fn all(conn: &Connection) -> Result<Map<String, Value>> {
     let mut stmt = conn.prepare("SELECT key, value FROM settings")?;
@@ -48,8 +49,8 @@ pub fn put(conn: &mut Connection, values: &Map<String, Value>) -> Result<()> {
 /// that name rows by their number here (the update category lists); and keys that are not
 /// the reader's alone to carry across. The update interval is one: a hosted plan may hold
 /// it to a minimum, which is checked where settings are changed, not in a backup.
-const NOT_BACKED_UP: [&str; 7] =
-    ["backup.lastRun", "updates.lastRun", "tracker.pending", "updates.categories", "updates.excluded", "downloads.paused", "updates.hours"];
+const NOT_BACKED_UP: [&str; 8] =
+    ["backup.lastRun", "backup.remoteLast", "updates.lastRun", "tracker.pending", "updates.categories", "updates.excluded", "downloads.paused", "updates.hours"];
 
 /// Where notifications go is left out of a backup and never taken from one: a file someone
 /// else made would otherwise send this account's notices to its maker.

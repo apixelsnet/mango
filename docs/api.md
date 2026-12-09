@@ -43,6 +43,7 @@ A test in `api.rs` checks that every route the server answers is listed here.
 | Route | What it does |
 |---|---|
 | `GET /api/health` | Answers when the server is up |
+| `GET /api/metrics` | The account's and the server's numbers in the Prometheus text format, for a monitoring tool; an API token works |
 | `GET /api/version` | This Mango's version, and the newest release when one was found |
 | `POST /api/version/check` | Asks the release list now |
 | `GET /api/settings` | The account's settings, as one object |
@@ -161,6 +162,9 @@ A test in `api.rs` checks that every route the server answers is listed here.
 | `POST /api/backups` | Makes one now |
 | `GET /api/backups/{name}` | One backup file |
 | `DELETE /api/backups/{name}` | Deletes one |
+| `GET /api/backups/remote` | Where backups are copied off the server (the secret is never sent back) and how the last copy went |
+| `PUT /api/backups/remote` | Sets it: `{kind: "webdav" \| "s3", url, bucket, region, prefix, user, secret}`, kept only once a test file could be written there; an empty `secret` keeps the one set; then the newest backup is sent |
+| `DELETE /api/backups/remote` | Stops copying; what was sent stays there |
 
 ## Trackers and notifications
 

@@ -26,6 +26,15 @@ const STATE_KEY: &str = "releases";
 const KEPT: usize = 10;
 const MAX_NOTES: usize = 8000;
 
+/// The newest release when it is newer than this Mango, with its page, from what the server
+/// last found: for `mango newer`, which the desktop shell's tray asks. Reads only.
+pub fn newer_in(conn: &rusqlite::Connection) -> Option<(String, String)> {
+    let text = db::state(conn, STATE_KEY).ok()??;
+    let last: Check = serde_json::from_str(&text).ok()?;
+    let latest = newest(&last.releases, VERSION)?;
+    (parse(&latest.version) > parse(VERSION)).then(|| (latest.version.clone(), latest.url.clone()))
+}
+
 /// "0.1.0 (1a2b3c4)", for the log and `mango version`.
 pub fn describe() -> String {
     if COMMIT.is_empty() {
@@ -343,5 +352,21 @@ mod tests {
         assert_eq!(newest(&releases, "0.2.0").unwrap().version, "0.10.0", "a pre-release is not offered to a release");
         assert_eq!(newest(&releases, "0.11.0-beta.1").unwrap().version, "0.11.0-rc.1");
         assert!(newest(&[], "0.2.0").is_none());
+    }
+
+    #[test]
+    fn the_tray_hears_only_of_a_newer_release() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE state (key TEXT PRIMARY KEY, value TEXT NOT NULL)").unwrap();
+        assert_eq!(newer_in(&conn), None, "nothing found yet");
+        let listed = |tag: &str| -> Vec<Listed> { serde_json::from_value(serde_json::json!([{ "tag_name": tag, "html_url": "https://example.local/r" }])).unwrap() };
+        let store = |releases: Vec<Release>| {
+            let text = serde_json::to_string(&Check { checked_at: Some(1), error: None, releases }).unwrap();
+            db::set_state(&conn, STATE_KEY, &text).unwrap();
+        };
+        store(tidy(listed("v999.0.0"), "linux-x86_64"));
+        assert_eq!(newer_in(&conn), Some(("999.0.0".to_owned(), "https://example.local/r".to_owned())));
+        store(tidy(listed(&format!("v{VERSION}")), "linux-x86_64"));
+        assert_eq!(newer_in(&conn), None, "the same version is not newer");
     }
 }

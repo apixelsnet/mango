@@ -159,6 +159,8 @@ pub fn router(state: Spaces) -> Router {
         .route("/export/files", get(export_files))
         .route("/export/files/size", get(files_size))
         .route("/backups", get(list_backups).post(make_backup))
+        .route("/metrics", get(metrics))
+        .route("/backups/remote", get(remote_backups).put(set_remote_backups).delete(forget_remote_backups))
         .route("/backups/{name}", get(backup_file).delete(remove_backup))
         .route("/trackers", get(list_trackers))
         .route("/trackers/{id}/authorize", post(authorize_tracker))
@@ -825,6 +827,7 @@ struct PageWanted {
 
 async fn page(Me(app): Me, Path((id, index)): Path<(i64, i64)>, Query(wanted): Query<PageWanted>) -> Result<Response> {
     let light = wanted.light.is_some_and(|value| matches!(value.as_str(), "1" | "true"));
+    app.images.reading(id, index, light);
     let image = if light { app.images.lighter_page(id, index).await? } else { app.images.page(id, index).await? };
     Ok(picture(image, FOREVER))
 }
@@ -1139,6 +1142,32 @@ async fn backup_file(Me(app): Me, Path(name): Path<String>) -> Result<Response> 
 
 async fn remove_backup(Me(app): Me, Path(name): Path<String>) -> Result<Json<Value>> {
     app.backups.delete(&name).await?;
+    Ok(done())
+}
+
+/// Where backups are copied off this server, without its secret, and how the last copy went.
+async fn remote_backups(Me(app): Me) -> Result<Json<Value>> {
+    Ok(Json(app.backups.offsite.shown().await?))
+}
+
+/// Sets where backups are copied, once a file could be written there; then sends the newest.
+async fn set_remote_backups(Me(app): Me, Json(place): Json<crate::offsite::Place>) -> Result<Json<Value>> {
+    app.backups.offsite.set(place).await?;
+    if !app.backups.list().await.is_empty() {
+        app.backups.make().await?;
+    }
+    Ok(Json(app.backups.offsite.shown().await?))
+}
+
+/// Numbers for a monitoring tool, in the Prometheus text format.
+async fn metrics(Me(app): Me) -> Result<Response> {
+    let text = crate::metrics::text(&app).await?;
+    Ok(([(header::CONTENT_TYPE, "text/plain; version=0.0.4; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], text).into_response())
+}
+
+/// Stops copying backups off this server. What was sent stays there.
+async fn forget_remote_backups(Me(app): Me) -> Result<Json<Value>> {
+    app.backups.offsite.forget().await?;
     Ok(done())
 }
 

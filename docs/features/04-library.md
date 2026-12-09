@@ -88,3 +88,11 @@ Code: `routes/Library.svelte`, `lib/router.svelte.ts`. Asked for in #47.
 - Before, the category belonged to the screen and went back to All each time it opened.
 
 Checked with the Playwright MCP against the mock API with a 600-title library in nested categories, scrolled through with the wheel: phone grid, three trips in a row by both Back buttons; desktop grid twice; list layout; 24 a page on page 3. The opened card came back within 1 px each time, with the category and page kept. A reload starts from All; an author link opens All with the search. The e2e suite has a 400-title case that fails without the fix.
+
+## Saved views and "Updated this week" (2026-12-09)
+
+Code: `routes/Library.svelte`.
+
+- **Updated this week** in the filters keeps the titles with a chapter out in the last seven days (`latestAt`).
+- **Save this view** names the filters, sort, search and category in use. Saved views show as chips under the filters; one opens them all at once, and the chip of the view in use is pressed. Each has its own Forget button. They are kept in the account's settings (`library.saved`), so they follow the account to other devices and into backups; the layout (grid or list) is not part of a view.
+- Checked by `e2e/views.spec.ts` (desktop, phone, Firefox), then in a browser against a server build with seven titles from a real source, one last updated three weeks before: the filter left it out, a view saved as "This week" was pressed, still there after a reload, opened the same six titles, and was in `library.saved`. No sideways scroll at phone width.

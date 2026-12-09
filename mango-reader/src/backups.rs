@@ -8,7 +8,9 @@
 use crate::{
     db::{now, Db},
     error::{AppError, Result},
-    export, settings,
+    export,
+    offsite::{Offsite, Sent},
+    settings,
 };
 use serde::Serialize;
 use std::{
@@ -36,17 +38,21 @@ pub struct Saved {
     /// Nothing had changed since this backup, the newest, so no new one was written.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub unchanged: bool,
+    /// How copying it off this server went, where a place for that is set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sent: Option<Sent>,
 }
 
 #[derive(Clone)]
 pub struct Backups {
     db: Db,
     dir: PathBuf,
+    pub offsite: Offsite,
 }
 
 impl Backups {
-    pub fn new(db: Db, data_dir: &Path) -> Self {
-        Self { db, dir: data_dir.join("backups") }
+    pub fn new(db: Db, data_dir: &Path, offsite: Offsite) -> Self {
+        Self { db, dir: data_dir.join("backups"), offsite }
     }
 
     /// Makes a backup whenever the account's interval has passed. Never returns.
@@ -69,8 +75,19 @@ impl Backups {
         }
     }
 
-    /// Makes a backup now, and lets go of the oldest beyond the number kept.
+    /// Makes a backup now, and lets go of the oldest beyond the number kept. Where a place
+    /// off this server is set, the new backup goes there too, and the ones let go of here go
+    /// there as well. An unchanged backup is sent only when it never got there.
     pub async fn make(&self) -> Result<Saved> {
+        let (mut saved, file, gone) = self.write().await?;
+        if !(saved.unchanged && self.offsite.sent_last(&saved.name).await) {
+            saved.sent = self.offsite.send(&saved.name, file, &gone).await;
+        }
+        Ok(saved)
+    }
+
+    /// Writes the backup: what was written, its bytes, and the names let go of.
+    async fn write(&self) -> Result<(Saved, Vec<u8>, Vec<String>)> {
         let (file, keep) = self
             .db
             .call(|conn| {
@@ -81,14 +98,15 @@ impl Backups {
             })
             .await?;
         let dir = self.dir.clone();
-        tokio::task::spawn_blocking(move || -> Result<Saved> {
+        tokio::task::spawn_blocking(move || -> Result<(Saved, Vec<u8>, Vec<String>)> {
             fs::create_dir_all(&dir)?;
             crate::db::owner_only(&dir);
             if let Some(newest) = listed(&dir).into_iter().next() {
                 if same_content(&dir.join(&newest.name), &file) {
                     // Fewer kept than before lets go of the rest now, not at the next change.
-                    prune(&dir, keep);
-                    return Ok(Saved { unchanged: true, ..newest });
+                    let gone = prune(&dir, keep);
+                    let kept = fs::read(dir.join(&newest.name))?;
+                    return Ok((Saved { unchanged: true, ..newest }, kept, gone));
                 }
             }
             let made_at = now();
@@ -97,8 +115,8 @@ impl Backups {
             crate::db::write_private(&part, "")?;
             fs::write(&part, &file)?;
             fs::rename(&part, dir.join(&name))?;
-            prune(&dir, keep);
-            Ok(Saved { name, bytes: file.len() as u64, made_at, unchanged: false })
+            let gone = prune(&dir, keep);
+            Ok((Saved { name, bytes: file.len() as u64, made_at, unchanged: false, sent: None }, file, gone))
         })
         .await
         .map_err(|e| AppError::internal(e.to_string()))?
@@ -134,7 +152,7 @@ fn name_for(at: i64) -> String {
 }
 
 /// The calendar date of a day counted from 1970-01-01.
-fn civil(day: i64) -> (i64, i64, i64) {
+pub fn civil(day: i64) -> (i64, i64, i64) {
     let z = day + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
@@ -154,11 +172,15 @@ fn proper(name: &str) -> bool {
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.'))
 }
 
-/// Deletes the oldest backups beyond the newest `keep`.
-fn prune(dir: &Path, keep: usize) {
+/// Deletes the oldest backups beyond the newest `keep`, and answers their names.
+fn prune(dir: &Path, keep: usize) -> Vec<String> {
+    let mut gone = Vec::new();
     for old in listed(dir).into_iter().skip(keep) {
-        let _ = fs::remove_file(dir.join(old.name));
+        if fs::remove_file(dir.join(&old.name)).is_ok() {
+            gone.push(old.name);
+        }
     }
+    gone
 }
 
 /// Whether a backup on disk holds what a new one would. Compared unpacked, so a change in
@@ -180,7 +202,7 @@ fn listed(dir: &Path) -> Vec<Saved> {
             let name = entry.file_name().into_string().ok().filter(|name| proper(name))?;
             let meta = entry.metadata().ok()?;
             let made_at = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64;
-            Some(Saved { name, bytes: meta.len(), made_at, unchanged: false })
+            Some(Saved { name, bytes: meta.len(), made_at, unchanged: false, sent: None })
         })
         .collect();
     // The name carries the time, so it sorts as the time does.
@@ -208,7 +230,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("mango-backups-{}", now() ^ i64::from(std::process::id())));
         let db = Db::open(&dir.with_extension("db")).unwrap();
         db.call(|conn| settings::set(conn, KEEP, &2.into())).await.unwrap();
-        let backups = Backups::new(db, &dir);
+        let backups = Backups::new(db.clone(), &dir, Offsite::new(db, false).unwrap());
         fs::create_dir_all(&backups.dir).unwrap();
         for old in ["mango-20200101-000000.tachibk", "mango-20210101-000000.tachibk"] {
             fs::write(backups.dir.join(old), b"old").unwrap();

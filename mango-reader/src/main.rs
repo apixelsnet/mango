@@ -18,9 +18,11 @@ mod import;
 mod kosync;
 mod library;
 mod local;
+mod metrics;
 mod migrate;
 mod net;
 mod notify;
+mod offsite;
 mod opds;
 mod push;
 mod settings;
@@ -46,6 +48,7 @@ Usage: mango [command]
   health           Ask the running server whether it answers. For container health checks.
   address          Print the address a browser on this machine opens.
   reset-password   Remove the first account's password and sign it out. Restart Mango afterwards.
+  newer            Print the newest release and its page when it is newer than this one.
   version          Print the version.
 
 Settings come from mango.toml, or the file MANGO_CONFIG names, and from MANGO_* variables.";
@@ -81,6 +84,7 @@ async fn main() -> ExitCode {
         Some("health") => health(),
         Some("address") => here().map(|(addr, _)| println!("http://{addr}")),
         Some("reset-password") => reset_password(),
+        Some("newer") => newer(),
         Some("version" | "--version" | "-V") => {
             println!("mango {}", version::describe());
             Ok(())
@@ -224,6 +228,22 @@ fn reset_password() -> Result<(), String> {
     db::migrate(&mut conn).map_err(|e| e.to_string())?;
     auth::reset(&conn).map_err(|e| e.to_string())?;
     println!("The first account's password is removed and it is signed out.\nRestart Mango, then open it to set a new one.");
+    Ok(())
+}
+
+/// Prints `<version> <page>` of a newer release when the server found one, else nothing.
+/// Opens the database for reading only, so it is safe beside a running server.
+fn newer() -> Result<(), String> {
+    let cfg = config::Config::load()?;
+    let path = cfg.data_dir.join("mango.db");
+    if !path.exists() {
+        return Ok(());
+    }
+    let conn = rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| e.to_string())?;
+    conn.busy_timeout(Duration::from_secs(5)).map_err(|e| e.to_string())?;
+    if let Some((version, page)) = version::newer_in(&conn) {
+        println!("{version} {page}");
+    }
     Ok(())
 }
 

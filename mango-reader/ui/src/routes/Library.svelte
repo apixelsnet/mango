@@ -14,7 +14,20 @@
 
   type Sort = 'lastRead' | 'latest' | 'unread' | 'title' | 'added';
   // `source` is a source's name; '' is every source.
-  type View = { layout: 'grid' | 'list'; sort: Sort; down: boolean; unread: boolean; downloaded: boolean; completed: boolean; source: string };
+  type View = {
+    layout: 'grid' | 'list';
+    sort: Sort;
+    down: boolean;
+    unread: boolean;
+    downloaded: boolean;
+    completed: boolean;
+    /** Only titles with a chapter out in the last seven days. */
+    recent: boolean;
+    source: string;
+  };
+  /** A view kept under a name: its filters, order, search and category, kept with the account. */
+  type Saved = { name: string; view: Omit<View, 'layout'>; text: string; category: number | null };
+  const WEEK = 7 * 86_400;
 
   const SORTS: [Sort, string][] = [
     ['lastRead', 'Last read'],
@@ -30,7 +43,7 @@
     title: (item) => item.title.toLowerCase(),
     added: (item) => item.addedAt,
   };
-  const DEFAULT: View = { layout: 'grid', sort: 'lastRead', down: true, unread: false, downloaded: false, completed: false, source: '' };
+  const DEFAULT: View = { layout: 'grid', sort: 'lastRead', down: true, unread: false, downloaded: false, completed: false, recent: false, source: '' };
   /** What a title is called when its extension is not installed, in the source filter. */
   const NO_SOURCE = 'Not installed';
 
@@ -115,6 +128,9 @@
   const matches = (item: LibraryItem, needle: string) =>
     [item.title, item.author, item.artist, item.genre].some((field) => field?.toLowerCase().includes(needle));
 
+  // Counted from when the library was last fetched, so the list does not shift while it is open.
+  const weekAgo = $derived(data ? Math.floor(Date.now() / 1000) - WEEK : 0);
+
   const shown = $derived.by(() => {
     if (!data) return [];
     const needle = text.trim().toLowerCase();
@@ -125,7 +141,8 @@
         (!source || (item.sourceName ?? NO_SOURCE) === source) &&
         (!view.unread || item.unread > 0) &&
         (!view.downloaded || item.downloaded > 0) &&
-        (!view.completed || item.status === 2 || item.status === 4),
+        (!view.completed || item.status === 2 || item.status === 4) &&
+        (!view.recent || item.latestAt >= weekAgo),
     );
     const key = KEYS[view.sort];
     const turn = view.down ? -1 : 1;
@@ -136,7 +153,7 @@
   });
   // Only what is shown: a title picked, then hidden by narrowing the list, is left alone, as on the title page.
   const chosen = $derived(shown.filter((item) => picked[item.id]).map((item) => item.id));
-  const filtering = $derived(view.unread || view.downloaded || view.completed || !!source);
+  const filtering = $derived(view.unread || view.downloaded || view.completed || view.recent || !!source);
   const size = $derived(display.value.pages);
   const pages = $derived(size ? Math.max(1, Math.ceil(shown.length / size)) : 1);
   const onPage = $derived(size ? shown.slice(Math.min(page, pages - 1) * size, (Math.min(page, pages - 1) + 1) * size) : shown);
@@ -211,6 +228,43 @@
 
   function setView(patch: Partial<View>) {
     setPref('library.view', { ...view, ...patch }).catch((e) => (error = message(e)));
+  }
+
+  // ---------- views kept under a name ----------
+
+  const saved = $derived(pref<Saved[]>('library.saved', []));
+  let naming = $state(false);
+  let newName = $state('');
+  /** The kept view the shelf shows now, if it is one. */
+  const current = $derived(
+    saved.find(
+      (one) =>
+        one.text === text &&
+        one.category === category &&
+        (Object.keys(one.view) as (keyof Saved['view'])[]).every((key) => one.view[key] === view[key]),
+    )?.name ?? null,
+  );
+
+  function saveView(event: SubmitEvent) {
+    event.preventDefault();
+    const name = newName.trim();
+    if (!name) return;
+    const { layout: _layout, ...rest } = view;
+    const one: Saved = { name, view: rest, text, category };
+    setPref('library.saved', [...saved.filter((other) => other.name !== name), one]).catch((e) => (error = message(e)));
+    naming = false;
+    newName = '';
+  }
+
+  function openSaved(one: Saved) {
+    setView({ ...DEFAULT, ...one.view, layout: view.layout });
+    text = one.text;
+    category = one.category !== null && data?.categories.some((c) => c.id === one.category) ? one.category : null;
+    page = 0;
+  }
+
+  function forgetSaved(name: string) {
+    setPref('library.saved', saved.filter((one) => one.name !== name)).catch((e) => (error = message(e)));
   }
 
   function setSort(sort: Sort) {
@@ -364,6 +418,7 @@
             <button class="btn pill" aria-pressed={view.unread} onclick={() => setView({ unread: !view.unread })}>Unread</button>
             <button class="btn pill" aria-pressed={view.downloaded} onclick={() => setView({ downloaded: !view.downloaded })}>Downloaded</button>
             <button class="btn pill" aria-pressed={view.completed} onclick={() => setView({ completed: !view.completed })}>Completed</button>
+            <button class="btn pill" aria-pressed={view.recent} onclick={() => setView({ recent: !view.recent })}>Updated this week</button>
             {#if sources.length > 1}
               <label>
                 <span class="sr">Source</span>
@@ -373,6 +428,30 @@
                 </select>
               </label>
             {/if}
+            {#if naming}
+              <form class="naming" onsubmit={saveView}>
+                <label class="field">
+                  <span class="sr">Name for this view</span>
+                  <!-- svelte-ignore a11y_autofocus -->
+                  <input type="text" bind:value={newName} placeholder="Name, e.g. New this week" maxlength="40" autofocus />
+                </label>
+                <button class="btn ink" disabled={!newName.trim()}>Save</button>
+                <button type="button" class="btn icon" aria-label="Don't save" onclick={() => ((naming = false), (newName = ''))}><Icon name="close" /></button>
+              </form>
+            {:else}
+              <button class="btn" onclick={() => (naming = true)}><Icon name="bookmark" size={18} />Save this view</button>
+            {/if}
+          </div>
+        {/if}
+
+        {#if saved.length}
+          <div class="tools saved" role="group" aria-label="Saved views">
+            {#each saved as one (one.name)}
+              <span class="chip">
+                <button class="btn pill" aria-pressed={current === one.name} onclick={() => openSaved(one)}>{one.name}</button>
+                <button class="btn icon" aria-label="Forget the saved view {one.name}" onclick={() => forgetSaved(one.name)}><Icon name="close" size={14} /></button>
+              </span>
+            {/each}
           </div>
         {/if}
 
@@ -516,6 +595,18 @@
   .progress strong {
     font-size: 13px;
     font-weight: 900;
+  }
+
+  /* A saved view: its name opens it, the cross beside it forgets it. */
+  .chip {
+    display: inline-flex;
+    gap: 4px;
+  }
+
+  .naming {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
   }
 
   .shelf {

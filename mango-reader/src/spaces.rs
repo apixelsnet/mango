@@ -18,6 +18,7 @@ use crate::{
     import::Importer,
     local::Local,
     notify::Notifier,
+    offsite::Offsite,
     store::{blocklist::Blocklist, Fleet, Rules, Stores},
     titles::Titles,
     trackers::Trackers,
@@ -124,7 +125,7 @@ impl Spaces {
         let trackers = Trackers::new(db.clone())?;
         let notifier = Notifier::new(db.clone(), shared.store_rules.local)?;
         let updates = Updates::new(db.clone(), titles.clone(), downloads.clone(), notifier.clone(), trackers.clone());
-        let backups = Backups::new(db.clone(), &dir);
+        let backups = Backups::new(db.clone(), &dir, Offsite::new(db.clone(), shared.store_rules.local)?);
         let tasks = vec![
             tokio::spawn(downloads.clone().run()),
             tokio::spawn(updates.clone().schedule()),

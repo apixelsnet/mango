@@ -19,6 +19,10 @@ const runPages = (id) => (id === 22 ? 5 : 6);
 let failing = new Set();
 let writes = [];
 let hits = {};
+// Where backups are copied, as the server keeps it: the secret is never sent back.
+let remote = null;
+// How long each page takes to come, in milliseconds, as through a slow link (POST /__slow).
+let slow = 0;
 
 const chapter = (id, n = id) => ({
   id,
@@ -121,6 +125,8 @@ const GETS = [
   [/^\/api\/settings$/, () => ({ 'tour.zones': true, 'tour.done': true })],
   [/^\/api\/library$/, () => ({ items: [item(1), item(2), item(3)], categories: CATEGORIES, resume: null })],
   [/^\/api\/categories$/, () => ({ categories: CATEGORIES })],
+  [/^\/api\/backups$/, () => ({ backups: [] })],
+  [/^\/api\/backups\/remote$/, () => remote ?? { place: null, last: null }],
   [/^\/api\/updates\/fresh$/, () => ({ fresh: 0 })],
   [/^\/api\/downloads$/, () => ({ queue: [], paused: false, held: false })],
   [
@@ -165,6 +171,8 @@ http
       writes = [];
       hits = {};
       failing = new Set();
+      remote = null;
+      slow = 0;
       return json(res, 200, { ok: true });
     }
 
@@ -172,18 +180,33 @@ http
       let body = '';
       req.on('data', (part) => (body += part));
       req.on('end', () => {
+        if (path === '/__slow') {
+          slow = JSON.parse(body).ms;
+          return json(res, 200, { ok: true });
+        }
         if (path === '/__fail') {
           failing.add(JSON.parse(body).chapter);
           return json(res, 200, { ok: true });
         }
         writes.push({ method: req.method, path, body: body ? JSON.parse(body) : null });
+        if (path === '/api/backups/remote') {
+          if (req.method === 'DELETE') remote = null;
+          else {
+            const place = JSON.parse(body);
+            // An address with 'refused' in it stands for a place that turns the test file away.
+            if (place.url.includes('refused')) return json(res, 502, { error: { code: 'offsite_error', message: 'The place for backups answered 401: it did not take the user name and password, or the keys' } });
+            const { secret, ...shown } = place;
+            remote = { place: { ...shown, secretSet: Boolean(secret) || Boolean(remote?.place.secretSet) }, last: { at: 1794300000, ok: true, name: 'mango-20261108-000000.tachibk' } };
+          }
+          return json(res, 200, remote ?? { ok: true });
+        }
         json(res, 200, { ok: true });
       });
       return;
     }
 
     const page = path.match(/^\/api\/chapters\/(\d+)\/pages\/(\d+)$/);
-    if (page) {
+    const answerPage = () => {
       const i = Number(page[2]);
       const key = `${page[1]}:${i}`;
       hits[key] = (hits[key] ?? 0) + 1;
@@ -195,7 +218,10 @@ http
       if (i === 6 && hits[key] <= 2) return json(res, 500, { error: { code: 'source', message: 'Flaky.' } });
       res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-store' });
       return res.end(svg(i));
-    }
+    };
+    // Answered later, as through a slow link; the rest of the stand-in keeps answering at once.
+    if (page && slow) return void setTimeout(answerPage, slow);
+    if (page) return answerPage();
 
     const counting = path.match(/^\/api\/chapters\/(\d+)\/pages$/);
     if (counting && failing.has(Number(counting[1]))) return json(res, 502, { error: { code: 'source', message: 'The source answered 503 Service Unavailable.' } });

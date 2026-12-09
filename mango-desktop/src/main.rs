@@ -40,6 +40,19 @@ enum Note {
     Failed(String),
     Menu(MenuId),
     Tray(TrayIconEvent),
+    /// A newer Mango is out: its version and its release page.
+    Newer(String, String),
+}
+
+/// How often the shell asks whether a newer Mango is out. The server keeps the list fresh;
+/// this only reads what it found.
+const NEWER_EVERY: Duration = Duration::from_secs(6 * 3600);
+
+/// The newest release and its page, when the running Mango found one newer than itself.
+fn newer(folder: &Path) -> Option<(String, String)> {
+    let said = ask(folder, "newer").ok()?;
+    let (version, page) = said.split_once(' ')?;
+    (page.starts_with("https://") && !version.is_empty()).then(|| (version.to_owned(), page.to_owned()))
 }
 
 /// The folder the shell keeps things in: the browser's data, the log and, unless told otherwise, Mango's data.
@@ -238,6 +251,7 @@ fn main() {
     MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
         let _ = notes.send_event(Note::Menu(event.id));
     }));
+    let notes_for_newer = event_loop.create_proxy();
     let notes = event_loop.create_proxy();
     TrayIconEvent::set_event_handler(Some(move |event| {
         let _ = notes.send_event(Note::Tray(event));
@@ -246,6 +260,10 @@ fn main() {
     let open = MenuItem::new("Open Mango", true, None);
     let in_browser = MenuItem::new("Open in the browser", true, None);
     let quit = MenuItem::new("Quit", true, None);
+    // Put at the top of the menu once a newer Mango is out; it opens the release's page.
+    let update = MenuItem::new("", true, None);
+    let mut update_page: Option<String> = None;
+    let mut menu: Option<Menu> = None;
     let mut tray: Option<TrayIcon> = None;
     let mut address: Option<String> = None;
 
@@ -254,14 +272,39 @@ fn main() {
         match event {
             // The tray icon can only be made once the system's event loop runs.
             Event::NewEvents(StartCause::Init) => {
-                let menu = Menu::new();
-                let _ = menu.append_items(&[&open, &in_browser, &PredefinedMenuItem::separator(), &quit]);
+                let made = Menu::new();
+                let _ = made.append_items(&[&open, &in_browser, &PredefinedMenuItem::separator(), &quit]);
                 let icon = tray_icon::Icon::from_rgba(mark(32), 32, 32).ok();
-                tray = icon.and_then(|icon| TrayIconBuilder::new().with_menu(Box::new(menu)).with_tooltip("Mango").with_icon(icon).build().ok());
+                tray = icon.and_then(|icon| TrayIconBuilder::new().with_menu(Box::new(made.clone())).with_tooltip("Mango").with_icon(icon).build().ok());
+                menu = Some(made);
             }
             Event::UserEvent(Note::Ready(at)) => {
                 let _ = webview.load_url(&at);
                 address = Some(at);
+                let notes = notes_for_newer.clone();
+                thread::spawn(move || loop {
+                    if let Some((version, page)) = folder().ok().and_then(|folder| newer(&folder)) {
+                        let _ = notes.send_event(Note::Newer(version, page));
+                    }
+                    thread::sleep(NEWER_EVERY);
+                });
+            }
+            Event::UserEvent(Note::Newer(version, page)) => {
+                update.set_text(format!("Mango {version} is out"));
+                if update_page.is_none() {
+                    if let Some(menu) = &menu {
+                        let _ = menu.prepend_items(&[&update, &PredefinedMenuItem::separator()]);
+                    }
+                }
+                if let Some(tray) = &tray {
+                    let _ = tray.set_tooltip(Some(format!("Mango: {version} is out")));
+                }
+                update_page = Some(page);
+            }
+            Event::UserEvent(Note::Menu(id)) if id == *update.id() => {
+                if let Some(page) = &update_page {
+                    browse(page);
+                }
             }
             Event::UserEvent(Note::Failed(why)) => {
                 let _ = webview.load_url(&page("Mango could not start", &why));

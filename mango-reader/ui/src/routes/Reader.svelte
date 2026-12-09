@@ -5,6 +5,7 @@
 
 <script lang="ts">
   import { lightParam } from '../lib/saver';
+  import { aheadFor, marginFor, watchPace } from '../lib/pace.svelte';
   import { name } from '../lib/named.svelte';
   import { flushSync, untrack } from 'svelte';
   import { get, message, send, type PageMark, type ReaderInfo } from '../lib/api';
@@ -647,11 +648,13 @@
     if (image.naturalWidth > image.naturalHeight && !wide[i]) wide[i] = true;
   }
 
+  // A slow connection loads more ahead than the reader's own number (lib/pace).
+  watchPace();
   let warmed = false;
   $effect(() => {
     if (!ready) return;
     if (paged) {
-      const ahead = Array.from({ length: p.ahead }, (_, k) => reached + 1 + k);
+      const ahead = Array.from({ length: aheadFor(p.ahead) }, (_, k) => reached + 1 + k);
       for (const i of [...ahead, shown[0] - 1]) {
         if (i < 0 || i >= total) continue;
         const image = new Image();
@@ -682,6 +685,7 @@
     if (!ready || paged || !strip || !total) return;
     const box = strip;
     const across = sideways;
+    const margin = marginFor();
     const page = (entry: IntersectionObserverEntry) => Number((entry.target as HTMLElement).dataset.page);
     const loader = new IntersectionObserver(
       (entries) =>
@@ -693,7 +697,7 @@
         }),
       {
       root: box,
-        rootMargin: across ? '0px 250%' : '250% 0px',
+        rootMargin: across ? `0px ${margin}%` : `${margin}% 0px`,
       },
     );
     // The page crossing the middle of the screen is the one being read.
