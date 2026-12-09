@@ -147,3 +147,22 @@ Not checked: a real phone; Safari itself (macOS); an online source. One Firefox 
 
 - **Double-tap to zoom**: two taps in the middle of the page zoom to 200% at that spot, two more back to the page's size. A tap in the middle now waits 300 ms for a second one before it shows or hides the bars; taps at the sides turn the page at once, as before.
 - **Data saver on this device** (Settings › Reader): pages come as JPEGs no wider than 1080 pixels, at quality 70 (`?light=1`, `Images::lighter_page`). Mango makes each the first time and keeps it beside the page; a page that would come out no smaller comes as it is. It is this browser's setting, kept in its own storage, since a phone on mobile data wants it and a computer at home does not. Checked by the unit test `lighter_pages_are_narrower_and_smaller`.
+
+## Pages fetched ahead on the server (2026-12-09)
+
+- When a reader asks for a page of a chapter that is neither downloaded nor local, the server fetches the next 12 pages from the source into the page cache, two at a time, and moves on as the reader does (`Images::reading`, `fetch_ahead`). Turning a page then waits only on the trip between the browser and Mango, not on the source too. With data saver on, the lighter copies are made ahead as well.
+- At most two chapters per account are fetched ahead: the one read and the next, whose first pages the reader asks for near the end. A third takes the place of the one touched longest ago. A chapter with no page asked for in two minutes, one whose page fails, or one whose pages are fetched again by hand stops. Pages already on their way are let finish.
+- A page asked for while it is being fetched ahead waits for that fetch instead of starting another (the per-page lock). Reading apps through OPDS get the same; downloads and CBZ packing do not trigger it, as they fetch every page anyway.
+
+Checked on Linux against real sources (pages 1 to 10 asked for one a second, after 8 s on page 0): one source 35 to 90 ms a page before, 1 ms after; another, with data saver, 143 to 228 ms before, 1 to 2 ms after. The window moved with the reader (pages 0 to 22 kept after reading to page 10 of 24), and a third chapter opened stopped the first after 5 pages. Smoke test and 142 unit tests pass.
+
+## Data saver follows the browser (2026-12-09)
+
+- Until data saver is set on a device, it follows the browser: on where the browser asks sites to save data (`navigator.connection.saveData`, as a phone's or the browser's own data saver does), off elsewhere (`lib/saver.ts`). Settings › Reader then says why it is on. Turning it off by hand is kept (`mango.dataSaver` = `0`), so the browser cannot turn it back on; an older Mango's stored `1` still counts.
+- Checked by `e2e/saver.spec.ts` (desktop, phone, Firefox) and the whole Playwright suite (137 pass, 4 skipped as before), then in a browser against a server build with a real source: at desktop width with no data saver, whole pages, all 13 fetched ahead; at phone width with the browser asking, Settings showed it on with the reason, the reader asked for `light=1` pages and turned them by tapping; switched off by hand, it stayed off after a reload and the next chapter came whole; Back went where it came from. No console errors.
+
+## Further ahead on a slow link (2026-12-09)
+
+- The reader times the pages it gets (`lib/pace.svelte.ts`), from asking for a page to the image having loaded, leaving out pages that come in under 25 ms (the browser's own copy). The browser's resource timings were tried first; Firefox leaves them blank for images, so the reader never sped up there. When the median of the last eight takes over a second, it loads two more pages ahead than the reader's own number, four more over 2.5 s, up to ten; a long strip starts loading pages from further away. A fast link changes nothing.
+- A page whose smaller copy came out no smaller is noted once on the server (a one-byte marker in the cache), so the next request for the smaller copy is answered with the page itself, without making it again.
+- Checked by `e2e/pace.spec.ts` (pages delayed by the stand-in API; three runs in each of Chrome, a phone and Firefox), then in a browser against a server build behind a proxy holding each page 1.5 s: the reader asked as far as page 6, against page 3 with no delay. A long strip at desktop width loaded every page with no broken images.

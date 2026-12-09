@@ -103,3 +103,14 @@ Verification: unit tests and `smoke.py` on Linux.
 - A file bigger than 128 MB is turned down in the browser before it is sent.
 - The file the preview read is kept for 30 minutes, and the import that follows takes it from there: it is sent once, not twice. When Mango no longer holds it (it restarted), the page sends it again.
 - A backup is read one top-level entry at a time from the gzip stream (2026-11-15): memory holds the upload and one title, never the unpacked file. A title over 64 MB unpacked is refused. One backup is read at a time on the whole server, not one per account, and what one may unpack to is `MANGO_IMPORT_MAX_MB` (768 unless set; see feature 09).
+
+## Backups copied elsewhere (2026-12-09)
+
+Code: `offsite.rs`, `backups.rs`; Settings › Sources › Copy backups elsewhere.
+
+- Each new backup also goes to a WebDAV folder (a NAS, a file-sync server) or an S3-compatible bucket, so a lost server does not take the library with it. A backup let go of here (`backup.keep`) is deleted there too. What was sent stays there when copying stops.
+- WebDAV: an address, a user name and a password; the folder is made (`MKCOL`) if it is not there. S3: an address, a bucket, a region (`us-east-1` unless given), a folder in the bucket, and keys; requests are signed with SigV4 in path style, which the S3 services that matter all take.
+- Saving puts a small file there and deletes it, so a wrong address, bucket or password is said at once ("answered 401: it did not take the user name and password, or the keys"). Saving an empty secret keeps the one set, and the secret never comes back out: the page shows only that one is kept.
+- The place is a reserved setting (`backup.remote`): the settings route cannot read or set it, and backups do not carry it. The last copy's time and error (`backup.remoteLast`) show under the form, in the backup list's answer and in `/api/metrics`. An unchanged backup that was already sent is not sent again.
+- Addresses follow the store rule: HTTPS on the internet only, unless `MANGO_STORES_LOCAL=on` (feature 09).
+- Checked: unit tests sign the AWS documentation's example request to its published signature and refuse local, plain-HTTP, user-in-address and climbing-folder places. On Linux against a running Mango with local places allowed, an object store server and a WebDAV server in Docker: a missing bucket and wrong keys or password were refused with the reason, a backup arrived byte for byte, an unchanged one was not resent, the one pruned here was deleted there, the WebDAV folder was made, stopping kept what was sent. Without the flag a local address was refused. Then in a browser at desktop and phone width: both forms filled in, saved, refused with a wrong password, kept after a reload, stopped.

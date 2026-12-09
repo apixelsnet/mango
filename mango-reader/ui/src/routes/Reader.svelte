@@ -5,6 +5,7 @@
 
 <script lang="ts">
   import { lightParam } from '../lib/saver';
+  import { aheadFor, marginFor, stopwatch, timing } from '../lib/pace.svelte';
   import { name } from '../lib/named.svelte';
   import { flushSync, untrack } from 'svelte';
   import { get, message, send, type PageMark, type ReaderInfo } from '../lib/api';
@@ -651,11 +652,14 @@
   $effect(() => {
     if (!ready) return;
     if (paged) {
-      const ahead = Array.from({ length: p.ahead }, (_, k) => reached + 1 + k);
+      // A slow connection loads more ahead than the reader's own number (lib/pace).
+      const ahead = Array.from({ length: aheadFor(p.ahead) }, (_, k) => reached + 1 + k);
       for (const i of [...ahead, shown[0] - 1]) {
         if (i < 0 || i >= total) continue;
         const image = new Image();
+        const done = stopwatch();
         image.onload = () => {
+          done();
           seen(i, image);
           drawn(i);
         };
@@ -682,6 +686,7 @@
     if (!ready || paged || !strip || !total) return;
     const box = strip;
     const across = sideways;
+    const margin = marginFor();
     const page = (entry: IntersectionObserverEntry) => Number((entry.target as HTMLElement).dataset.page);
     const loader = new IntersectionObserver(
       (entries) =>
@@ -693,7 +698,7 @@
         }),
       {
       root: box,
-        rootMargin: across ? '0px 250%' : '250% 0px',
+        rootMargin: across ? `0px ${margin}%` : `${margin}% 0px`,
       },
     );
     // The page crossing the middle of the screen is the one being read.
@@ -1376,6 +1381,7 @@
             {:else if !waiting[i]}
               <img
                 src={look(i)}
+                use:timing
                 alt="{pageName(i)}{splitting(i) ? `, ${half === 0 ? 'first' : 'second'} half` : ''}"
                 draggable="false"
                 onload={(e) => {
@@ -1430,6 +1436,7 @@
                 <!-- Decoded off the main thread: a tall page arriving mid-scroll does not stall it. -->
                 <img
                   src={look(i, 'whole')}
+                  use:timing
                   alt={pageName(i)}
                   draggable="false"
                   decoding="async"

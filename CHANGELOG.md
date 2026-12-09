@@ -2,10 +2,22 @@
 
 What changed for people who read with Mango, in plain words. Changes to how Mango is built and tested are left out; the release pages list every pull request. Versions follow `MAJOR.MINOR.PATCH`. Notes for versions before 1.5.2 are on the [releases page](https://github.com/apixelsnet/mango/releases).
 
-## Unreleased
+## 1.6.0 — 2026-12-09
+
+### Added
+- **Backups copied elsewhere**: under **Settings › Sources**, each new backup also goes to a WebDAV folder or an S3-compatible bucket, so a lost server doesn't take your library with it. Mango checks the place when you save it, and deletes there the backups it lets go of here.
+- **Saved views** in the library: name the filters, sort and search you use, and open them again with one tap. A new filter, **Updated this week**, keeps titles with a chapter out in the last seven days.
+- **Metrics** for a monitoring tool at `/api/metrics`, readable with an API token.
+- The desktop app's tray menu says when a newer Mango is out, and opens its page.
 
 ### Changed
+- **Data saver turns itself on** where your phone or browser is set to save data, until you choose on that device under **Settings › Reader**.
+- **Turning pages is quicker** for chapters that aren't downloaded: while you read a page, Mango already fetches the next ones from the source, so the next page doesn't wait on it.
+- **On a slow connection** the reader loads more pages ahead.
 - **What's new** under **Settings › About** is short now: only the releases newer than yours (or just the newest), each with what changed in plain words, the newest open and the rest folded. **Full notes** and **Every release and its full notes** open the whole list on the releases page.
+
+### Fixed
+- Security updates of the libraries Mango reads JSON and web addresses with: a crafted answer from a source could overflow the stack.
 
 ## 1.5.2 — 2026-11-15
 

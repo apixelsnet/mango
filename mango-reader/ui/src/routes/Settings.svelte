@@ -13,7 +13,7 @@
   import { route } from '../lib/router.svelte';
   import { session, signOut } from '../lib/session.svelte';
   import Storage from '../lib/Storage.svelte';
-  import { savingData, setSavingData } from '../lib/saver';
+  import { savingData, savingForBrowser, setSavingData } from '../lib/saver';
   import { markdown } from '../lib/markdown';
   import { allReleases, changes, worthShowing } from '../lib/releases';
   import { againTour } from '../lib/guide.svelte';
@@ -325,6 +325,8 @@
   let devices = $state<SignedIn[]>([]);
   /** Data saver, which is this device's own. */
   let saver = $state(savingData());
+  /** Whether it is on only because the browser asks to save data. */
+  let saverByBrowser = $state(savingForBrowser());
   let devicesError = $state<string | null>(null);
 
   async function withDevices(work: () => Promise<unknown>) {
@@ -855,6 +857,51 @@
     });
   }
 
+  // ---------- backups copied off this server ----------
+
+  type RemotePlace = { kind: 'webdav' | 's3'; url: string; bucket: string; region: string; prefix: string; user: string; secretSet: boolean };
+  type RemoteSent = { at: number; ok: boolean; name?: string; error?: string };
+  const NO_PLACE = { kind: '' as '' | 'webdav' | 's3', url: '', bucket: '', region: '', prefix: '', user: '', secret: '', secretSet: false };
+  let remote = $state({ ...NO_PLACE });
+  let remoteKept = $state(false);
+  let remoteLast = $state<RemoteSent | null>(null);
+  let remoteError = $state<string | null>(null);
+  let remoteBusy = $state(false);
+
+  function shownRemote(kept: { place: RemotePlace | null; last: RemoteSent | null }) {
+    remote = kept.place ? { ...kept.place, secret: '' } : { ...NO_PLACE };
+    remoteKept = kept.place !== null;
+    remoteLast = kept.last;
+  }
+
+  $effect(() => {
+    if (tab.id === 'sources') get<{ place: RemotePlace | null; last: RemoteSent | null }>('/backups/remote').then(shownRemote).catch(() => {});
+  });
+
+  async function saveRemote(event: SubmitEvent) {
+    event.preventDefault();
+    remoteBusy = true;
+    remoteError = null;
+    try {
+      const { kind, url, bucket, region, prefix, user, secret } = remote;
+      shownRemote(await send('PUT', '/backups/remote', { kind, url, bucket, region, prefix, user, secret }));
+      await loadBackups();
+    } catch (e) {
+      remoteError = message(e);
+    }
+    remoteBusy = false;
+  }
+
+  async function stopRemote() {
+    remoteError = null;
+    try {
+      await send('DELETE', '/backups/remote');
+      shownRemote({ place: null, last: null });
+    } catch (e) {
+      remoteError = message(e);
+    }
+  }
+
   // ---------- keys of one's own ----------
 
   // The action waiting for its new key.
@@ -1145,8 +1192,9 @@
             <div class="what">
               <strong>Data saver on this device</strong>
               <span>Pages come smaller, no wider than a phone shows them, for reading on mobile data. Only this browser asks for them so; Mango makes each one the first time.</span>
+              {#if saverByBrowser}<span class="by-browser">On because this browser asks sites to save data.</span>{/if}
             </div>
-            <div class="how">{@render toggle(saver, 'Data saver on this device', () => setSavingData((saver = !saver)))}</div>
+            <div class="how">{@render toggle(saver, 'Data saver on this device', () => { setSavingData((saver = !saver)); saverByBrowser = false; })}</div>
           </div>
           <div class="set">
             <div class="what"><strong>Download ahead</strong><span>Opening a chapter of a library title queues the next few for download, so they read with no wait or no connection.</span></div>
@@ -1625,6 +1673,92 @@
                 </li>
               {/each}
             </ul>
+          {/if}
+        </section>
+        <section class="card">
+          <h3>Copy backups elsewhere</h3>
+          <form class="set" onsubmit={saveRemote}>
+            <div class="what">
+              <strong>Where</strong>
+              <span>Each new backup also goes to a WebDAV folder (Nextcloud, a NAS) or an S3-compatible bucket, so a lost server does not take the library with it. Backups let go of here are deleted there too.</span>
+              {#if remoteKept && remoteLast}
+                <span role="status" class:bad={!remoteLast.ok}>
+                  {remoteLast.ok ? `Last copied ${new Date(remoteLast.at * 1000).toLocaleString()}.` : `The last copy failed: ${remoteLast.error ?? 'no answer'}`}
+                </span>
+              {:else if remoteKept}
+                <span role="status">Set. The next backup goes there.</span>
+              {/if}
+            </div>
+            <div class="how">
+              <select class="btn" aria-label="Where to copy backups" bind:value={remote.kind}>
+                <option value="">Nowhere</option>
+                <option value="webdav">A WebDAV folder</option>
+                <option value="s3">An S3-compatible bucket</option>
+              </select>
+            </div>
+          </form>
+          {#if remote.kind}
+            <form class="set" onsubmit={saveRemote}>
+              <div class="what">
+                <strong>{remote.kind === 'webdav' ? 'Folder' : 'Bucket'}</strong>
+                <span>
+                  {remote.kind === 'webdav'
+                    ? 'The folder’s address; it is made if it is not there.'
+                    : 'The service’s address, the bucket’s name, its region (us-east-1 or auto where it has none) and a folder in it, if wanted.'}
+                </span>
+              </div>
+              <label class="field grow">
+                <span class="sr">{remote.kind === 'webdav' ? 'The folder’s address' : 'The service’s address'}</span>
+                <input type="url" bind:value={remote.url} placeholder={remote.kind === 'webdav' ? 'https://cloud.example.org/remote.php/dav/files/me/Mango' : 'https://s3.example.org'} autocomplete="off" spellcheck="false" required />
+              </label>
+              {#if remote.kind === 's3'}
+                <label class="field grow">
+                  <span class="sr">The bucket’s name</span>
+                  <input type="text" bind:value={remote.bucket} placeholder="Bucket" autocomplete="off" spellcheck="false" required />
+                </label>
+                <label class="field">
+                  <span class="sr">The bucket’s region</span>
+                  <input type="text" bind:value={remote.region} placeholder="Region" autocomplete="off" spellcheck="false" />
+                </label>
+                <label class="field">
+                  <span class="sr">A folder in the bucket</span>
+                  <input type="text" bind:value={remote.prefix} placeholder="Folder (optional)" autocomplete="off" spellcheck="false" />
+                </label>
+              {/if}
+            </form>
+            <form class="set" onsubmit={saveRemote}>
+              <div class="what">
+                <strong>{remote.kind === 'webdav' ? 'Name and password' : 'Keys'}</strong>
+                <span>
+                  {remote.kind === 'webdav' ? 'An app password works best where the service offers one.' : 'An access key that may write to the bucket, and its secret.'}
+                  {#if remote.secretSet}The {remote.kind === 'webdav' ? 'password' : 'secret'} is kept; type a new one to change it.{/if}
+                  Saving writes a small file there and deletes it, to check.
+                </span>
+              </div>
+              <label class="field grow">
+                <span class="sr">{remote.kind === 'webdav' ? 'The user name' : 'The access key'}</span>
+                <input type="text" bind:value={remote.user} placeholder={remote.kind === 'webdav' ? 'Name' : 'Access key'} autocomplete="off" spellcheck="false" />
+              </label>
+              <label class="field grow">
+                <span class="sr">{remote.kind === 'webdav' ? 'The password' : 'The secret key'}</span>
+                <input type="password" bind:value={remote.secret} placeholder={remote.secretSet ? 'Kept' : remote.kind === 'webdav' ? 'Password' : 'Secret key'} autocomplete="new-password" />
+              </label>
+              <button class="btn ink" disabled={remoteBusy}>{remoteBusy ? 'Checking…' : 'Save'}</button>
+            </form>
+          {/if}
+          {#if remoteKept && !remote.kind}
+            <div class="set">
+              <div class="what"><span>Backups are still copied to the place set before.</span></div>
+              <div class="how"><button class="btn" onclick={stopRemote}>Stop copying</button></div>
+            </div>
+          {:else if remoteKept}
+            <div class="set">
+              <div class="what"><span>What was copied stays there when copying stops.</span></div>
+              <div class="how"><button class="btn" onclick={stopRemote}>Stop copying</button></div>
+            </div>
+          {/if}
+          {#if remoteError}
+            <div class="set stack"><Notice error={remoteError} /></div>
           {/if}
         </section>
       {:else if tab.id === 'trackers'}
@@ -2262,6 +2396,12 @@
   .what span {
     color: var(--muted);
     font-size: 13px;
+  }
+
+  /* Something that went wrong reads in full ink, not faded. */
+  .what span.bad {
+    color: var(--ink);
+    font-weight: 800;
   }
 
   .how {

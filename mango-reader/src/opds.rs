@@ -342,6 +342,9 @@ async fn cover(Me(app): Me, Path(id): Path<i64>, Query(look): Query<Look>) -> Re
 /// One page of a chapter, counted from 0. A page streamed is a page read: the chapter's
 /// place moves on, and its last page marks it read, as the reader in the browser does.
 async fn page(Me(app): Me, Path((id, index)): Path<(i64, i64)>, Query(look): Query<Look>) -> Result<Response> {
+    if look.look == 0 {
+        app.images.reading(id, index, false);
+    }
     let image = app.images.page(id, index).await?;
     if look.look == 0 && app.titles.streamed(id, index).await? {
         app.downloads.finished_reading(id).await;

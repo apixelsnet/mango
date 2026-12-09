@@ -25,7 +25,7 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering},
         Arc, Mutex as StdMutex,
     },
     time::{Duration, Instant, SystemTime},
@@ -54,6 +54,8 @@ const SMALL_BOX: (u32, u32) = (360, 540);
 const SAVER_BOX: (u32, u32) = (1080, 65_535);
 /// How fine a lighter page is: lower is smaller and blurrier.
 const SAVER_QUALITY: u8 = 70;
+/// Kept in place of a lighter page that would come out no smaller: the page itself is sent.
+const SAME_PAGE: &[u8] = b"=";
 /// A PNG or WebP bigger than this is not decoded whole for a small copy.
 const SMALL_MAX_PIXELS: u64 = 40_000_000;
 /// Covers are shrunk one at a time in the whole process, so a page of them cannot add up.
@@ -65,6 +67,16 @@ const TOUCH_AFTER: Duration = Duration::from_secs(3600);
 const ARCHIVES_KEPT: usize = 32;
 /// The largest cover that can be set by hand.
 pub const MAX_COVER: usize = 8 << 20;
+/// How many pages past the furthest one a reader asked for are fetched from the source
+/// before they are asked for, so turning a page does not wait on the source.
+const AHEAD_PAGES: i64 = 12;
+/// How many of those pages are fetched at once, to go easy on the source.
+const AHEAD_AT_ONCE: usize = 2;
+/// How many chapters of an account are fetched ahead at once: the one being read and the
+/// next, whose first pages the reader asks for near the end.
+const AHEAD_CHAPTERS: usize = 2;
+/// A chapter with no page asked for in this long is no longer fetched ahead.
+const AHEAD_IDLE: Duration = Duration::from_secs(120);
 
 /// A picture, shared rather than copied between the cache, the disk and the answer.
 pub struct Image {
@@ -192,6 +204,26 @@ pub struct Images {
     lists: Arc<StdMutex<HashMap<i64, PageList>>>,
     locks: KeyedLock,
     archives: Archives,
+    ahead: Arc<StdMutex<HashMap<i64, Arc<Ahead>>>>,
+}
+
+/// A chapter whose pages are being fetched ahead of the reader.
+struct Ahead {
+    /// The furthest page asked for.
+    reached: AtomicI64,
+    /// Whether the reader asks for lighter pages, which are then made ahead too.
+    light: AtomicBool,
+    /// When a page was last asked for.
+    touched: StdMutex<Instant>,
+    /// Set when the chapter is no longer to be fetched ahead.
+    stop: AtomicBool,
+    moved: Notify,
+}
+
+impl Ahead {
+    fn touched(&self) -> Instant {
+        *self.touched.lock().unwrap_or_else(|e| e.into_inner())
+    }
 }
 
 impl Images {
@@ -209,6 +241,7 @@ impl Images {
             lists: Arc::default(),
             locks: KeyedLock::default(),
             archives: Archives::default(),
+            ahead: Arc::default(),
         }
     }
 
@@ -399,6 +432,7 @@ impl Images {
         if !matches!(self.kept(chapter).await?, Kept::Remote) {
             return Err(AppError::new(409, "kept_on_disk", "This chapter is read from a file on disk. Delete the saved file to fetch its pages again."));
         }
+        self.stop_ahead(chapter);
         self.lists.lock().unwrap_or_else(|e| e.into_inner()).remove(&chapter);
         let dir = self.cache.join("pages").join(chapter.to_string());
         let _ = tokio::task::spawn_blocking(move || fs::remove_dir_all(dir)).await;
@@ -415,11 +449,16 @@ impl Images {
     pub async fn lighter_page(&self, chapter: i64, index: i64) -> Result<Image> {
         let file = self.cache.join("pages").join(chapter.to_string()).join(format!("{index}.light"));
         if let Some(bytes) = read(file.clone()).await {
+            if bytes == SAME_PAGE {
+                return self.page(chapter, index).await;
+            }
             return Image::checked(bytes);
         }
         let page = self.page(chapter, index).await?;
         let bytes = page.bytes.clone();
         let Some(made) = tokio::task::spawn_blocking(move || lighter(&bytes)).await.ok().flatten() else {
+            // Remembered, so the page is not decoded and made again each time it is asked for.
+            self.stash(file, Bytes::from_static(SAME_PAGE)).await;
             return Ok(page);
         };
         let made = Bytes::from(made);
@@ -477,6 +516,106 @@ impl Images {
                 Err(_) if !fresh && !retry => retry = true,
                 Err(e) => return Err(e),
             }
+        }
+    }
+
+    /// Tells that a reader asked for a page, so the pages after it are fetched from the
+    /// source before they are asked for. A chapter read from a file needs none of this and
+    /// is left alone. Only readers call this: downloads and packing fetch every page anyway.
+    pub fn reading(&self, chapter: i64, index: i64, light: bool) {
+        if index < 0 {
+            return;
+        }
+        let mut ahead = self.ahead.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(known) = ahead.get(&chapter) {
+            known.reached.fetch_max(index, Ordering::Relaxed);
+            if light {
+                known.light.store(true, Ordering::Relaxed);
+            }
+            *known.touched.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+            known.moved.notify_one();
+            return;
+        }
+        // The chapter touched longest ago makes room.
+        while ahead.len() >= AHEAD_CHAPTERS {
+            let Some(oldest) = ahead.iter().min_by_key(|(_, known)| known.touched()).map(|(id, _)| *id) else { break };
+            if let Some(gone) = ahead.remove(&oldest) {
+                gone.stop.store(true, Ordering::Relaxed);
+                gone.moved.notify_one();
+            }
+        }
+        let known = Arc::new(Ahead {
+            reached: AtomicI64::new(index),
+            light: AtomicBool::new(light),
+            touched: StdMutex::new(Instant::now()),
+            stop: AtomicBool::new(false),
+            moved: Notify::new(),
+        });
+        ahead.insert(chapter, known.clone());
+        let images = self.clone();
+        tokio::spawn(async move {
+            images.fetch_ahead(chapter, &known).await;
+            let mut ahead = images.ahead.lock().unwrap_or_else(|e| e.into_inner());
+            if ahead.get(&chapter).is_some_and(|held| Arc::ptr_eq(held, &known)) {
+                ahead.remove(&chapter);
+            }
+        });
+    }
+
+    /// Fetches a chapter's pages into the cache, a few past the furthest one asked for,
+    /// until the chapter ends, goes idle, is let go of or a page fails. A page the reader
+    /// asks for while it is being fetched here waits for it rather than fetching it twice.
+    async fn fetch_ahead(&self, chapter: i64, known: &Ahead) {
+        if !matches!(self.kept(chapter).await, Ok(Kept::Remote)) {
+            return;
+        }
+        let Ok(count) = self.page_count(chapter).await else { return };
+        let mut next = known.reached.load(Ordering::Relaxed) + 1;
+        let mut fetching = tokio::task::JoinSet::new();
+        loop {
+            if known.stop.load(Ordering::Relaxed) {
+                break;
+            }
+            next = next.max(known.reached.load(Ordering::Relaxed) + 1);
+            while fetching.len() < AHEAD_AT_ONCE && next < count && next <= known.reached.load(Ordering::Relaxed) + AHEAD_PAGES {
+                let (images, index, light) = (self.clone(), next, known.light.load(Ordering::Relaxed));
+                fetching.spawn(async move {
+                    if light {
+                        images.lighter_page(chapter, index).await.is_ok()
+                    } else {
+                        images.page(chapter, index).await.is_ok()
+                    }
+                });
+                next += 1;
+            }
+            if fetching.is_empty() && next >= count {
+                break;
+            }
+            let idle_at = known.touched() + AHEAD_IDLE;
+            tokio::select! {
+                Some(done) = fetching.join_next() => {
+                    // A source that fails a page is left alone; the reader's own ask shows why.
+                    if !matches!(done, Ok(true)) {
+                        break;
+                    }
+                }
+                _ = known.moved.notified() => {}
+                _ = tokio::time::sleep_until(idle_at.into()) => {
+                    if known.touched().elapsed() >= AHEAD_IDLE {
+                        break;
+                    }
+                }
+            }
+        }
+        // Pages already on their way are let finish: one cut short would be fetched for nothing.
+        while fetching.join_next().await.is_some() {}
+    }
+
+    /// Stops fetching a chapter ahead.
+    fn stop_ahead(&self, chapter: i64) {
+        if let Some(gone) = self.ahead.lock().unwrap_or_else(|e| e.into_inner()).remove(&chapter) {
+            gone.stop.store(true, Ordering::Relaxed);
+            gone.moved.notify_one();
         }
     }
 

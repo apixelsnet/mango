@@ -1,6 +1,6 @@
 [package]
 name = "mango-reader"
-version = "1.5.1"
+version = "1.6.0"
 edition = "2021"
 description = "Self-hosted manga and manhwa reader"
 license = "Apache-2.0"
