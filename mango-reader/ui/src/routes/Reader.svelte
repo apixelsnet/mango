@@ -5,7 +5,7 @@
 
 <script lang="ts">
   import { lightParam } from '../lib/saver';
-  import { aheadFor, marginFor, watchPace } from '../lib/pace.svelte';
+  import { aheadFor, marginFor, stopwatch, timing } from '../lib/pace.svelte';
   import { name } from '../lib/named.svelte';
   import { flushSync, untrack } from 'svelte';
   import { get, message, send, type PageMark, type ReaderInfo } from '../lib/api';
@@ -648,17 +648,18 @@
     if (image.naturalWidth > image.naturalHeight && !wide[i]) wide[i] = true;
   }
 
-  // A slow connection loads more ahead than the reader's own number (lib/pace).
-  watchPace();
   let warmed = false;
   $effect(() => {
     if (!ready) return;
     if (paged) {
+      // A slow connection loads more ahead than the reader's own number (lib/pace).
       const ahead = Array.from({ length: aheadFor(p.ahead) }, (_, k) => reached + 1 + k);
       for (const i of [...ahead, shown[0] - 1]) {
         if (i < 0 || i >= total) continue;
         const image = new Image();
+        const done = stopwatch();
         image.onload = () => {
+          done();
           seen(i, image);
           drawn(i);
         };
@@ -1380,6 +1381,7 @@
             {:else if !waiting[i]}
               <img
                 src={look(i)}
+                use:timing
                 alt="{pageName(i)}{splitting(i) ? `, ${half === 0 ? 'first' : 'second'} half` : ''}"
                 draggable="false"
                 onload={(e) => {
@@ -1434,6 +1436,7 @@
                 <!-- Decoded off the main thread: a tall page arriving mid-scroll does not stall it. -->
                 <img
                   src={look(i, 'whole')}
+                  use:timing
                   alt={pageName(i)}
                   draggable="false"
                   decoding="async"
