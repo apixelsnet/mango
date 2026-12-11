@@ -13,6 +13,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
+    ffi::OsString,
     path::{Path, PathBuf},
     process::Stdio,
     sync::{
@@ -531,6 +532,11 @@ impl Host {
         // The host, the browser it may start and a lent display end together; see `end`.
         #[cfg(unix)]
         command.process_group(0);
+        // Extensions run in the host, and Mango's own settings are none of theirs: the first
+        // password, the token for the release list and the rest stay with Mango. What the host reads is set below.
+        for name in own_settings(std::env::vars_os().map(|(name, _)| name)) {
+            command.env_remove(name);
+        }
         let mut child = command
             .args(&self.cfg.jvm_args)
             // The classes a run loaded are kept in an archive beside the host's data when it
@@ -705,9 +711,22 @@ async fn lines<R: AsyncRead + Unpin>(stream: R, mut each: impl FnMut(&str)) {
     }
 }
 
+/// Which of `names` are Mango's own settings, kept from the host. MANGO_RUNTIME_VERSION is
+/// the image's, and the host tells it.
+fn own_settings(names: impl Iterator<Item = OsString>) -> Vec<OsString> {
+    names.filter(|name| name.to_str().is_some_and(|name| name.starts_with("MANGO_") && name != "MANGO_RUNTIME_VERSION")).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_host_is_not_given_mangos_settings() {
+        let names = ["MANGO_PASSWORD", "MANGO_RELEASES_TOKEN", "MANGO_HOST_TOKEN", "MANGO_RUNTIME_VERSION", "PATH", "JAVA_HOME", "TZ", "mango_password"];
+        let kept_from_host = own_settings(names.iter().map(OsString::from));
+        assert_eq!(kept_from_host, ["MANGO_PASSWORD", "MANGO_RELEASES_TOKEN", "MANGO_HOST_TOKEN"].map(OsString::from));
+    }
 
     #[test]
     fn ready_line() {
