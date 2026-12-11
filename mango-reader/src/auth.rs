@@ -810,6 +810,11 @@ impl Auth {
 
     /// Who a script calling /api is: an API token in `Authorization: Bearer`. A wrong one
     /// slows its sender down. A right one is not looked up again for a while.
+    ///
+    /// A right token opens even from an address that has to wait: a token is too long and
+    /// random to be guessed, so the wait guards nothing here, and it would only shut a script
+    /// out because someone else got a password wrong from the same address, as everyone does
+    /// behind one proxy or one home router.
     pub async fn bearer(&self, from: IpAddr, headers: &HeaderMap) -> Option<Who> {
         let given = headers.get(header::AUTHORIZATION).and_then(|value| value.to_str().ok()).and_then(|value| value.strip_prefix("Bearer "))?;
         let (key, now) = (format!("bearer:{}", token_hash(given.trim())), db::now());
@@ -818,9 +823,7 @@ impl Auth {
             return Some(Who { id: account.id, name: account.name, admin: account.admin });
         }
         let from = bucket(from);
-        if wait_in(&self.strikes, &from) > 0 {
-            return None;
-        }
+        let waiting = wait_in(&self.strikes, &from) > 0;
         let hash = token_hash(given.trim());
         let found = self
             .db
@@ -837,7 +840,10 @@ impl Auth {
             .ok()
             .flatten();
         let Some(account) = found.and_then(|user| self.account(user).ok()) else {
-            strike_in(&self.strikes, from);
+            // One that has to wait already is not held up any longer, as before.
+            if !waiting {
+                strike_in(&self.strikes, from);
+            }
             return None;
         };
         let mut basics = locked(&self.basics);
@@ -1719,6 +1725,25 @@ mod tests {
         // Even the right password waits now, but only from that address.
         assert_eq!(auth.login(here, "", "correct horse".into(), "", String::new()).await.unwrap_err().code, "too_many_tries");
         assert!(auth.login(there, "", "correct horse".into(), "", String::new()).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn wrong_passwords_do_not_hold_up_a_right_api_token() {
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let auth = Auth::open(db, true, 8787, Some("correct horse".into()), Front::default()).await.unwrap();
+        // One address for everyone, as behind a proxy or a home router.
+        let here: IpAddr = [10, 0, 0, 1].into();
+        let session = auth.login(here, "", "correct horse".into(), "", String::new()).await.unwrap();
+        let secret = auth.add_app(&with(&auth, &session), "Script", true).await.unwrap().password.unwrap();
+        let bearer = |token: &str| -> HeaderMap { [(header::AUTHORIZATION, format!("Bearer {token}").parse().unwrap())].into_iter().collect() };
+        for _ in 0..FREE_TRIES {
+            assert_eq!(auth.login(here, "", "nope nope".into(), "", String::new()).await.unwrap_err().code, "wrong_password");
+        }
+        assert_eq!(auth.login(here, "", "correct horse".into(), "", String::new()).await.unwrap_err().code, "too_many_tries");
+
+        assert_eq!(auth.bearer(here, &bearer(&secret)).await.map(|who| who.id), Some(OWNER), "the token was never remembered, and still opens");
+        assert!(auth.bearer(here, &bearer("not-a-token")).await.is_none());
+        assert_eq!(auth.login(here, "", "correct horse".into(), "", String::new()).await.unwrap_err().code, "too_many_tries", "and passwords still wait");
     }
 
     #[tokio::test]

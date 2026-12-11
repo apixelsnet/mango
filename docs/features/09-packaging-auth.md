@@ -247,7 +247,7 @@ Not checked: a real authenticator app scanning the picture.
 ## Signed-in devices, and API tokens (2026-11-14)
 
 - **Signed-in devices** (Settings › Account): every browser signed in to the account, with when it signed in and was last used, and Sign out for each but the one asking. `GET /api/auth/devices`, `DELETE /api/auth/devices/<id>`; a device's id is a hash of its session's hash, so the list gives nothing away.
-- **API tokens**: an app password made "For scripts (API)" is also a token for `/api`, sent as `Authorization: Bearer <token>`. It may do all the account can. Plain app passwords still open only the reading-app routes. A wrong token slows its sender down, as a wrong password does. Revoking it takes effect at once. The routes are listed in `docs/api.md`, which a test keeps in step with the router.
+- **API tokens**: an app password made "For scripts (API)" is also a token for `/api`, sent as `Authorization: Bearer <token>`. It may do all the account can. Plain app passwords still open only the reading-app routes. A wrong token slows its sender down, as a wrong password does; a right one opens even while its address waits. Revoking it takes effect at once. The routes are listed in `docs/api.md`, which a test keeps in step with the router.
 - **Behind more than one proxy**: `MANGO_PROXY_HOPS` says how many stand in front (see the table above), so behind a CDN and a proxy of the owner's own, wrong passwords are counted by the address the CDN saw, not the CDN's own.
 
 Checked by unit tests (`two_step` covers tokens, `callers_are_told_apart_by_network` the hops) and on Linux against a running Mango.
