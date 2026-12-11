@@ -70,6 +70,10 @@ pub const MAX_COVER: usize = 8 << 20;
 /// How many pages past the furthest one a reader asked for are fetched from the source
 /// before they are asked for, so turning a page does not wait on the source.
 const AHEAD_PAGES: i64 = 12;
+/// How many of those are fetched for a chapter just opened. One more follows for each page
+/// the reader moves on, up to AHEAD_PAGES, so a chapter opened and left costs the source
+/// a few pages rather than a dozen.
+const AHEAD_FIRST: i64 = 2;
 /// How many of those pages are fetched at once, to go easy on the source.
 const AHEAD_AT_ONCE: usize = 2;
 /// How many chapters of an account are fetched ahead at once: the one being read and the
@@ -209,6 +213,8 @@ pub struct Images {
 
 /// A chapter whose pages are being fetched ahead of the reader.
 struct Ahead {
+    /// The page the reader started from.
+    first: i64,
     /// The furthest page asked for.
     reached: AtomicI64,
     /// Whether the reader asks for lighter pages, which are then made ahead too.
@@ -224,6 +230,18 @@ impl Ahead {
     fn touched(&self) -> Instant {
         *self.touched.lock().unwrap_or_else(|e| e.into_inner())
     }
+
+    /// The last page to fetch now: a few past the furthest one asked for, more the further
+    /// the reader has come.
+    fn until(&self) -> i64 {
+        let reached = self.reached.load(Ordering::Relaxed);
+        reached + ahead_of(self.first, reached)
+    }
+}
+
+/// How many pages to fetch past `reached` for a reader who started at `first`.
+fn ahead_of(first: i64, reached: i64) -> i64 {
+    (AHEAD_FIRST + (reached - first).max(0)).min(AHEAD_PAGES)
 }
 
 impl Images {
@@ -545,6 +563,7 @@ impl Images {
             }
         }
         let known = Arc::new(Ahead {
+            first: index,
             reached: AtomicI64::new(index),
             light: AtomicBool::new(light),
             touched: StdMutex::new(Instant::now()),
@@ -577,7 +596,7 @@ impl Images {
                 break;
             }
             next = next.max(known.reached.load(Ordering::Relaxed) + 1);
-            while fetching.len() < AHEAD_AT_ONCE && next < count && next <= known.reached.load(Ordering::Relaxed) + AHEAD_PAGES {
+            while fetching.len() < AHEAD_AT_ONCE && next < count && next <= known.until() {
                 let (images, index, light) = (self.clone(), next, known.light.load(Ordering::Relaxed));
                 fetching.spawn(async move {
                     if light {
@@ -1075,6 +1094,17 @@ pub fn sniff(bytes: &[u8]) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chapter_just_opened_is_fetched_only_a_little_ahead() {
+        assert_eq!(ahead_of(0, 0), AHEAD_FIRST, "opened: a couple of pages");
+        assert_eq!(ahead_of(0, 2), AHEAD_FIRST + 2, "one more for each page the reader moved on");
+        assert_eq!(ahead_of(0, 40), AHEAD_PAGES, "never more than the most");
+        assert_eq!(ahead_of(10, 10), AHEAD_FIRST, "counted from where the reader started");
+        assert_eq!(ahead_of(10, 4), AHEAD_FIRST, "going back does not shrink it below the start");
+        // Three pages read and the chapter left: pages 0 to 6 fetched, not 0 to 14.
+        assert_eq!(2 + ahead_of(0, 2), 6);
+    }
 
     #[test]
     fn knows_images_from_other_things() {
