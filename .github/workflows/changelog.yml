@@ -1,18 +1,21 @@
 name: Changelog
 
-# Gives a pull request the label that puts it in a section of the release notes
-# (.github/release.yml), by the first word of its title: "feat" is Added, "fix" is
-# Fixed, anything else (perf, refactor, docs, ci, chore, deps) is Changed. A pull
+# Gives a merged pull request the label that puts it in a section of the release
+# notes (.github/release.yml), by the first word of its title: "feat" is Added, "fix"
+# is Fixed, anything else (perf, refactor, docs, ci, chore, deps) is Changed. A pull
 # request that has a changelog label already keeps it, so one set by hand stands.
 #
-# pull_request_target, so it may label a pull request from a fork too. It checks
-# nothing out and runs none of the pull request's code.
+# It runs when a pull request lands on main, from a fork too, and labels it then:
+# the notes are only written at release time. GitHub no longer runs
+# pull_request_target on public repositories by default, and this needs no such
+# trigger. It checks nothing out and runs no pull request's code.
 
 on:
-  pull_request_target:
-    types: [opened, reopened, edited]
+  push:
+    branches: [main]
 
 permissions:
+  contents: read
   pull-requests: write
 
 jobs:
@@ -24,19 +27,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          NUMBER: ${{ github.event.pull_request.number }}
-          # The title is the author's text: it is only ever read from here, never
-          # put into the script.
-          TITLE: ${{ github.event.pull_request.title }}
-          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          SHA: ${{ github.sha }}
         run: |
-          if jq -e 'any(startswith("changelog: "))' <<<"$LABELS" >/dev/null; then
-            echo "It has a changelog label already."
-            exit 0
-          fi
-          case "$(tr '[:upper:]' '[:lower:]' <<<"$TITLE")" in
-            feat*) label="changelog: added" ;;
-            fix*) label="changelog: fixed" ;;
-            *) label="changelog: changed" ;;
-          esac
-          gh pr edit "$NUMBER" --add-label "$label"
+          # The pull requests this commit merged; none for a commit pushed straight to main.
+          # Titles are the authors' text: they are only read as data, never run.
+          gh api "repos/$GH_REPO/commits/$SHA/pulls" \
+            --jq '.[] | select(.merged_at != null) | {number, title, labels: [.labels[].name]} | @json' |
+          while IFS= read -r pr; do
+            number=$(jq -r '.number' <<<"$pr")
+            if jq -e '.labels | any(startswith("changelog: "))' <<<"$pr" >/dev/null; then
+              echo "#$number has a changelog label already."
+              continue
+            fi
+            case "$(jq -r '.title' <<<"$pr" | tr '[:upper:]' '[:lower:]')" in
+              feat*) label="changelog: added" ;;
+              fix*) label="changelog: fixed" ;;
+              *) label="changelog: changed" ;;
+            esac
+            gh pr edit "$number" --add-label "$label"
+            echo "#$number: $label"
+          done
