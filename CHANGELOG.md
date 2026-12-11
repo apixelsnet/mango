@@ -6,6 +6,7 @@ What changed for people who read with Mango, in plain words. Changes to how Mang
 
 ### Fixed
 - **Gentler on sources**: opening a chapter that isn't downloaded no longer fetches 12 pages from the source at once. Mango fetches 2 ahead at first and more as you read on, so a chapter you only glance at costs the source a few pages, not a dozen. Turning pages stays as quick.
+- **API tokens keep working after wrong passwords**: when someone got a password wrong from the same address as your scripts, as happens behind one router or proxy, Mango turned your API tokens away too until the wait ran out. A right token now always opens; wrong ones and passwords still wait.
 
 ## 1.6.0 — 2026-12-09
 
