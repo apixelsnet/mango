@@ -2,6 +2,11 @@
 
 What changed for people who read with Mango, in plain words. Changes to how Mango is built and tested are left out; the release pages list every pull request. Versions follow `MAJOR.MINOR.PATCH`. Notes for versions before 1.5.2 are on the [releases page](https://github.com/apixelsnet/mango/releases).
 
+## Unreleased
+
+### Fixed
+- **Gentler on sources**: opening a chapter that isn't downloaded no longer fetches 12 pages from the source at once. Mango fetches 2 ahead at first and more as you read on, so a chapter you only glance at costs the source a few pages, not a dozen. Turning pages stays as quick.
+
 ## 1.6.0 — 2026-12-09
 
 ### Added
