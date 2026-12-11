@@ -16,8 +16,8 @@
 # The Suwayomi jar is MPL-2.0; its source is at
 # https://github.com/Suwayomi/Suwayomi-Server at the tag named below.
 
-ARG SUWAYOMI_VERSION=v2.4.2366
-ARG SUWAYOMI_SHA256=af9feb20af9d7ebe9e30769e6c6ebc7fc7ab1c447388d42e0280b1da5fe07bfd
+ARG SUWAYOMI_VERSION=v2.4.2373
+ARG SUWAYOMI_SHA256=dd05d523cc785b7acf90c9feac0bc84c53d5fb3af5ab2a33653646e2076e5217
 # The Bouncy Castle that runtime.jar carries. The build stops when they differ, as
 # after a runtime upgrade that brings another.
 ARG BCPROV_VERSION=1.85.2
