@@ -194,7 +194,10 @@ jobs:
       - name: Start it
         run: |
           docker run -d --name mango -p 127.0.0.1:8787:8787 -e MANGO_PASSWORD=smoke-test-password -e MANGO_HOST_IDLE_SECS=10 mango:ci
-          for _ in $(seq 1 60); do curl -fsS http://127.0.0.1:8787/api/health && break; sleep 2; done
+          # /api/health wants a session, so it answers 401 even when Mango is up. `mango health` is
+          # the image's own health check; the last one fails the step if Mango never came up.
+          for _ in $(seq 1 60); do docker exec mango mango health >/dev/null 2>&1 && break; sleep 2; done
+          docker exec mango mango health
           docker exec mango mango version
           uname -m
 
