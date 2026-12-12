@@ -1,7 +1,7 @@
 # How GitHub sorts a release's notes, which the Release workflow asks it to write
 # (`--generate-notes`). A pull request goes in the first section whose label it has.
-# The Changelog workflow gives every pull request one of the three by its title;
-# change the label by hand to move it.
+# The Changelog workflow gives every pull request one of the three by its title when
+# it is merged; change the label by hand to move it.
 
 changelog:
   exclude:
