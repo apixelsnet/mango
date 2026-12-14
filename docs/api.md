@@ -10,6 +10,8 @@ Every screen of Mango talks to the server through `/api`, and scripts can use th
 
 A test in `api.rs` checks that every route the server answers is listed here.
 
+For tools, [`openapi.yaml`](openapi.yaml) describes the same routes in OpenAPI 3.1, with what each one takes and answers. Another test checks that it has every route the server answers, and no other.
+
 ## Account and sign-in
 
 | Route | What it does |
