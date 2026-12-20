@@ -8,7 +8,8 @@ then loads more extensions and reports the host's memory.
 
 The store and the extension are not named here. They come from the environment:
 
-    MANGO_SMOKE_STORE  the address of a Mihon-compatible extension store's repo.json
+    MANGO_SMOKE_STORE  the address of a file in a Mihon-compatible extension store,
+                       such as its repo.json or its index.pb
     MANGO_SMOKE_PKG    the package of an extension in that store
 
 With a solver address, which must be the one the host was started with
@@ -34,7 +35,7 @@ import time
 import urllib.request
 
 try:
-    # The folder the store's files are in: its repo.json's address without the file.
+    # The folder the store's files are in: the address given, without the file.
     STORE = os.environ["MANGO_SMOKE_STORE"].rsplit("/", 1)[0]
     TEST_PKG = os.environ["MANGO_SMOKE_PKG"]
 except KeyError as missing:
