@@ -5,6 +5,11 @@ name: CI
 # work in Chromium and Firefox against a stand-in API, the extension host compiles, the
 # desktop shell compiles, Rust code is formatted, and no dependency has a known serious
 # advisory. Pushes to main also build and start the image on amd64 and arm64.
+#
+# A change to documentation alone (Markdown, docs/, .github/ other than this file)
+# skips all of that: the first job says whether anything else changed. A file the
+# Rust code builds in, such as docs/api.md, counts as code. A skipped job counts as
+# passed for the required checks; a failed first job runs everything.
 
 on:
   push:
@@ -20,8 +25,66 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: What changed
+    runs-on: ubuntu-24.04
+    outputs:
+      code: ${{ steps.look.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # A pull request is checked out as its merge commit: the first parent is the base.
+          fetch-depth: 2
+
+      - name: Code, or documentation alone
+        id: look
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          code() { echo "code=true" >>"$GITHUB_OUTPUT"; echo "$1"; exit 0; }
+
+          case "$EVENT" in
+            pull_request) base=HEAD^1 ;;
+            push)
+              if [[ "$BEFORE" =~ ^0+$ ]] || ! git fetch --quiet --depth=1 origin "$BEFORE"; then
+                code "The commit before this push is not at hand: everything runs."
+              fi
+              base=$BEFORE ;;
+            *) code "Run by hand: everything runs." ;;
+          esac
+
+          # What the Rust code builds in with include_str! and include_bytes!, from the root.
+          embedded=$({ git grep -oE 'include_(str|bytes)!\("[^"]+"\)' -- '*.rs' || true; } |
+            while IFS=: read -r file call; do
+              rel=${call#*\"}
+              realpath -m --relative-to=. "$(dirname "$file")/${rel%\"*}"
+            done)
+
+          if ! changed=$(git diff --name-only --no-renames "$base" HEAD) || [ -z "$changed" ]; then
+            code "No list of changed files: everything runs."
+          fi
+
+          while IFS= read -r path; do
+            if grep -qxF "$path" <<<"$embedded"; then
+              code "$path is built into the code: everything runs."
+            fi
+            case "$path" in
+              .github/workflows/ci.yml) code "$path is this workflow: everything runs." ;;
+              *.md | docs/* | .github/*) ;;
+              *) code "$path is code: everything runs." ;;
+            esac
+          done <<<"$changed"
+
+          echo "code=false" >>"$GITHUB_OUTPUT"
+          echo "Documentation alone changed: the build and the tests are skipped."
+
   test:
     name: UI and core
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -66,6 +129,8 @@ jobs:
 
   browser:
     name: UI in a browser
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -100,6 +165,8 @@ jobs:
 
   host:
     name: Extension host
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -114,6 +181,8 @@ jobs:
 
   dependencies:
     name: Dependency advisories
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -141,6 +210,8 @@ jobs:
 
   shell:
     name: Desktop shell
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -175,7 +246,8 @@ jobs:
   # pull requests: it takes about as long as a release build.
   image:
     name: Image on ${{ matrix.arch }}
-    if: github.event_name != 'pull_request'
+    needs: changes
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.changes.outputs.code != 'false' }}
     strategy:
       fail-fast: false
       matrix:
