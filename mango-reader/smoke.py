@@ -18,8 +18,10 @@ so the sleep check is quick.
 The store and the extension it tries are not named here. They come from the
 environment:
 
-    MANGO_SMOKE_STORE       the address of a Mihon-compatible extension store's repo.json
-    MANGO_SMOKE_STORE_LINK  the same store, by the link to its index.pb
+    MANGO_SMOKE_STORE       the address of a Mihon-compatible extension store: its
+                            repo.json, or its index.pb if it publishes no repo.json
+    MANGO_SMOKE_STORE_LINK  the same store by another address, such as another link
+                            to its index.pb
     MANGO_SMOKE_PKG         the package of an extension in that store whose sources
                             come in several languages, English among them
 """
