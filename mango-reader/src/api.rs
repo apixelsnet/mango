@@ -1414,11 +1414,9 @@ mod tests {
         assert!(!names("", mark));
     }
 
-    /// Every route the server answers is in the API reference, so the reference cannot fall behind.
-    #[test]
-    fn every_route_is_in_the_reference() {
-        let reference = include_str!("../../docs/api.md");
-        let mut missing = Vec::new();
+    /// Every route the server answers, as `GET /api/library`, read from the routers' lines.
+    fn served() -> Vec<String> {
+        let mut routes = Vec::new();
         for (source, prefix) in [(include_str!("api.rs"), "/api"), (include_str!("auth.rs"), "/api/auth")] {
             // Only the router's lines: `.route("/path", get(a).put(b))`.
             for line in source.lines().map(str::trim).filter(|line| line.starts_with(".route(\"")) {
@@ -1426,14 +1424,43 @@ mod tests {
                 let path = if path == "/" { prefix.to_owned() } else { format!("{prefix}{path}") };
                 for method in ["get", "post", "put", "delete"] {
                     if line.contains(&format!("{method}(")) {
-                        let listed = format!("`{} {path}`", method.to_uppercase());
-                        if !reference.contains(&listed) {
-                            missing.push(listed);
-                        }
+                        routes.push(format!("{} {path}", method.to_uppercase()));
                     }
                 }
             }
         }
+        routes
+    }
+
+    /// Every route the server answers is in the API reference, so the reference cannot fall behind.
+    #[test]
+    fn every_route_is_in_the_reference() {
+        let reference = include_str!("../../docs/api.md");
+        let missing: Vec<_> = served().into_iter().filter(|route| !reference.contains(&format!("`{route}`"))).collect();
         assert!(missing.is_empty(), "not in docs/api.md: {missing:?}");
+    }
+
+    /// The OpenAPI file describes every route the server answers and no other, so a route
+    /// added, removed or renamed without it fails here.
+    #[test]
+    fn the_openapi_file_has_every_route_and_no_other() {
+        let file = include_str!("../../docs/openapi.yaml");
+        let paths = file.split_once("\npaths:\n").expect("openapi.yaml has paths").1;
+        let paths = paths.split_once("\ncomponents:").map_or(paths, |(paths, _)| paths);
+        // A path is a key two spaces in, its methods are keys four spaces in.
+        let (mut described, mut path) = (Vec::new(), "");
+        for line in paths.lines() {
+            if let Some(key) = line.strip_prefix("  /").and_then(|key| key.strip_suffix(':')) {
+                path = key;
+            } else if let Some(method) = line.strip_prefix("    ").and_then(|key| key.strip_suffix(':')) {
+                if ["get", "post", "put", "delete"].contains(&method) {
+                    described.push(format!("{} /{path}", method.to_uppercase()));
+                }
+            }
+        }
+        let served = served();
+        let missing: Vec<_> = served.iter().filter(|route| !described.contains(route)).collect();
+        let extra: Vec<_> = described.iter().filter(|route| !served.contains(route)).collect();
+        assert!(missing.is_empty() && extra.is_empty(), "not in docs/openapi.yaml: {missing:?}; in it, but not answered by the server: {extra:?}");
     }
 }
