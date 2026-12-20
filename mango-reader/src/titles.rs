@@ -15,7 +15,11 @@ use reqwest::Method;
 use rusqlite::{params, types::Value as Sql, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{cmp::Reverse, collections::HashMap, sync::Arc};
+use std::{
+    cmp::Reverse,
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 pub const READER_MODES: [&str; 5] = ["ltr", "rtl", "vertical", "webtoon", "sideways"];
 /// The detail fields that can be edited by hand. An edited one is locked: a refresh from
@@ -1308,6 +1312,12 @@ pub(crate) fn apply_update(
             known
         };
         let first_fetch = known.is_empty();
+        // Half or more of what was listed left in one answer: the source moved the title.
+        let moved = {
+            let listed: HashSet<&str> = chapters.iter().map(|c| c.url.as_str()).collect();
+            known.keys().filter(|url| !listed.contains(url.as_str())).count()
+        };
+        let swapped = moved >= 2 && moved * 2 >= known.len();
         // An empty answer for a title that had chapters is a source hiccup, not a deletion.
         if !chapters.is_empty() {
             tx.execute("DELETE FROM chapters_left WHERE manga_id = ?1 AND left_at < ?2", params![id, now - LEFT_KEPT_FOR])?;
@@ -1320,6 +1330,8 @@ pub(crate) fn apply_update(
                     known.insert(url, existing);
                 }
             }
+            // What is read of the chapters still leaving goes to those arriving in their place.
+            let leaving = Leaving::of(&tx, &known, chapters, swapped)?;
             for (order, chapter) in chapters.iter().enumerate().filter(|(_, c)| !c.url.is_empty()) {
                 let number = if chapter.chapter_number >= 0.0 { chapter.chapter_number } else { number_from_name(&chapter.name) };
                 let memo = chapter.memo.to_string();
@@ -1346,8 +1358,11 @@ pub(crate) fn apply_update(
                         )?;
                         if inserted == 1 {
                             let row = tx.last_insert_rowid();
-                            // A chapter the source left out of an earlier answer comes back as it was.
-                            let back = came_back(&tx, id, row, number, &chapter.name, chapter.scanlator.as_deref())?;
+                            // A chapter that left under another address in this answer, or that the
+                            // source left out of an earlier answer, comes back as it was.
+                            let back = leaving.same(&tx, row, number, &chapter.name)?
+                                || came_back(&tx, id, row, number, &chapter.name, chapter.scanlator.as_deref())?
+                                || leaving.behind(&tx, row, number)?;
                             if !back && !first_fetch {
                                 added.push(row);
                             }
@@ -1455,6 +1470,85 @@ fn came_back(tx: &Connection, manga: i64, chapter: i64, number: f64, name: &str,
     Ok(true)
 }
 
+/// What was read of one chapter, or of several uploads of it, that leaves in an answer.
+#[derive(Default)]
+struct Kept {
+    read: bool,
+    page: i64,
+    bookmark: bool,
+    read_at: Option<i64>,
+    fetched_at: Option<i64>,
+}
+
+/// The chapters that leave in one answer and could not be matched one to one with a chapter
+/// that arrives (`readdressed`): when the group's name changed, or a number is listed twice.
+/// A chapter arriving with the same number (or, with none, name) takes what was read of them,
+/// and is not news. When the source moved the title (`swapped`), a chapter arriving with a
+/// number at or below the highest that left is not news either, and one at or below the
+/// highest read is read, as when a title moves to another source (`migrate`).
+struct Leaving {
+    by_key: HashMap<crate::migrate::Key, Kept>,
+    swapped: bool,
+    /// The highest number that left, and the highest that was read: hundredths, as `Key`.
+    last: Option<i64>,
+    furthest: Option<i64>,
+    /// The earliest any of them was first seen.
+    first_seen: Option<i64>,
+}
+
+impl Leaving {
+    fn of(tx: &Connection, known: &HashMap<String, i64>, chapters: &[WireChapter], swapped: bool) -> Result<Self> {
+        use crate::migrate::{key, Key};
+        let mut leaving = Leaving { by_key: HashMap::new(), swapped, last: None, furthest: None, first_seen: None };
+        let listed: HashSet<&str> = chapters.iter().map(|c| c.url.as_str()).collect();
+        let mut stmt = tx.prepare("SELECT chapter_number, name, read, last_page_read, bookmark, read_at, fetched_at FROM chapters WHERE id = ?1")?;
+        for (_, id) in known.iter().filter(|(url, _)| !listed.contains(url.as_str())) {
+            type Row = (f64, String, bool, i64, bool, Option<i64>, i64);
+            let row: Option<Row> =
+                stmt.query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))).optional()?;
+            let Some((number, name, read, page, bookmark, read_at, fetched_at)) = row else { continue };
+            let at = key(number, &name);
+            if let Key::Number(n) = at {
+                leaving.last = leaving.last.max(Some(n));
+                if read {
+                    leaving.furthest = leaving.furthest.max(Some(n));
+                }
+            }
+            leaving.first_seen = Some(leaving.first_seen.map_or(fetched_at, |seen| seen.min(fetched_at)));
+            let kept = leaving.by_key.entry(at).or_default();
+            kept.read |= read;
+            kept.page = kept.page.max(page);
+            kept.bookmark |= bookmark;
+            kept.read_at = kept.read_at.max(read_at);
+            kept.fetched_at = Some(kept.fetched_at.map_or(fetched_at, |seen| seen.min(fetched_at)));
+        }
+        Ok(leaving)
+    }
+
+    /// Gives a chapter just added what was read of the chapters with its number that left.
+    fn same(&self, tx: &Connection, chapter: i64, number: f64, name: &str) -> Result<bool> {
+        let Some(kept) = self.by_key.get(&crate::migrate::key(number, name)) else { return Ok(false) };
+        tx.execute(
+            "UPDATE chapters SET read = ?2, last_page_read = ?3, bookmark = ?4, read_at = ?5, fetched_at = COALESCE(?6, fetched_at) WHERE id = ?1",
+            params![chapter, kept.read, if kept.read { 0 } else { kept.page }, kept.bookmark, kept.read_at, kept.fetched_at],
+        )?;
+        Ok(true)
+    }
+
+    /// After a move, a chapter just added that comes before the last one that left was
+    /// listed before under another number: not news, and read when reading had gone past it.
+    fn behind(&self, tx: &Connection, chapter: i64, number: f64) -> Result<bool> {
+        let (Some(last), Some(first_seen)) = (self.last, self.first_seen) else { return Ok(false) };
+        let crate::migrate::Key::Number(n) = crate::migrate::key(number, "") else { return Ok(false) };
+        if !self.swapped || n > last {
+            return Ok(false);
+        }
+        let read = self.furthest.is_some_and(|furthest| n <= furthest);
+        tx.execute("UPDATE chapters SET read = read OR ?2, fetched_at = MIN(fetched_at, ?3) WHERE id = ?1", params![chapter, read, first_seen])?;
+        Ok(true)
+    }
+}
+
 /// Chapters a source now lists under new addresses, matched to the rows they had under the
 /// old ones: new address, row. A site that is redesigned, or uploads its chapters again,
 /// changes every address; without this each old chapter not on disk was deleted, with its
@@ -1463,13 +1557,15 @@ fn came_back(tx: &Connection, manga: i64, chapter: i64, number: f64, name: &str,
 ///
 /// A chapter that left and one that arrived in the same answer are the same when their
 /// numbers agree to the hundredth (or, with no number, their names), as when a title moves
-/// to another source (`migrate::key`), and their scanlation groups agree. Only one-to-one
-/// matches count: when two chapters that left, or two that arrived, share a number and a
-/// group, none of them is matched, and they go and come as before.
+/// to another source (`migrate::key`), and their scanlation groups agree. Then, among those
+/// still unmatched, when their numbers agree whatever the group: a new site or extension
+/// often names the group otherwise, or not at all. Only one-to-one matches count: when two
+/// chapters that left, or two that arrived, share what is compared, none of them is matched
+/// here, and `Leaving` carries what was read of them instead.
 fn readdressed(tx: &Connection, manga: i64, known: &HashMap<String, i64>, chapters: &[WireChapter]) -> Result<Vec<(String, i64)>> {
     use crate::migrate::{key, Key};
-    use std::collections::{hash_map::Entry, HashSet};
-    fn one<T>(map: &mut HashMap<(Key, String), Option<T>>, at: (Key, String), value: T) {
+    use std::collections::hash_map::Entry;
+    fn one(map: &mut HashMap<(Key, String), Option<usize>>, at: (Key, String), value: usize) {
         match map.entry(at) {
             Entry::Occupied(mut taken) => *taken.get_mut() = None,
             Entry::Vacant(free) => drop(free.insert(Some(value))),
@@ -1478,25 +1574,48 @@ fn readdressed(tx: &Connection, manga: i64, known: &HashMap<String, i64>, chapte
     let group = |name: Option<&str>| name.unwrap_or("").trim().to_lowercase();
     let listed: HashSet<&str> = chapters.iter().map(|c| c.url.as_str()).collect();
 
-    let mut arriving: HashMap<(Key, String), Option<&str>> = HashMap::new();
-    for chapter in chapters.iter().filter(|c| !c.url.is_empty() && !known.contains_key(&c.url)) {
-        let number = if chapter.chapter_number >= 0.0 { chapter.chapter_number } else { number_from_name(&chapter.name) };
-        one(&mut arriving, (key(number, &chapter.name), group(chapter.scanlator.as_deref())), chapter.url.as_str());
-    }
+    // Number, name, group, and the address or the row.
+    let arriving: Vec<(f64, &str, String, &str)> = chapters
+        .iter()
+        .filter(|c| !c.url.is_empty() && !known.contains_key(&c.url))
+        .map(|c| {
+            let number = if c.chapter_number >= 0.0 { c.chapter_number } else { number_from_name(&c.name) };
+            (number, c.name.as_str(), group(c.scanlator.as_deref()), c.url.as_str())
+        })
+        .collect();
     if arriving.is_empty() {
         return Ok(Vec::new());
     }
-    let mut leaving: HashMap<(Key, String), Option<i64>> = HashMap::new();
+    let mut leaving: Vec<(f64, String, String, i64)> = Vec::new();
     let mut stmt = tx.prepare("SELECT url, id, chapter_number, name, scanlator FROM chapters WHERE manga_id = ?1")?;
     let rows =
         stmt.query_map([manga], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, f64>(2)?, r.get::<_, String>(3)?, r.get::<_, Option<String>>(4)?)))?;
     for row in rows {
         let (url, id, number, name, scanlator) = row?;
         if !listed.contains(url.as_str()) {
-            one(&mut leaving, (key(number, &name), group(scanlator.as_deref())), id);
+            leaving.push((number, name, group(scanlator.as_deref()), id));
         }
     }
-    Ok(arriving.into_iter().filter_map(|(at, url)| Some((url?.to_owned(), leaving.get(&at).copied().flatten()?))).collect())
+
+    let (mut came, mut went) = (vec![false; arriving.len()], vec![false; leaving.len()]);
+    let mut matched = Vec::new();
+    for by_group in [true, false] {
+        let at = |number: f64, name: &str, grp: &str| (key(number, name), if by_group { grp.to_owned() } else { String::new() });
+        let (mut arrive, mut leave) = (HashMap::new(), HashMap::new());
+        for (i, (number, name, grp, _)) in arriving.iter().enumerate().filter(|(i, _)| !came[*i]) {
+            one(&mut arrive, at(*number, name, grp), i);
+        }
+        for (i, (number, name, grp, _)) in leaving.iter().enumerate().filter(|(i, _)| !went[*i]) {
+            one(&mut leave, at(*number, name, grp), i);
+        }
+        for (at, a) in arrive {
+            if let (Some(a), Some(Some(l))) = (a, leave.get(&at)) {
+                (came[a], went[*l]) = (true, true);
+                matched.push((arriving[a].3.to_owned(), leaving[*l].3));
+            }
+        }
+    }
+    Ok(matched)
 }
 
 #[cfg(test)]
@@ -1594,7 +1713,9 @@ mod tests {
         assert!(ids.contains(&one), "the same row, so history and saved pages stay");
         assert_eq!(at("/new/2").3, 7);
 
-        // Two arrivals with one number and group match nothing: they come as new, as before.
+        // Two arrivals with one number match no row, but take what was read of the chapter
+        // that left with it, and are not news.
+        conn.execute("UPDATE chapters SET read = 1 WHERE manga_id = ?1 AND url = '/new/4'", [id]).unwrap();
         let twice = [
             chapter("/z/4a", "Chapter 4", 0),
             chapter("/z/4b", "Chapter 4", 0),
@@ -1603,6 +1724,59 @@ mod tests {
             chapter("/new/1", "Chapter 1", 0),
         ];
         let added = apply_update(&mut conn, id, &manga("/a", "Alpha"), &twice, false, true).unwrap();
+        assert!(added.is_empty(), "chapter 4 was seen before");
+        let read: i64 = conn.query_row("SELECT COUNT(*) FROM chapters WHERE manga_id = ?1 AND url LIKE '/z/4_' AND read", [id], |r| r.get(0)).unwrap();
+        assert_eq!(read, 2, "both uploads are read");
+    }
+
+    fn grouped(url: &str, name: &str, group: Option<&str>) -> WireChapter {
+        serde_json::from_value(json!({ "url": url, "name": name, "scanlator": group })).unwrap()
+    }
+
+    #[test]
+    fn a_source_that_renames_its_groups_keeps_what_was_read() {
+        let mut conn = database();
+        let id = save_listing(&mut conn, 7, &[manga("/a", "Alpha")]).unwrap()[0].id;
+        let old = [
+            grouped("/old/3", "Chapter 3", Some("Team A")),
+            grouped("/old/2", "Chapter 2", Some("Team A")),
+            grouped("/old/1", "Chapter 1", Some("Team A")),
+            grouped("/old/1b", "Chapter 1", Some("Team B")),
+        ];
+        apply_update(&mut conn, id, &manga("/a", "Alpha"), &old, false, true).unwrap();
+        conn.execute("UPDATE chapters SET read = 1, read_at = 5 WHERE manga_id = ?1 AND url IN ('/old/1', '/old/2')", [id]).unwrap();
+        let ids: Vec<i64> = read_title(&conn, id).unwrap().chapters.iter().map(|c| c.id).collect();
+
+        // A new extension lists every chapter at a new address, with no group.
+        let new = [grouped("/new/4", "Chapter 4", None), grouped("/new/3", "Chapter 3", None), grouped("/new/2", "Chapter 2", None), grouped("/new/1", "Chapter 1", None)];
+        let added = apply_update(&mut conn, id, &manga("/a", "Alpha"), &new, false, true).unwrap();
+        let title = read_title(&conn, id).unwrap();
+        assert_eq!(added, [title.chapters[0].id], "only chapter 4 is news");
+        let read: Vec<(&str, bool)> = title.chapters.iter().map(|c| (c.name.as_str(), c.read)).collect();
+        assert_eq!(read, [("Chapter 4", false), ("Chapter 3", false), ("Chapter 2", true), ("Chapter 1", true)]);
+        assert!(ids.contains(&title.chapters[2].id), "chapter 2 keeps its row, whatever its group is called");
+        assert!(!ids.contains(&title.chapters[3].id), "chapter 1 was uploaded twice, so no row is its own");
+    }
+
+    #[test]
+    fn a_source_that_renumbers_keeps_the_place_reached() {
+        let mut conn = database();
+        let id = save_listing(&mut conn, 7, &[manga("/a", "Alpha")]).unwrap()[0].id;
+        let old = [chapter("/old/3", "Chapter 3", 0), chapter("/old/2", "Chapter 2", 0), chapter("/old/1", "Chapter 1", 0)];
+        apply_update(&mut conn, id, &manga("/a", "Alpha"), &old, false, true).unwrap();
+        conn.execute("UPDATE chapters SET read = 1 WHERE manga_id = ?1 AND url IN ('/old/1', '/old/2')", [id]).unwrap();
+
+        // The source moved the title and numbers it otherwise: nothing matches by number.
+        let new = [chapter("/new/4", "Chapter 4", 0), chapter("/new/25", "Chapter 2.5", 0), chapter("/new/15", "Chapter 1.5", 0)];
+        let added = apply_update(&mut conn, id, &manga("/a", "Alpha"), &new, false, true).unwrap();
+        let title = read_title(&conn, id).unwrap();
+        assert_eq!(added, [title.chapters[0].id], "only what comes after the last chapter is news");
+        let read: Vec<(&str, bool)> = title.chapters.iter().map(|c| (c.name.as_str(), c.read)).collect();
+        assert_eq!(read, [("Chapter 4", false), ("Chapter 2.5", false), ("Chapter 1.5", true)]);
+
+        // A source that only drops one chapter and adds one is not a move.
+        let next = [chapter("/new/5", "Chapter 5", 0), chapter("/new/4", "Chapter 4", 0), chapter("/new/25", "Chapter 2.5", 0), chapter("/new/x", "Chapter 0.5", 0)];
+        let added = apply_update(&mut conn, id, &manga("/a", "Alpha"), &next, false, true).unwrap();
         assert_eq!(added.len(), 2);
     }
 

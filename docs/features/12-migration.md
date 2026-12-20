@@ -57,3 +57,7 @@ Moving a title used to leave some things behind. Now these go along too:
 Checked by the unit test `notes_edits_and_groups_come_along`.
 
 **Moving many titles** keeps its matches while "Pick by hand" leaves the screen: they are held while the page lives (`lib/keep.ts`), and moving the title picked by hand comes back to the list, where it shows as moved by hand.
+
+## Moved chapters are not news (2026-12-20)
+
+The new title takes the old one's date added, and Updates lists the chapters first seen after that date. The new title's chapters were first seen when it was picked, so its whole catalog showed in Updates after a move (reproduced: 11 of 11 chapters). Now a chapter of the new title that the old one had, matched by number or name, keeps the time the old title first saw it, and one at or below the old title's highest number counts as seen when the old title joined. Only chapters past what the old title had stay news. Checked by `progress_follows_the_numbers`.

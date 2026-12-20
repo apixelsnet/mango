@@ -163,6 +163,37 @@ fn plan(conn: &Connection, from: i64, to: i64) -> Result<Vec<Change>> {
     Ok(changes)
 }
 
+/// The chapters of `to` that `from` had, with when `from` first saw them: matched by number
+/// or name, as reading progress is. One that matches none but comes before the highest number
+/// `from` has was there under another number, and counts as seen when the title was `joined`.
+fn seen_before(conn: &Connection, from: i64, to: i64, joined: i64) -> Result<Vec<(i64, i64)>> {
+    let mut seen: HashMap<Key, i64> = HashMap::new();
+    let mut last: Option<i64> = None;
+    let mut stmt = conn.prepare("SELECT chapter_number, name, fetched_at FROM chapters WHERE manga_id = ?1")?;
+    for row in stmt.query_map([from], |r| Ok((r.get::<_, f64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))? {
+        let (number, name, fetched_at) = row?;
+        let at = key(number, &name);
+        if let Key::Number(n) = at {
+            last = last.max(Some(n));
+        }
+        let first = seen.entry(at).or_insert(fetched_at);
+        *first = (*first).min(fetched_at);
+    }
+    let mut stmt = conn.prepare("SELECT id, chapter_number, name FROM chapters WHERE manga_id = ?1")?;
+    let mut found = Vec::new();
+    for row in stmt.query_map([to], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?, r.get::<_, String>(2)?)))? {
+        let (id, number, name) = row?;
+        let at = key(number, &name);
+        let behind = matches!((&at, last), (Key::Number(n), Some(last)) if *n <= last);
+        if let Some(first) = seen.get(&at) {
+            found.push((id, *first));
+        } else if behind {
+            found.push((id, joined));
+        }
+    }
+    Ok(found)
+}
+
 fn side(conn: &Connection, id: i64) -> Result<Side> {
     conn.query_row(
         "SELECT m.title, m.thumbnail_url, s.name, s.lang, m.in_library, COUNT(c.id), COALESCE(SUM(c.read), 0),
@@ -315,7 +346,14 @@ pub fn apply(conn: &mut Connection, from: i64, to: i64, options: &Options) -> Re
         [from, to],
     )?;
     if followed && !already {
-        tx.execute("UPDATE manga SET in_library = 1, added_at = ?2 WHERE id = ?1", params![to, added_at.unwrap_or(now)])?;
+        let joined = added_at.unwrap_or(now);
+        tx.execute("UPDATE manga SET in_library = 1, added_at = ?2 WHERE id = ?1", params![to, joined])?;
+        // The new title joins the library when the old one did, so its whole catalog would
+        // count as found since then. What the old title had is not news: it keeps the time
+        // the old title first saw it.
+        for (chapter, seen) in seen_before(&tx, from, to, joined)? {
+            tx.execute("UPDATE chapters SET fetched_at = MIN(fetched_at, ?2) WHERE id = ?1", params![chapter, seen])?;
+        }
     }
     if !options.keep {
         // Its chapters and saved files stay, as when a title is taken out of the library.
@@ -397,6 +435,9 @@ mod tests {
             ],
         );
 
+        // The new side was fetched after the old title joined the library.
+        conn.execute("UPDATE chapters SET fetched_at = 2000 WHERE manga_id = ?1", [new]).unwrap();
+
         let seen = compare(&conn, old, new).unwrap();
         assert_eq!((seen.read, seen.from.read, seen.from.last_read, seen.to.latest, seen.to.chapters), (5, 3, 3.0, 5.0, 8));
         assert_eq!(state(&conn, new).iter().filter(|c| c.0).count(), 0, "comparing changes nothing");
@@ -411,6 +452,14 @@ mod tests {
         assert_eq!(count(&conn, "SELECT COUNT(*) FROM history WHERE manga_id = ?1", old), 0);
         assert_eq!(count(&conn, "SELECT in_library FROM manga WHERE id = ?1", old), 0);
         assert_eq!(count(&conn, "SELECT added_at FROM manga WHERE id = ?1 AND in_library", new), 1000, "it keeps its place in the library");
+        let seen: Vec<i64> = conn
+            .prepare("SELECT fetched_at FROM chapters WHERE manga_id = ?1 ORDER BY source_order")
+            .unwrap()
+            .query_map([new], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(seen, [2000, 0, 0, 1000, 0, 0, 0, 2000], "only what the old title never had is news");
         assert_eq!(state(&conn, old).iter().filter(|c| c.0).count(), 3, "the old title keeps what it had");
 
         // Again changes nothing more, and what was read on the new side is never taken back.
