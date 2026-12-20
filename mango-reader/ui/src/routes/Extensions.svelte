@@ -93,7 +93,55 @@
   const removeStore = (store: Store) => confirmed(`store:${store.id}`) && attempt(`store:${store.id}`, async () => { await send('DELETE', `/stores/${store.id}`); await loadAll(); });
   const install = (pkg: string, store?: number | null) => attempt(`install:${pkg}`, async () => { await send('POST', `/extensions/${pkg}/install${store ? `?store=${store}` : ''}`); await loadAll(); });
   const remove = (pkg: string) => confirmed(`remove:${pkg}`) && attempt(`remove:${pkg}`, async () => { await send('DELETE', `/extensions/${pkg}`); await loadAll(); });
-  const updateAll = () => attempt('update-all', async () => { await send('POST', '/extensions/update-all'); await loadAll(); });
+
+  // Updating: the extensions still waiting their turn in "Update all", how far it got, the
+  // version each one updated to, and why one could not be updated.
+  let queued = $state<string[]>([]);
+  let progress = $state<{ done: number; total: number; name: string } | null>(null);
+  let updated = $state<Record<string, string>>({});
+  let failed = $state<Record<string, string>>({});
+
+  /** Updates one extension and puts what it is now in its row. Answers whether it worked. */
+  async function updateOne(ext: Installed): Promise<boolean> {
+    const key = `install:${ext.pkg}`;
+    busy[key] = true;
+    delete failed[ext.pkg];
+    try {
+      const now = await send<Installed>('POST', `/extensions/${ext.pkg}/install${ext.storeId ? `?store=${ext.storeId}` : ''}`);
+      updated[ext.pkg] = now.versionName;
+      installed = installed.map((e) => (e.pkg === now.pkg ? now : e));
+      return true;
+    } catch (e) {
+      failed[ext.pkg] = message(e);
+      return false;
+    } finally {
+      busy[key] = false;
+    }
+  }
+
+  async function update(ext: Installed) {
+    if (await updateOne(ext)) await attempt('reload', loadAll);
+  }
+
+  // One extension after another, as the server would, so that each row can say where it is.
+  async function updateAll() {
+    const due = installed.filter((e) => e.updateAvailable);
+    if (!due.length || progress) return;
+    error = null;
+    failed = {};
+    queued = due.map((e) => e.pkg);
+    let done = 0;
+    for (const ext of due) {
+      progress = { done, total: due.length, name: ext.name };
+      queued = queued.filter((pkg) => pkg !== ext.pkg);
+      await updateOne(ext);
+      done += 1;
+    }
+    progress = null;
+    await attempt('reload', loadAll);
+    const failures = due.filter((e) => failed[e.pkg]).length;
+    if (failures) error = `${failures} of ${due.length} ${due.length === 1 ? 'extension' : 'extensions'} could not be updated. The reason is beside each one.`;
+  }
 
   function langs(list: string[]): string {
     const shown = list.slice(0, 3).map(langName).join(', ');
@@ -121,8 +169,14 @@
               {#if store.error && !store.keyChanged}<span>Last check failed: {store.error}</span>{/if}
             </span>
             <span class="tools">
-              <button class="btn icon" aria-label="Check {store.name} for new versions" disabled={busy[`refresh:${store.id}`]} onclick={() => refreshStore(store)}>
-                <Icon name="refresh" />
+              <button
+                class="btn icon"
+                aria-label="Check {store.name} for new versions"
+                disabled={busy[`refresh:${store.id}`]}
+                aria-busy={busy[`refresh:${store.id}`]}
+                onclick={() => refreshStore(store)}
+              >
+                {#if busy[`refresh:${store.id}`]}<span class="spinner" aria-hidden="true"></span>{:else}<Icon name="refresh" />{/if}
               </button>
               <button class="btn" disabled={busy[`store:${store.id}`]} onclick={() => removeStore(store)}>
                 <Icon name="trash" size={18} />{sure === `store:${store.id}` ? 'Really remove?' : 'Remove'}
@@ -159,17 +213,27 @@
       <section>
         <div class="section-head">
           <h2 class="display caps">Installed</h2>
-          {#if updates}
-            <button class="btn spot" disabled={busy['update-all']} onclick={updateAll}>
-              {busy['update-all'] ? 'Updating…' : `Update all (${updates})`}
+          {#if updates || progress}
+            <button class="btn spot" disabled={!!progress} aria-busy={!!progress} onclick={updateAll}>
+              {#if progress}
+                <span class="spinner" aria-hidden="true"></span>Updating {progress.done + 1} of {progress.total}…
+              {:else}
+                Update all ({updates})
+              {/if}
             </button>
           {/if}
         </div>
+        {#if progress}
+          <div class="working" role="status">
+            <span class="bar" style:width="{(progress.done / progress.total) * 100}%"></span>
+            <span class="what">Updating {progress.name}. Keep this tab open until the rest are done.</span>
+          </div>
+        {/if}
         <ul class="rows">
           {#each installed as ext (ext.pkg)}
-            <li>
+            <li class="installed">
               <a class="main" href="#/extension/{ext.pkg}">
-                <strong>{ext.name}</strong>
+                <strong>{ext.name}{#if updated[ext.pkg] && !ext.updateAvailable}<span class="tag spot updated">Updated</span>{/if}</strong>
                 <span>
                   {ext.versionName} · {ext.sources.length} {ext.sources.length === 1 ? 'source' : 'sources'}{ext.storeId === null ? ' · its repository was removed' : ''}
                 </span>
@@ -177,15 +241,18 @@
               <span class="tools">
                 {#if ext.contentWarning >= 3}<span class="tag">18+</span>{/if}
                 <a class="btn icon" href="#/extension/{ext.pkg}" aria-label="Settings for {ext.name}" title="Settings"><Icon name="sliders" size={18} /></a>
-                {#if ext.updateAvailable}
-                  <button class="btn spot" disabled={busy[`install:${ext.pkg}`]} onclick={() => install(ext.pkg, ext.storeId)}>
-                    {busy[`install:${ext.pkg}`] ? 'Updating…' : `Update to ${ext.availableVersion}`}
-                  </button>
+                {#if busy[`install:${ext.pkg}`]}
+                  <button class="btn spot" disabled aria-busy="true"><span class="spinner" aria-hidden="true"></span>Updating…</button>
+                {:else if queued.includes(ext.pkg)}
+                  <button class="btn" disabled>Waiting…</button>
+                {:else if ext.updateAvailable}
+                  <button class="btn spot" disabled={!!progress} onclick={() => update(ext)}>Update to {ext.availableVersion}</button>
                 {/if}
                 <button class="btn" disabled={busy[`remove:${ext.pkg}`]} onclick={() => remove(ext.pkg)}>
                   {sure === `remove:${ext.pkg}` ? 'Really remove?' : 'Remove'}
                 </button>
               </span>
+              {#if failed[ext.pkg]}<p class="failed">Could not update: {failed[ext.pkg]}</p>{/if}
             </li>
           {/each}
         </ul>
@@ -219,8 +286,14 @@
               </span>
               <span class="tools">
                 {#if item.contentWarning >= 3}<span class="tag">18+</span>{/if}
-                <button class="btn go" disabled={!item.installable || busy[`install:${item.pkg}`]} onclick={() => install(item.pkg, item.storeId)}>
-                  {!item.installable ? 'APK only' : busy[`install:${item.pkg}`] ? 'Installing…' : 'Install'}
+                <button class="btn go" disabled={!item.installable || busy[`install:${item.pkg}`]} aria-busy={busy[`install:${item.pkg}`]} onclick={() => install(item.pkg, item.storeId)}>
+                  {#if !item.installable}
+                    APK only
+                  {:else if busy[`install:${item.pkg}`]}
+                    <span class="spinner" aria-hidden="true"></span>Installing…
+                  {:else}
+                    Install
+                  {/if}
                 </button>
               </span>
             </li>
@@ -348,5 +421,54 @@
     display: flex;
     justify-content: center;
     padding-top: 12px;
+  }
+
+  /* How far "Update all" got: a bar that fills as each extension is done, and what is being
+     updated now. */
+  .working {
+    position: relative;
+    overflow: hidden;
+    padding: 10px 12px;
+    border: 2px solid var(--ink);
+    background: var(--surface);
+  }
+
+  .working .bar {
+    position: absolute;
+    inset: 0 auto 0 0;
+    background: color-mix(in srgb, var(--spot) 45%, transparent);
+    transition: width 0.3s;
+  }
+
+  .working .what {
+    position: relative;
+    font-size: 13px;
+    font-weight: 700;
+  }
+
+  /* Why an update failed takes a line of its own under the row, as wide as the row. */
+  .installed {
+    flex-wrap: wrap;
+  }
+
+  .failed {
+    flex: 1 1 100%;
+    padding-bottom: 10px;
+    font-size: 13px;
+    font-weight: 700;
+  }
+
+  /* "Updated" sits after the name, out of the way of the buttons. */
+  .updated {
+    margin-left: 8px;
+    padding: 0 6px;
+    font-size: 10px;
+    vertical-align: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .working .bar {
+      transition: none;
+    }
   }
 </style>

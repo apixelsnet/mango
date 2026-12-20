@@ -2,6 +2,16 @@
 
 What changed for people who read with Mango, in plain words. Changes to how Mango is built and tested are left out; the release pages list every pull request. Versions follow `MAJOR.MINOR.PATCH`. Notes for versions before 1.5.2 are on the [releases page](https://github.com/apixelsnet/mango/releases).
 
+## Unreleased
+
+### Added
+- **Extension updates are counted** on the **Extensions** button in Browse.
+- **Updating extensions shows its progress**: a turning ring on the button of the one being updated, and for **Update all** a count ("Updating 2 of 5…"), a bar, the name of the extension being updated and "Waiting…" on the rest. Each one done says "Updated" beside its name; one that fails says why under it, and can be tried again.
+
+### Fixed
+- **Read chapters stay read when a source changes how it names its chapters' group**: some sources put the site's address there, and when the site moved, every chapter of a title came back unread and as new in Updates. Mango now recognizes the chapters by their number, and only what comes after them is new.
+- **Moving a title to another source no longer fills Updates** with the chapters you already had on the old one.
+
 ## 1.6.1 — 2026-12-12
 
 ### Fixed
