@@ -9,6 +9,9 @@
 // Chapters 21 to 32 are a manhwa read one after another (continuous chapters): six pages each,
 // but chapter 22 has five, so two pages side by side meet a chapter's end alone. Every page loads.
 // POST /__fail with {chapter} makes that chapter's page count fail until the next reset.
+//
+// Three extensions are installed and two of them have a newer version. Installing takes a
+// moment (EXT_DELAY ms) so the screen can be seen at work; the one named "broken" fails.
 
 import http from 'node:http';
 
@@ -23,6 +26,21 @@ let hits = {};
 let remote = null;
 // How long each page takes to come, in milliseconds, as through a slow link (POST /__slow).
 let slow = 0;
+
+const EXT_DELAY = 1200;
+const extension = (pkg, name, updateAvailable) => ({
+  pkg,
+  name,
+  versionName: '1.4.1',
+  lib: '1.4',
+  contentWarning: 0,
+  storeId: 1,
+  updateAvailable,
+  availableVersion: updateAvailable ? '1.4.2' : null,
+  sources: [{ id: `${pkg}-1`, pkg, name, lang: 'en', baseUrl: null, supportsLatest: true, pinned: false, hidden: false, folder: null }],
+});
+const freshExtensions = () => [extension('alpha', 'Alpha Scans', true), extension('beta', 'Beta Comics', false), extension('broken', 'Broken Source', true)];
+let extensions = freshExtensions();
 
 const chapter = (id, n = id) => ({
   id,
@@ -136,6 +154,15 @@ const GETS = [
     }),
   ],
   [/^\/api\/manga\/(\d+)$/, (m) => title(Number(m[1]))],
+  [/^\/api\/sources$/, () => ({ sources: extensions.flatMap((e) => e.sources) })],
+  [/^\/api\/extensions$/, () => ({ extensions })],
+  [
+    /^\/api\/stores$/,
+    () => ({
+      stores: [{ id: 1, url: 'https://example.org/index.min.json', indexUrl: 'https://example.org/index.pb', name: 'Example', website: null, signingKey: 'aa', keyChanged: false, offeredKey: null, extensions: 3, checkedAt: 1794300000, error: null }],
+    }),
+  ],
+  [/^\/api\/catalog$/, () => ({ items: [], total: 0 })],
   [/^\/api\/manga\/\d+\/tracks$/, () => ({ trackers: [], tracks: [] })],
   [/^\/api\/manga\/\d+\/(marks|namesakes)$/, () => []],
   [
@@ -173,6 +200,7 @@ http
       failing = new Set();
       remote = null;
       slow = 0;
+      extensions = freshExtensions();
       return json(res, 200, { ok: true });
     }
 
@@ -189,6 +217,15 @@ http
           return json(res, 200, { ok: true });
         }
         writes.push({ method: req.method, path, body: body ? JSON.parse(body) : null });
+        const installing = path.match(/^\/api\/extensions\/([^/]+)\/install$/);
+        if (installing) {
+          return void setTimeout(() => {
+            const pkg = installing[1];
+            if (pkg === 'broken') return json(res, 502, { error: { code: 'host', message: 'The download of the extension failed.' } });
+            extensions = extensions.map((e) => (e.pkg === pkg ? { ...e, versionName: '1.4.2', updateAvailable: false, availableVersion: null } : e));
+            json(res, 200, extensions.find((e) => e.pkg === pkg));
+          }, EXT_DELAY);
+        }
         if (path === '/api/backups/remote') {
           if (req.method === 'DELETE') remote = null;
           else {

@@ -104,3 +104,11 @@ A fresh install can add a Mihon-compatible extension store, find an extension by
 ## Terminology: repositories (2026-10-25)
 
 The user interface now refers to extension stores as "repositories", consistent with other Mihon-compatible apps. The change applies to the Extensions screen, Settings, the guided tour, the issue forms, the README, the installation guide and the error messages returned by the server. Internal names are unchanged: the API (`/api/stores`), the source code, the database schema and the `MANGO_STORES_LOCAL` setting continue to use "store", so existing scripts, backups and hosted instances are not affected.
+
+## Update count and progress (2026-12-20)
+
+- Browse shows how many installed extensions have a newer version as a badge on its Extensions button. It is read from `GET /api/extensions` after the sources, so the screen never waits for it.
+- Updating an extension shows a turning ring and "Updating…" on its button. "Update all" updates one extension after another from the page (`POST /extensions/{pkg}/install` each, as `update-all` does on the server) so the screen can follow: the button counts "Updating 2 of 5…", a bar under the heading fills and names the extension being updated, the ones still to come say "Waiting…", and each one done shows "Updated" beside its name. An extension that fails keeps its Update button and says why under its row, and a notice counts the failures. The page has to stay open for the rest to be updated. `POST /extensions/update-all` is unchanged for other clients.
+- A ring turns slowly when the system asks for less motion.
+
+Checked by `e2e/extensions.spec.ts` against the stand-in API (which now has extensions, one that fails to install), and by hand in a browser at desktop and phone width.

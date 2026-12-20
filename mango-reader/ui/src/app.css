@@ -258,6 +258,13 @@ h1[tabindex='-1']:focus {
   cursor: default;
 }
 
+/* A button whose work is under way is not out of reach: it stays bright, so its spinner and
+   words are read. */
+.btn:disabled[aria-busy='true'] {
+  opacity: 1;
+  cursor: progress;
+}
+
 .btn:not(:disabled):active {
   transform: translate(2px, 2px);
   box-shadow: none;
@@ -343,6 +350,32 @@ select.btn {
   color: var(--on-spot);
   font-size: 12px;
   font-weight: 900;
+}
+
+/* Work under way, inside a button or beside a line: a ring that turns, in the text's color.
+   With less motion asked for it turns slowly, and the words beside it say what is going on. */
+.spinner {
+  display: inline-block;
+  flex: none;
+  width: 1em;
+  height: 1em;
+  border: 2.5px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  vertical-align: -0.15em;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation-duration: 3s;
+  }
 }
 
 .panel {

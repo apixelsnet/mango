@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { get, message, send, type Source } from '../lib/api';
+  import { get, message, send, type Installed, type Source } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
   import { keep, recall } from '../lib/keep';
   import Notice from '../lib/Notice.svelte';
@@ -46,7 +46,18 @@
     }
     loading = false;
   }
-  load();
+
+  // How many installed extensions have a newer version, for the badge on Extensions. Asked
+  // after the sources and never in their way: without it the button is only plainer.
+  let extensionUpdates = $state(0);
+  async function countUpdates() {
+    try {
+      extensionUpdates = (await get<{ extensions: Installed[] }>('/extensions')).extensions.filter((e) => e.updateAvailable).length;
+    } catch {
+      extensionUpdates = 0;
+    }
+  }
+  load().then(countUpdates);
 
   function file(event: SubmitEvent, source: Source) {
     event.preventDefault();
@@ -131,7 +142,12 @@
           <Icon name="sliders" size={18} />
         </button>
       {/if}
-      <a class="btn" href="#/extensions"><Icon name="puzzle" size={18} />Extensions</a>
+      <a class="btn extensions" href="#/extensions">
+        <Icon name="puzzle" size={18} />Extensions
+        {#if extensionUpdates > 0}
+          <span class="badge"><span class="sr">, updates available: </span>{extensionUpdates > 99 ? '99+' : extensionUpdates}</span>
+        {/if}
+      </a>
     </div>
   </div>
 
@@ -205,6 +221,17 @@
 <style>
   form {
     max-width: 560px;
+  }
+
+  /* The count of updates sits on the button's corner, as on a phone's app icon. */
+  .extensions {
+    position: relative;
+  }
+
+  .extensions .badge {
+    position: absolute;
+    top: -10px;
+    right: -10px;
   }
 
   .filing {
