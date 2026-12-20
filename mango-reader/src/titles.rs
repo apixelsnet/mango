@@ -1504,8 +1504,7 @@ impl Leaving {
         let mut stmt = tx.prepare("SELECT chapter_number, name, read, last_page_read, bookmark, read_at, fetched_at FROM chapters WHERE id = ?1")?;
         for (_, id) in known.iter().filter(|(url, _)| !listed.contains(url.as_str())) {
             type Row = (f64, String, bool, i64, bool, Option<i64>, i64);
-            let row: Option<Row> =
-                stmt.query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))).optional()?;
+            let row: Option<Row> = stmt.query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))).optional()?;
             let Some((number, name, read, page, bookmark, read_at, fetched_at)) = row else { continue };
             let at = key(number, &name);
             if let Key::Number(n) = at {
@@ -1748,7 +1747,8 @@ mod tests {
         let ids: Vec<i64> = read_title(&conn, id).unwrap().chapters.iter().map(|c| c.id).collect();
 
         // A new extension lists every chapter at a new address, with no group.
-        let new = [grouped("/new/4", "Chapter 4", None), grouped("/new/3", "Chapter 3", None), grouped("/new/2", "Chapter 2", None), grouped("/new/1", "Chapter 1", None)];
+        let new =
+            [grouped("/new/4", "Chapter 4", None), grouped("/new/3", "Chapter 3", None), grouped("/new/2", "Chapter 2", None), grouped("/new/1", "Chapter 1", None)];
         let added = apply_update(&mut conn, id, &manga("/a", "Alpha"), &new, false, true).unwrap();
         let title = read_title(&conn, id).unwrap();
         assert_eq!(added, [title.chapters[0].id], "only chapter 4 is news");
