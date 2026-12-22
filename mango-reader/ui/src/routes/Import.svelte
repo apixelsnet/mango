@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { session } from '../lib/session.svelte';
   import { ApiError, get, message, send } from '../lib/api';
   import { every } from '../lib/util';
   import Icon from '../lib/Icon.svelte';
@@ -160,7 +161,7 @@
     </section>
   {/if}
 
-  {#if missing.length}
+  {#if !session.limited && missing.length}
     <section>
       <div class="section-head"><h2 class="display caps">Extensions needed</h2></div>
       <p class="muted">These titles are imported all the same. They can be opened and read again once their extension is installed.</p>

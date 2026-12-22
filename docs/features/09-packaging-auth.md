@@ -265,3 +265,17 @@ Checked by unit tests (pages of four add up to the whole list with chapters of o
 - `mango newer` prints the newest release and its page when it is newer than the running one, from the release list Mango already keeps (Settings › About); nothing otherwise, and nothing with no database. It opens the database read-only.
 - The desktop shell asks it once Mango is up and every six hours, and on a newer release puts "Mango 1.x.y is out" at the top of the tray menu, which opens the release page, and in the icon's tooltip. Only `https` pages are opened.
 - Checked: `mango newer` on Linux in the container and on Windows, with and without a newer release. The shell was built for Windows and passed clippy; its tray was not run by hand.
+
+## Limits for an account (2026-12-23)
+
+**Settings › Account › Accounts › Limits** says what an admin keeps from an account that is not an admin's: 18+ extensions, or mixed ones too, and every source but those picked. The rating is the one an extension carries, not of each title; an extension that is not installed counts as unknown and is kept back.
+
+- A limited account gets the extensions the admins have, as far as its limits allow, when they are set and whenever an extension is installed or updated. It has no say over repositories, extensions or a source's settings, since those would lead around the limits; those routes answer 403 `limited`.
+- The limits are in the account's own database (`state`, which no route shows). Before every route of the API and of OPDS, `limits.rs` looks up the source behind the title, chapter or source asked for, and refuses what is past the limits. An id it cannot read is refused too.
+- Titles past the limits are marked `barred` (migration 022): they leave the library, the history, the updates and the queue, and an import brings them in barred. When the limits are lifted they are back as they were, with their progress and files.
+- Making the account an admin's lifts its limits.
+- Not covered: chapters already kept on a device stay on it until the account signs out there, and backup files made earlier still name the titles in them.
+
+Routes: `GET` and `PUT /api/users/{id}/limits`; `GET /api/auth` says `limited`.
+
+Checked by unit tests (`limits.rs`), `e2e/limits.spec.ts`, and on Linux with a second account against a running Mango.

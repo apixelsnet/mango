@@ -9,8 +9,10 @@
 //! invitation; see `join`.
 
 use crate::{
+    api::AppState,
     db::{self, Db},
     error::{AppError, Result},
+    limits,
     spaces::Spaces,
 };
 use argon2::{
@@ -252,6 +254,8 @@ pub struct Status {
     #[serde(skip_serializing_if = "Option::is_none")]
     id: Option<i64>,
     admin: bool,
+    /// An admin set limits on this account: it does not look after its extensions itself.
+    limited: bool,
     /// Where the signed-in reader's account is kept, when whoever runs this Mango keeps one.
     #[serde(skip_serializing_if = "Option::is_none")]
     account: Option<String>,
@@ -563,6 +567,7 @@ impl Auth {
             signed_in: who.is_some(),
             named: self.on && locked(&self.accounts).len() > 1,
             admin: who.as_ref().is_some_and(|who| who.admin),
+            limited: false,
             account: who.as_ref().and(self.front.account.clone()),
             id: who.as_ref().map(|who| who.id),
             name: who.map(|who| who.name),
@@ -1422,13 +1427,27 @@ pub async fn require(State(server): State<Spaces>, ConnectInfo(peer): ConnectInf
     if who.read_only && !may_read(request.method(), request.uri().path()) {
         return AppError::new(403, "read_only", "This token only reads the library, chapters, history and updates").into_response();
     }
-    match server.of(who) {
+    let app = match server.of(who) {
+        Ok(app) => within_limits(app, request.uri().path().to_owned()).await,
+        Err(why) => Err(why),
+    };
+    match app {
         Ok(app) => {
             request.extensions_mut().insert(app);
             next.run(request).await
         }
         Err(why) => why.into_response(),
     }
+}
+
+/// Lets a request on to its account's library unless it asks for something an admin keeps
+/// from that account. An admin has no limits.
+pub async fn within_limits(app: AppState, path: String) -> Result<AppState> {
+    let limits = app.limits.get();
+    if !app.me.admin && limits.any() {
+        app.db.call(move |conn| limits::guard(conn, &limits, &path)).await?;
+    }
+    Ok(app)
 }
 
 /// The calls that work without a session. They sit under `/api/auth`.
@@ -1478,7 +1497,11 @@ fn with_cookie(auth: &Auth, token: &str, headers: &HeaderMap) -> Response {
 }
 
 async fn status(State(server): State<Spaces>, ConnectInfo(peer): ConnectInfo<SocketAddr>, Query(asked): Query<Asked>, headers: HeaderMap) -> Json<Status> {
-    Json(server.auth.status(&headers, Auth::local(peer.ip(), &headers), asked.challenge.as_deref()))
+    let mut status = server.auth.status(&headers, Auth::local(peer.ip(), &headers), asked.challenge.as_deref());
+    if let Some(app) = server.auth.who(&headers).filter(|who| !who.admin).and_then(|who| server.of(who).ok()) {
+        status.limited = app.limits.get().any();
+    }
+    Json(status)
 }
 
 async fn setup(State(server): State<Spaces>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap, Json(body): Json<Password>) -> Result<Response> {

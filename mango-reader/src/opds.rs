@@ -67,6 +67,10 @@ async fn sign_in(State(server): State<Spaces>, ConnectInfo(peer): ConnectInfo<So
         Ok(who) => server.of(who),
         Err(why) => Err(why),
     };
+    let app = match app {
+        Ok(app) => crate::auth::within_limits(app, request.uri().path().to_owned()).await,
+        Err(why) => Err(why),
+    };
     match app {
         Ok(app) => {
             request.extensions_mut().insert(app);

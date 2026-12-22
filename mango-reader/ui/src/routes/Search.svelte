@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { session } from '../lib/session.svelte';
   import { get, message, send, type Card, type Listing, type Source } from '../lib/api';
   import { onDestroy } from 'svelte';
   import Icon from '../lib/Icon.svelte';
@@ -176,7 +177,7 @@
   {#if !error && rows.length === 0 && scope}
     <Notice>
       There is no source to search yet.
-      <a class="btn spot" href="#/extensions">Open extensions</a>
+      {#if !session.limited}<a class="btn spot" href="#/extensions">Open extensions</a>{/if}
     </Notice>
   {/if}
 

@@ -19,13 +19,18 @@
       to: '/',
       where: 'Library',
     },
-    {
-      icon: 'puzzle',
-      title: 'Add a source',
-      text: 'Titles come from sources, and sources are extensions. Install one here. If no repository is listed yet, add a repository’s address first.',
-      to: '/extensions',
-      where: 'Extensions',
-    },
+    // An account with limits is given its sources by an admin.
+    ...(session.limited
+      ? []
+      : [
+          {
+            icon: 'puzzle',
+            title: 'Add a source',
+            text: 'Titles come from sources, and sources are extensions. Install one here. If no repository is listed yet, add a repository’s address first.',
+            to: '/extensions',
+            where: 'Extensions',
+          } satisfies Card,
+        ]),
     {
       icon: 'globe',
       title: 'Browse and search',

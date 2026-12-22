@@ -13,14 +13,14 @@ use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 
 /// Whether the title `m` is followed: in the library, or merged into a title that is.
-pub const FOLLOWED: &str = "(m.in_library = 1 OR EXISTS (SELECT 1 FROM manga hd WHERE hd.id = m.merged_into AND hd.in_library = 1))";
+pub const FOLLOWED: &str = "(m.barred = 0 AND (m.in_library = 1 OR EXISTS (SELECT 1 FROM manga hd WHERE hd.id = m.merged_into AND hd.in_library = 1)))";
 
 /// One chapter, as `migrate::key` tells chapters apart: by number to the hundredth, else by name.
 const CHAPTER_KEY: &str = "CASE WHEN c.chapter_number >= 0 THEN 'n' || CAST(ROUND(c.chapter_number * 100) AS INTEGER) ELSE 't' || LOWER(TRIM(c.name)) END";
 
 /// Joins each title `m` to its chapters `c` and to those of the titles merged into it.
 const WITH_CHAPTERS: &str = "LEFT JOIN (SELECT id AS part, id AS head FROM manga WHERE in_library = 1
-                    UNION ALL SELECT id, merged_into FROM manga WHERE merged_into IS NOT NULL) k ON k.head = m.id
+                    UNION ALL SELECT id, merged_into FROM manga WHERE merged_into IS NOT NULL AND barred = 0) k ON k.head = m.id
          LEFT JOIN chapters c ON c.manga_id = k.part";
 
 #[derive(Serialize)]
@@ -387,6 +387,7 @@ pub fn history(conn: &Connection, limit: i64, offset: i64) -> Result<Vec<History
         "SELECT h.chapter_id, c.name, h.read_at, c.last_page_read, c.page_count, c.read, m.id, m.title, m.thumbnail_url
          FROM history h JOIN chapters c ON c.id = h.chapter_id JOIN manga part ON part.id = h.manga_id
          JOIN manga m ON m.id = COALESCE(part.merged_into, part.id)
+         WHERE part.barred = 0 AND m.barred = 0
          ORDER BY h.read_at DESC, h.chapter_id DESC LIMIT ?1 OFFSET ?2",
     )?;
     let entries = stmt

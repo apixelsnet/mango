@@ -13,6 +13,7 @@ use crate::{
     images::{Image, Images, MAX_COVER},
     import::{self, Importer, Preview},
     library::{self, Bulk, Category, LibraryView, Stats},
+    limits::{Held, Limits},
     migrate::{self, Comparison, Outcome},
     notify::{self, Notifier},
     opds, push, settings,
@@ -50,6 +51,8 @@ const GZIP_FROM: usize = 1024;
 pub struct AppState {
     /// The account asking.
     pub me: Who,
+    /// What an admin keeps from this account.
+    pub limits: Held,
     pub db: Db,
     pub auth: Arc<Auth>,
     pub releases: Arc<Releases>,
@@ -87,6 +90,7 @@ pub fn router(state: Spaces) -> Router {
         .route("/settings", get(get_settings).put(put_settings))
         .route("/users", get(list_users).post(add_user))
         .route("/users/{id}", put(edit_user).delete(remove_user))
+        .route("/users/{id}/limits", get(get_limits).put(put_limits))
         .route("/invites", get(list_invites).post(add_invite))
         .route("/invites/{id}", delete(remove_invite))
         .route("/solver", get(get_solver).put(put_solver))
@@ -391,9 +395,40 @@ async fn add_user(State(server): State<Spaces>, Me(app): Me, Json(body): Json<Ne
     Ok(Json(account))
 }
 
-async fn edit_user(Me(app): Me, Path(id): Path<i64>, Json(change): Json<AccountChange>) -> Result<Json<Account>> {
+async fn edit_user(State(server): State<Spaces>, Me(app): Me, Path(id): Path<i64>, Json(change): Json<AccountChange>) -> Result<Json<Account>> {
     app.me.admin()?;
-    Ok(Json(app.auth.edit(id, change).await?))
+    let account = app.auth.edit(id, change).await?;
+    if account.admin && server.limits(id).await?.0.any() {
+        server.limit(id, Limits::default()).await?;
+    }
+    Ok(Json(account))
+}
+
+/// An account's limits, and the sources to pick from.
+async fn get_limits(State(server): State<Spaces>, Me(app): Me, Path(id): Path<i64>) -> Result<Json<Value>> {
+    app.me.admin()?;
+    let (limits, offered) = server.limits(id).await?;
+    let sources: Vec<Value> = offered
+        .iter()
+        .flat_map(|ext| {
+            ext.sources.iter().map(move |s| json!({ "id": s.id.to_string(), "name": s.name, "lang": s.lang, "extension": ext.name, "contentWarning": ext.rating }))
+        })
+        .collect();
+    Ok(Json(json!({ "content": limits.content, "sources": limits.sources, "offered": sources })))
+}
+
+/// Says which sources an account may use. What is past its limits leaves its library, and
+/// comes back when they are lifted.
+async fn put_limits(State(server): State<Spaces>, Me(app): Me, Path(id): Path<i64>, Json(limits): Json<Limits>) -> Result<Json<Value>> {
+    app.me.admin()?;
+    if app.auth.list().iter().any(|account| account.id == id && account.admin) {
+        return Err(AppError::bad_request("An admin has no limits"));
+    }
+    if limits.sources.as_ref().is_some_and(|ids| ids.len() > 5000 || ids.iter().any(|id| id.parse::<i64>().is_err())) {
+        return Err(AppError::bad_request("Not a list of sources"));
+    }
+    server.limit(id, limits).await?;
+    Ok(done())
 }
 
 /// Removes an account with its library, its stores, its downloads and its tracker sign-ins.
@@ -577,12 +612,16 @@ struct InstallParams {
 }
 
 /// Installs, or updates to the store's version.
-async fn install(Me(app): Me, Path(pkg): Path<String>, Query(params): Query<InstallParams>) -> Result<Json<Installed>> {
-    Ok(Json(app.stores.install(&pkg, params.store, app.stores.open_to(&app.me)).await?))
+async fn install(State(server): State<Spaces>, Me(app): Me, Path(pkg): Path<String>, Query(params): Query<InstallParams>) -> Result<Json<Installed>> {
+    let installed = app.stores.install(&pkg, params.store, app.stores.open_to(&app.me)).await?;
+    server.follow_extensions().await;
+    Ok(Json(installed))
 }
 
-async fn update_all(Me(app): Me) -> Result<Json<Value>> {
-    Ok(Json(json!({ "results": app.stores.update_all(app.stores.open_to(&app.me)).await? })))
+async fn update_all(State(server): State<Spaces>, Me(app): Me) -> Result<Json<Value>> {
+    let results = app.stores.update_all(app.stores.open_to(&app.me)).await?;
+    server.follow_extensions().await;
+    Ok(Json(json!({ "results": results })))
 }
 
 async fn remove_extension(Me(app): Me, Path(pkg): Path<String>) -> Result<Json<Value>> {
@@ -590,8 +629,25 @@ async fn remove_extension(Me(app): Me, Path(pkg): Path<String>) -> Result<Json<V
     Ok(Json(json!({ "removed": true })))
 }
 
+/// The sources the account may use.
 async fn sources(Me(app): Me) -> Result<Json<Value>> {
-    Ok(Json(json!({ "sources": app.stores.sources().await? })))
+    let mut sources = app.stores.sources().await?;
+    let limits = app.limits.get();
+    if !app.me.admin && limits.any() {
+        sources = app
+            .db
+            .call(move |conn| {
+                let mut open = Vec::new();
+                for source in sources {
+                    if source.id.parse().is_ok_and(|id| limits.allows(conn, id).unwrap_or(false)) {
+                        open.push(source);
+                    }
+                }
+                Ok(open)
+            })
+            .await?;
+    }
+    Ok(Json(json!({ "sources": sources })))
 }
 
 #[derive(Deserialize)]

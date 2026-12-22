@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { session } from '../lib/session.svelte';
   import { get, message, send, type Installed, type Source } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
   import { keep, recall } from '../lib/keep';
@@ -51,6 +52,7 @@
   // after the sources and never in their way: without it the button is only plainer.
   let extensionUpdates = $state(0);
   async function countUpdates() {
+    if (session.limited) return;
     try {
       extensionUpdates = (await get<{ extensions: Installed[] }>('/extensions')).extensions.filter((e) => e.updateAvailable).length;
     } catch {
@@ -142,12 +144,12 @@
           <Icon name="sliders" size={18} />
         </button>
       {/if}
-      <a class="btn extensions" href="#/extensions">
+      {#if !session.limited}<a class="btn extensions" href="#/extensions">
         <Icon name="puzzle" size={18} />Extensions
         {#if extensionUpdates > 0}
           <span class="badge"><span class="sr">, updates available: </span>{extensionUpdates > 99 ? '99+' : extensionUpdates}</span>
         {/if}
-      </a>
+      </a>{/if}
     </div>
   </div>
 
@@ -161,8 +163,12 @@
   {#if !loading && !error}
     {#if sources.every((s) => s.id === '0')}
       <Notice>
-        No online sources yet. Add a repository and install an extension to get some.
-        <a class="btn spot" href="#/extensions">Open extensions</a>
+        {#if session.limited}
+          No online sources yet. An admin of this Mango picks yours.
+        {:else}
+          No online sources yet. Add a repository and install an extension to get some.
+          <a class="btn spot" href="#/extensions">Open extensions</a>
+        {/if}
       </Notice>
     {/if}
     {#if sources.length}
