@@ -12,7 +12,8 @@ use crate::{
     offsite::{Offsite, Sent},
     settings,
 };
-use serde::Serialize;
+use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -24,6 +25,10 @@ pub const HOURS: &str = "backup.hours";
 /// How many backups are kept; an older one goes when a new one is made.
 pub const KEEP: &str = "backup.keep";
 const LAST_RUN: &str = "backup.lastRun";
+/// Why the last backup could not be made; gone once one is.
+pub const FAILED: &str = "backup.failed";
+/// Seconds until a backup that failed is tried again.
+const AGAIN: i64 = 15 * 60;
 const DEFAULT_KEEP: usize = 3;
 const MOST_KEPT: usize = 60;
 
@@ -43,6 +48,14 @@ pub struct Saved {
     pub sent: Option<Sent>,
 }
 
+/// A backup that could not be made.
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+pub struct Failure {
+    /// Epoch seconds.
+    pub at: i64,
+    pub error: String,
+}
+
 #[derive(Clone)]
 pub struct Backups {
     db: Db,
@@ -59,14 +72,7 @@ impl Backups {
     pub async fn schedule(self) {
         loop {
             tokio::time::sleep(Duration::from_secs(60)).await;
-            let due = self
-                .db
-                .call(|conn| {
-                    let hours = settings::get::<i64>(conn, HOURS).unwrap_or(0);
-                    Ok(hours > 0 && settings::get::<i64>(conn, LAST_RUN).is_none_or(|last| now() - last >= hours * 3600))
-                })
-                .await
-                .unwrap_or(false);
+            let due = self.db.call(|conn| Ok(due(conn, now()))).await.unwrap_or(false);
             if due {
                 if let Err(e) = self.make().await {
                     tracing::warn!("backup: {e}");
@@ -79,7 +85,20 @@ impl Backups {
     /// off this server is set, the new backup goes there too, and the ones let go of here go
     /// there as well. An unchanged backup is sent only when it never got there.
     pub async fn make(&self) -> Result<Saved> {
-        let (mut saved, file, gone) = self.write().await?;
+        let outcome = self.write().await;
+        // The run counts only once the file is there: a failed one is tried again soon, and
+        // Settings says why it failed.
+        let failure = outcome.as_ref().err().map(|e| Failure { at: now(), error: e.message.clone() });
+        self.db
+            .call(move |conn| match failure {
+                Some(failure) => settings::set(conn, FAILED, &serde_json::to_value(&failure).unwrap_or_default()),
+                None => {
+                    settings::forget(conn, FAILED)?;
+                    settings::set(conn, LAST_RUN, &now().into())
+                }
+            })
+            .await?;
+        let (mut saved, file, gone) = outcome?;
         if !(saved.unchanged && self.offsite.sent_last(&saved.name).await) {
             saved.sent = self.offsite.send(&saved.name, file, &gone).await;
         }
@@ -93,7 +112,6 @@ impl Backups {
             .call(|conn| {
                 let keep = settings::get::<usize>(conn, KEEP).unwrap_or(DEFAULT_KEEP).clamp(1, MOST_KEPT);
                 let file = export::write(conn)?;
-                settings::set(conn, LAST_RUN, &now().into())?;
                 Ok((file, keep))
             })
             .await?;
@@ -122,6 +140,11 @@ impl Backups {
         .map_err(|e| AppError::internal(e.to_string()))?
     }
 
+    /// Why the last backup could not be made, when it could not.
+    pub async fn failure(&self) -> Option<Failure> {
+        self.db.call(|conn| Ok(settings::get(conn, FAILED))).await.ok().flatten()
+    }
+
     /// The backups kept, the newest first.
     pub async fn list(&self) -> Vec<Saved> {
         let dir = self.dir.clone();
@@ -142,6 +165,15 @@ impl Backups {
         tokio::task::spawn_blocking(move || fs::remove_file(path)).await.map_err(|e| AppError::internal(e.to_string()))??;
         Ok(())
     }
+}
+
+/// Whether it is time for a backup: the interval has passed since the last one, and a while
+/// since one that failed.
+fn due(conn: &Connection, at: i64) -> bool {
+    let hours = settings::get::<i64>(conn, HOURS).unwrap_or(0);
+    hours > 0
+        && settings::get::<i64>(conn, LAST_RUN).is_none_or(|last| at - last >= hours * 3600)
+        && settings::get::<Failure>(conn, FAILED).is_none_or(|failure| at - failure.at >= AGAIN)
 }
 
 /// `mango-20261025-093000.tachibk`, in UTC.
@@ -222,6 +254,36 @@ mod tests {
         assert!(proper("mango-20261025-093000.tachibk"));
         for bad in ["../mango.db", "mango-20261025-093000.tachibk.part", "mango-2026102/-093000.tachibk", "other.tachibk"] {
             assert!(!proper(bad), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_backup_that_failed_is_not_taken_for_made() {
+        let dir = std::env::temp_dir().join(format!("mango-backup-fails-{}", now() ^ i64::from(std::process::id())));
+        let db = Db::open(&dir.with_extension("db")).unwrap();
+        let backups = Backups::new(db.clone(), &dir, Offsite::new(db.clone(), false).unwrap());
+        // A file where the folder should be: nothing can be written there.
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(&backups.dir, b"in the way").unwrap();
+        assert!(backups.make().await.is_err());
+        let last = db.call(|conn| Ok(settings::get::<i64>(conn, LAST_RUN))).await.unwrap();
+        assert_eq!(last, None, "the next try must not wait a whole interval");
+        assert!(backups.failure().await.is_some(), "and Settings says why");
+        db.call(|conn| {
+            settings::set(conn, HOURS, &24.into())?;
+            assert!(!due(conn, now()), "nor is it tried again at once");
+            assert!(due(conn, now() + AGAIN));
+            Ok(())
+        })
+        .await
+        .unwrap();
+        fs::remove_file(&backups.dir).unwrap();
+        backups.make().await.unwrap();
+        assert!(db.call(|conn| Ok(settings::get::<i64>(conn, LAST_RUN))).await.unwrap().is_some());
+        assert_eq!(backups.failure().await, None);
+        let _ = fs::remove_dir_all(&dir);
+        for end in ["db", "db-wal", "db-shm"] {
+            let _ = fs::remove_file(dir.with_extension(end));
         }
     }
 

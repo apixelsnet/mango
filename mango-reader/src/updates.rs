@@ -12,11 +12,12 @@ use crate::{
     error::Result,
     library::FOLLOWED,
     notify::Notifier,
+    problems::{self, Problem, UNCHECKED},
     settings,
-    titles::{cover_url, rhythm, Titles, MAX_RELEASE_DAYS},
+    titles::{cover_url, id_list, rhythm, Titles, MAX_RELEASE_DAYS},
     trackers::{self, Trackers},
 };
-use rusqlite::{params, Connection};
+use rusqlite::Connection;
 use serde::Serialize;
 use std::{
     collections::HashMap,
@@ -39,8 +40,6 @@ pub const SMART: &str = "updates.smart";
 const LAST_RUN: &str = "updates.lastRun";
 
 const DEFAULT_HOURS: i64 = 12;
-/// How the error of a title left for the next run begins.
-const NOT_CHECKED: &str = "Not checked";
 /// Failures in a row after which a source's other titles wait for the next run.
 const FAILURES_BEFORE_SKIP: usize = 3;
 const SOURCES_AT_ONCE: usize = 4;
@@ -97,6 +96,8 @@ pub struct UpdateError {
 pub struct UpdatesView {
     pub items: Vec<UpdateItem>,
     pub errors: Vec<UpdateError>,
+    /// The same by source, with the titles whose extension is not installed.
+    pub problems: Vec<Problem>,
     /// Unread chapters found in the last week, for the menu.
     pub fresh: i64,
     pub status: Status,
@@ -130,23 +131,34 @@ impl Updates {
         self.db
             .call(move |conn| {
                 let (items, errors) = list(conn, limit)?;
-                Ok(UpdatesView { items, errors, fresh: fresh(conn)?, status })
+                Ok(UpdatesView { items, errors, problems: problems::by_source(conn)?, fresh: fresh(conn)?, status })
             })
             .await
     }
 
     /// Starts a run unless one is going. Answers at once; the run carries on by itself.
     pub fn start(&self) -> Status {
-        {
+        self.begin(None)
+    }
+
+    /// Asks again about the titles that could not be checked, of one source or of all.
+    pub async fn retry(&self, source: Option<i64>) -> Result<Status> {
+        let titles = self.db.call(move |conn| problems::of_source(conn, source)).await?;
+        Ok(if titles.is_empty() { self.status() } else { self.begin(Some(titles)) })
+    }
+
+    /// Starts a run of every title, or of `only` these.
+    fn begin(&self, only: Option<Vec<i64>>) -> Status {
+        let before = {
             let mut status = self.status.lock().unwrap_or_else(|e| e.into_inner());
             if status.running {
                 return status.clone();
             }
-            *status = Status { running: true, started_at: Some(now()), ..Status::default() };
-        }
+            std::mem::replace(&mut *status, Status { running: true, started_at: Some(now()), ..Status::default() })
+        };
         self.stopping.store(false, std::sync::atomic::Ordering::Relaxed);
         let this = self.clone();
-        tokio::spawn(async move { this.run().await });
+        tokio::spawn(async move { this.run(only, before).await });
         self.status()
     }
 
@@ -156,11 +168,15 @@ impl Updates {
         if self.status().running {
             self.stopping.store(true, std::sync::atomic::Ordering::Relaxed);
             self.note(|status| status.stopped = true);
+            // Stopped by hand, it does not start again by itself.
+            let db = self.db.clone();
+            tokio::spawn(async move { db.call(|conn| Ok(conn.execute("UPDATE update_errors SET retry_at = NULL", [])?)).await });
         }
         self.status()
     }
 
-    /// Starts a run whenever the owner's interval has passed. Never returns.
+    /// Starts a run whenever the owner's interval has passed, and between two of them asks
+    /// again about titles that failed. Never returns.
     pub async fn schedule(self) {
         loop {
             tokio::time::sleep(Duration::from_secs(60)).await;
@@ -178,6 +194,16 @@ impl Updates {
                 .unwrap_or(false);
             if due {
                 self.start();
+                continue;
+            }
+            // With updates only on request, nothing is asked again by itself either.
+            let again = self
+                .db
+                .call(|conn| if settings::get::<i64>(conn, HOURS).unwrap_or(DEFAULT_HOURS) > 0 { problems::due(conn, now()) } else { Ok(Vec::new()) })
+                .await
+                .unwrap_or_default();
+            if !again.is_empty() {
+                self.begin(Some(again));
             }
         }
     }
@@ -186,8 +212,15 @@ impl Updates {
         change(&mut self.status.lock().unwrap_or_else(|e| e.into_inner()));
     }
 
-    async fn run(&self) {
-        let plan = match self.db.call(|conn| plan(conn, now() / DAY)).await {
+    /// `before` is what the run before this one came to: asking again about the titles that
+    /// failed adds to it, rather than hiding what that run found.
+    async fn run(&self, only: Option<Vec<i64>>, before: Status) {
+        let again = only.is_some();
+        let planned = self.db.call(move |conn| match only {
+            Some(titles) => only_these(conn, &titles),
+            None => plan(conn, now() / DAY),
+        });
+        let plan = match planned.await {
             Ok(plan) => plan,
             Err(e) => {
                 // The run then has nothing to do; say why rather than report 0 titles without a word.
@@ -228,6 +261,11 @@ impl Updates {
 
         let found = std::mem::take(&mut *self.found.lock().unwrap_or_else(|e| e.into_inner()));
         self.notifier.chapters(found).await;
+        if again {
+            let failed = self.db.call(|conn| problems::count(conn)).await.unwrap_or_default();
+            self.note(|status| *status = Status { found: before.found + status.found, failed, ..before });
+            return;
+        }
         let pull = self.db.call(|conn| Ok(settings::get::<bool>(conn, trackers::PULL).unwrap_or(false))).await.unwrap_or(false);
         if pull {
             self.trackers.pull_all().await;
@@ -248,23 +286,8 @@ impl Updates {
 
     /// Notes a title not asked about this run, because its source failed for the ones before.
     async fn skip(&self, manga: i64) {
-        let error = format!("{NOT_CHECKED}: the source failed for {FAILURES_BEFORE_SKIP} titles in a row in this update");
-        // The error of a title that failed before stays: it keeps the title last in the next
-        // run's order (see `plan`), so the titles that work are asked first.
-        let _ = self
-            .db
-            .call(move |conn| {
-                conn.execute(
-                    &format!(
-                        "INSERT INTO update_errors (manga_id, error, at) VALUES (?1, ?2, ?3)
-                         ON CONFLICT(manga_id) DO UPDATE SET error = excluded.error, at = excluded.at
-                         WHERE update_errors.error LIKE '{NOT_CHECKED}%'"
-                    ),
-                    params![manga, error, now()],
-                )?;
-                Ok(())
-            })
-            .await;
+        let error = format!("Not checked: the source failed for {FAILURES_BEFORE_SKIP} titles in a row in this update");
+        let _ = self.db.call(move |conn| problems::unchecked(conn, manga, &error, now())).await;
         self.note(|status| {
             status.done += 1;
             status.failed += 1;
@@ -274,23 +297,19 @@ impl Updates {
     /// Asks the source about one title. Answers whether that failed.
     async fn one(&self, manga: i64, auto_download: bool) -> bool {
         let outcome = self.titles.fetch(manga, false, true).await;
-        let error = outcome.as_ref().err().map(|e| e.message.clone());
-        let failed = error.is_some();
-        let _ = self
-            .db
-            .call(move |conn| {
-                match error {
-                    Some(error) => conn.execute(
-                        "INSERT INTO update_errors (manga_id, error, at) VALUES (?1, ?2, ?3)
-                         ON CONFLICT(manga_id) DO UPDATE SET error = excluded.error, at = excluded.at",
-                        params![manga, error, now()],
-                    )?,
-                    None => conn.execute("DELETE FROM update_errors WHERE manga_id = ?1", [manga])?,
-                };
-                Ok(())
-            })
-            .await;
-        let new = outcome.unwrap_or_default();
+        let failed = outcome.is_err();
+        let new = match outcome {
+            Ok(new) => {
+                let _ = self.db.call(move |conn| Ok(conn.execute("DELETE FROM update_errors WHERE manga_id = ?1", [manga])?)).await;
+                // Chapters given up on while the source was down get another go.
+                self.downloads.source_answered(manga).await;
+                new
+            }
+            Err(e) => {
+                let _ = self.db.call(move |conn| problems::failed(conn, manga, &e, now())).await;
+                Vec::new()
+            }
+        };
         self.found.lock().unwrap_or_else(|e| e.into_inner()).extend(&new);
         self.note(|status| {
             status.done += 1;
@@ -346,7 +365,7 @@ fn plan(conn: &Connection, today: i64) -> Result<Plan> {
     // Within a source, titles that failed last time go last: a few that the source removed
     // must not use up the failures in a row that leave the rest for the next run.
     // A title only left unchecked last time is not one that failed.
-    sql += &format!(" ORDER BY m.source_id, EXISTS (SELECT 1 FROM update_errors e WHERE e.manga_id = m.id AND e.error NOT LIKE '{NOT_CHECKED}%'), m.id");
+    sql += &format!(" ORDER BY m.source_id, EXISTS (SELECT 1 FROM update_errors e WHERE e.manga_id = m.id AND e.kind != '{UNCHECKED}'), m.id");
 
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt
@@ -360,6 +379,26 @@ fn plan(conn: &Connection, today: i64) -> Result<Plan> {
             plan.waiting += 1;
             continue;
         }
+        match plan.sources.last_mut() {
+            Some((last, titles)) if *last == source => titles.push((manga, auto_download)),
+            _ => plan.sources.push((source, vec![(manga, auto_download)])),
+        }
+    }
+    Ok(plan)
+}
+
+/// These titles by source, whatever the options leave out: they were asked about before.
+fn only_these(conn: &Connection, titles: &[i64]) -> Result<Plan> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT m.source_id, m.id, COALESCE((SELECT auto_download FROM manga WHERE id = m.merged_into), m.auto_download)
+         FROM manga m JOIN sources s ON s.id = m.source_id LEFT JOIN update_errors e ON e.manga_id = m.id
+         WHERE {FOLLOWED} AND m.id IN ({})
+         ORDER BY m.source_id, e.kind IS NOT '{UNCHECKED}', m.id",
+        id_list(titles)
+    ))?;
+    let mut plan = Plan::default();
+    for row in stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get(1)?, r.get(2)?)))? {
+        let (source, manga, auto_download) = row?;
         match plan.sources.last_mut() {
             Some((last, titles)) if *last == source => titles.push((manga, auto_download)),
             _ => plan.sources.push((source, vec![(manga, auto_download)])),
@@ -461,6 +500,7 @@ pub(crate) fn fresh(conn: &Connection) -> Result<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rusqlite::params;
     use serde_json::json;
 
     fn database() -> Connection {
@@ -510,9 +550,11 @@ mod tests {
         // A title that failed last time is asked last, so failing ones cannot crowd out the rest.
         conn.execute("INSERT INTO update_errors (manga_id, error, at) VALUES (1, 'gone', 1)", []).unwrap();
         assert_eq!(planned(&conn), [(7, vec![2, 1]), (8, vec![6])]);
-        conn.execute("UPDATE update_errors SET error = 'Not checked: the source failed'", []).unwrap();
+        conn.execute("UPDATE update_errors SET kind = 'unchecked'", []).unwrap();
         assert_eq!(planned(&conn), [(7, vec![1, 2]), (8, vec![6])], "one left unchecked did not fail");
         conn.execute("DELETE FROM update_errors", []).unwrap();
+        let again = only_these(&conn, &[2, 6, 4, 5]).unwrap().sources;
+        assert_eq!(again, [(7, vec![(2, false)]), (8, vec![(6, false)])], "only followed titles with an extension are asked again");
 
         set(&conn, SKIP_COMPLETED, json!(true));
         assert_eq!(planned(&conn), [(7, vec![1]), (8, vec![6])]);
@@ -590,7 +632,7 @@ mod tests {
     #[test]
     fn updates_are_what_came_after_joining() {
         let conn = database();
-        conn.execute("INSERT INTO update_errors VALUES (2, 'boom', 5), (4, 'unseen', 5)", []).unwrap();
+        conn.execute("INSERT INTO update_errors (manga_id, error, at) VALUES (2, 'boom', 5), (4, 'unseen', 5)", []).unwrap();
         let (items, errors) = list(&conn, 50).unwrap();
         assert_eq!(items.iter().map(|i| i.chapter_name.as_str()).collect::<Vec<_>>(), ["Read", "New"]);
         assert_eq!(errors.iter().map(|e| e.title.as_str()).collect::<Vec<_>>(), ["Completed"], "only library titles report errors");

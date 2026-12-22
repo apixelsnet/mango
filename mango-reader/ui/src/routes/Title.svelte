@@ -7,6 +7,7 @@
   import Icon from '../lib/Icon.svelte';
   import { keep, recall } from '../lib/keep';
   import Notice from '../lib/Notice.svelte';
+  import { dayOf } from '../lib/problems';
   import { canKeep, forget as forgetHere, keep as keepHere, keptChapters, roomTaken } from '../lib/offline';
   import { lacks } from '../lib/plan.svelte';
   import { savingData } from '../lib/saver';
@@ -650,6 +651,17 @@
         </div>
       </div>
     </div>
+
+    {#if title.inLibrary && title.trouble && title.sourceName && !refreshing}
+      <div class="panel warn" role="status">
+        <strong>Not checked for new chapters since {dayOf(title.trouble.since)}</strong>
+        <span>{title.trouble.error}</span>
+        <span class="tools">
+          <button class="btn" onclick={refresh}><Icon name="refresh" size={18} />Try again</button>
+          <a class="btn" href="#/search?q={encodeURIComponent(title.title)}&for={id}"><Icon name="arrow" size={18} />Move to another source</a>
+        </span>
+      </div>
+    {/if}
 
     {#if namesakes?.length}
       <div class="panel warn" role="alert">

@@ -164,6 +164,8 @@ export type Title = {
   mergedInto: number | null;
   /** This title and the titles merged into it, in their order. */
   members: Member[];
+  /** Why the last library update could not check it, when it could not. */
+  trouble: { kind: ProblemKind; error: string; since: number } | null;
   chapters: Chapter[];
 };
 
@@ -203,6 +205,8 @@ export type LibraryItem = {
   lastReadAt: number;
   latestAt: number;
   categories: number[];
+  /** What keeps it from being checked for new chapters, when that lasts. */
+  problem?: ProblemKind;
 };
 
 /** `parent` is the category it sits inside. */
@@ -232,6 +236,25 @@ export type HistoryEntry = {
   cover: string | null;
 };
 
+/** What sort of failure it was: see problems.rs. */
+export type ProblemKind = 'down' | 'blocked' | 'busy' | 'slow' | 'gone' | 'empty' | 'extension' | 'unchecked' | 'disk' | 'error';
+
+/** A source that keeps library titles from being checked. */
+export type Problem = {
+  sourceId: string;
+  sourceName: string | null;
+  /** The extension it comes from, installed or offered by a store. */
+  pkg: string | null;
+  kind: ProblemKind;
+  error: string;
+  /** Null for an extension that is not installed. */
+  since: number | null;
+  /** When it is asked again, if before the next run. */
+  retryAt: number | null;
+  updateAvailable: boolean;
+  titles: { mangaId: number; title: string; kind: ProblemKind; error: string; at: number | null }[];
+};
+
 export type UpdateItem = {
   chapterId: number;
   chapterName: string;
@@ -247,6 +270,8 @@ export type UpdateItem = {
 export type Updates = {
   items: UpdateItem[];
   errors: { mangaId: number; title: string; error: string; at: number }[];
+  /** The same by source, with the titles whose extension is not installed. */
+  problems: Problem[];
   /** Unread chapters found in the last week. */
   fresh: number;
   /** `waiting` counts the titles a run left out because no chapter is expected of them yet. */
@@ -264,6 +289,8 @@ export type Queued = {
   attempts: number;
   retryAt: number | null;
   error: string | null;
+  /** Its source is down: nothing of it is fetched before `retryAt`. */
+  sourceDown?: boolean;
 };
 
 /** `held`: whoever runs this Mango holds the queue, since the reader's storage is full. */

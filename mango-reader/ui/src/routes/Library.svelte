@@ -7,6 +7,7 @@
   import Icon from '../lib/Icon.svelte';
   import { keep, recall } from '../lib/keep';
   import Notice from '../lib/Notice.svelte';
+  import { says } from '../lib/problems';
   import { pref, prefs, setPref } from '../lib/prefs.svelte';
   import { go, ownScroll, route } from '../lib/router.svelte';
   import TitleCard from '../lib/TitleCard.svelte';
@@ -23,6 +24,8 @@
     completed: boolean;
     /** Only titles with a chapter out in the last seven days. */
     recent: boolean;
+    /** Only titles that cannot be checked for new chapters. */
+    problem: boolean;
     source: string;
   };
   /** A view kept under a name: its filters, order, search and category, kept with the account. */
@@ -43,7 +46,7 @@
     title: (item) => item.title.toLowerCase(),
     added: (item) => item.addedAt,
   };
-  const DEFAULT: View = { layout: 'grid', sort: 'lastRead', down: true, unread: false, downloaded: false, completed: false, recent: false, source: '' };
+  const DEFAULT: View = { layout: 'grid', sort: 'lastRead', down: true, unread: false, downloaded: false, completed: false, recent: false, problem: false, source: '' };
   /** What a title is called when its extension is not installed, in the source filter. */
   const NO_SOURCE = 'Not installed';
 
@@ -142,7 +145,8 @@
         (!view.unread || item.unread > 0) &&
         (!view.downloaded || item.downloaded > 0) &&
         (!view.completed || item.status === 2 || item.status === 4) &&
-        (!view.recent || item.latestAt >= weekAgo),
+        (!view.recent || item.latestAt >= weekAgo) &&
+        (!view.problem || !!item.problem),
     );
     const key = KEYS[view.sort];
     const turn = view.down ? -1 : 1;
@@ -153,7 +157,7 @@
   });
   // Only what is shown: a title picked, then hidden by narrowing the list, is left alone, as on the title page.
   const chosen = $derived(shown.filter((item) => picked[item.id]).map((item) => item.id));
-  const filtering = $derived(view.unread || view.downloaded || view.completed || view.recent || !!source);
+  const filtering = $derived(view.unread || view.downloaded || view.completed || view.recent || view.problem || !!source);
   const size = $derived(display.value.pages);
   const pages = $derived(size ? Math.max(1, Math.ceil(shown.length / size)) : 1);
   const onPage = $derived(size ? shown.slice(Math.min(page, pages - 1) * size, (Math.min(page, pages - 1) + 1) * size) : shown);
@@ -419,6 +423,9 @@
             <button class="btn pill" aria-pressed={view.downloaded} onclick={() => setView({ downloaded: !view.downloaded })}>Downloaded</button>
             <button class="btn pill" aria-pressed={view.completed} onclick={() => setView({ completed: !view.completed })}>Completed</button>
             <button class="btn pill" aria-pressed={view.recent} onclick={() => setView({ recent: !view.recent })}>Updated this week</button>
+            {#if view.problem || data.items.some((item) => item.problem)}
+              <button class="btn pill" aria-pressed={view.problem} onclick={() => setView({ problem: !view.problem })}>Has problems</button>
+            {/if}
             {#if sources.length > 1}
               <label>
                 <span class="sr">Source</span>
@@ -484,7 +491,7 @@
             {#each onPage as item (item.id)}
               <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
               <div class="slot" class:picked={picked[item.id]} onclickcapture={(e) => pick(e, item.id)}>
-                <TitleCard id={item.id} title={item.title} cover={item.cover} unread={item.unread}>
+                <TitleCard id={item.id} title={item.title} cover={item.cover} unread={item.unread} problem={item.problem && says(item.problem)}>
                   {#snippet meta()}
                     <span>{item.total - item.unread} / {item.total}</span><span>{item.sourceName ?? ''}</span>
                   {/snippet}
@@ -500,7 +507,7 @@
               <li class:picked={picked[item.id]} onclickcapture={(e) => pick(e, item.id)}>
                 <a class="main" href="#/title/{item.id}">
                   <strong>{item.title}</strong>
-                  <span>{item.total - item.unread} / {item.total}{item.sourceName ? ` · ${item.sourceName}` : ''}{item.downloaded ? ` · ${item.downloaded} saved` : ''}</span>
+                  <span>{item.total - item.unread} / {item.total}{item.sourceName ? ` · ${item.sourceName}` : ''}{item.downloaded ? ` · ${item.downloaded} saved` : ''}{item.problem ? ` · ${says(item.problem)}` : ''}</span>
                 </a>
                 {#if picked[item.id]}<span class="tag ink">Selected</span>{/if}
                 {#if item.unread > 0}<span class="badge"><span class="sr">Unread chapters: </span>{item.unread}</span>{/if}

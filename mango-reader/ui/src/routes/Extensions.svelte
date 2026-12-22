@@ -2,6 +2,7 @@
   import { get, message, send, type CatalogItem, type Installed, type Store } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
   import Notice from '../lib/Notice.svelte';
+  import { route } from '../lib/router.svelte';
   import { ago, langName, whenVisible } from '../lib/util';
 
   const PAGE = 60;
@@ -13,7 +14,8 @@
   let loading = $state(true);
   let error = $state<string | null>(null);
   let url = $state('');
-  let text = $state('');
+  // Updates leads here with the name of a source whose extension is missing.
+  let text = $state(route.query.get('q') ?? '');
   let lang = $state('');
   let nsfw = $state(false);
   // What is being worked on, by a key such as "install:pkg", so its button can say so.

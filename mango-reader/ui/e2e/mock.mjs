@@ -102,6 +102,7 @@ const title = (id) => ({
   groupOnly: false,
   dedupe: false,
   mergedInto: null,
+  trouble: null,
   members: [{ id, title: `Test title ${id}`, sourceName: 'Mock' }],
   // Newest first, as sources list them: chapters 1 and 2 are read, 3 is read to page 5.
   chapters: [5, 4, 3, 2, 1].map((n) => ({ ...chapter(n), mangaId: id, read: n < 3, lastPageRead: n === 3 ? 4 : 0, downloaded: n === 4 })),
@@ -145,6 +146,7 @@ const GETS = [
   [/^\/api\/categories$/, () => ({ categories: CATEGORIES })],
   [/^\/api\/backups$/, () => ({ backups: [] })],
   [/^\/api\/backups\/remote$/, () => remote ?? { place: null, last: null }],
+  [/^\/api\/updates$/, () => ({ items: [], errors: [], problems: [], fresh: 0, status: { running: false, stopped: false, done: 0, total: 0, waiting: 0, found: 0, failed: 0, startedAt: null, finishedAt: null } })],
   [/^\/api\/updates\/fresh$/, () => ({ fresh: 0 })],
   [/^\/api\/downloads$/, () => ({ queue: [], paused: false, held: false })],
   [

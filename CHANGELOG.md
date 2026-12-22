@@ -7,8 +7,17 @@ What changed for people who read with Mango, in plain words. Changes to how Mang
 ### Added
 - **Extension updates are counted** on the **Extensions** button in Browse.
 - **Updating extensions shows its progress**: a turning ring on the button of the one being updated, and for **Update all** a count ("Updating 2 of 5…"), a bar, the name of the extension being updated and "Waiting…" on the rest. Each one done says "Updated" beside its name; one that fails says why under it, and can be tried again.
+- **Updates says what is wrong with a source**: titles that could not be checked are grouped by source, with the reason in plain words, since when, and what you can do: try again, update or find the extension, or move the titles to another source. Titles whose extension is missing show there too.
+- **Titles with a problem that lasts** carry a sign in the library, and a filter shows only them. The title's page says why.
+- **Word of problems**: Mango can tell you, where it tells you of new chapters, when a source has failed for 3 days, a backup could not be made or copied, or the disk is full. Turn it on under **Settings › Library**.
+
+### Changed
+- **Titles that failed are tried again sooner**: after 30 minutes, then 2 hours, rather than at the next update.
+- **Downloads wait for a source that is down** and go on by themselves when it is back, rather than giving up after 45 minutes. Other sources' chapters go on meanwhile.
 
 ### Fixed
+- **A source that suddenly lists no chapters** for a title counts as failing. Its chapters were kept, but the check passed for one that worked, so a broken extension went unnoticed.
+- **A backup that could not be made is tried again** after 15 minutes, and Settings says why it failed. It used to wait for the next day or week without a word.
 - **Read chapters stay read when a source changes how it names its chapters' group**: some sources put the site's address there, and when the site moved, every chapter of a title came back unread and as new in Updates. Mango now recognizes the chapters by their number, and only what comes after them is new.
 - **Moving a title to another source no longer fills Updates** with the chapters you already had on the old one.
 

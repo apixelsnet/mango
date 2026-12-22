@@ -9,6 +9,7 @@
     cover,
     inLibrary = false,
     unread = 0,
+    problem,
     onLibrary,
     href,
     pick,
@@ -19,6 +20,8 @@
     cover: string | null;
     inLibrary?: boolean;
     unread?: number;
+    /** What keeps the title from being checked for new chapters; the card then carries a sign. */
+    problem?: string;
     /** Given, the card gets a button that adds the title to the library or takes it out. */
     onLibrary?: () => void;
     /** Where the card leads, when not to the title's own page. */
@@ -37,6 +40,9 @@
     </a>
     {#if unread > 0}
       <span class="unread"><span class="sr">Unread chapters: </span>{unread}</span>
+    {/if}
+    {#if problem}
+      <span class="problem" title={problem}><span aria-hidden="true">!</span><span class="sr">{problem}</span></span>
     {/if}
     {#if onLibrary}
       <button
@@ -115,6 +121,21 @@
     background: var(--spot);
     color: var(--on-spot);
     font-size: 14px;
+    font-weight: 900;
+  }
+
+  .problem {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border: 2px solid var(--ink);
+    background: var(--surface);
+    font-size: 17px;
     font-weight: 900;
   }
 

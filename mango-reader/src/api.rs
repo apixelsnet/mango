@@ -866,9 +866,21 @@ async fn fresh_updates(Me(app): Me) -> Result<Json<Value>> {
     Ok(Json(json!({ "fresh": fresh })))
 }
 
-/// Starts a library update, unless one is running. Answers at once.
-async fn run_updates(Me(app): Me) -> Json<Status> {
-    Json(app.updates.start())
+#[derive(Deserialize)]
+struct Failed {
+    /// Only the titles that could not be checked last time: `all`, or the id of their source.
+    failed: Option<String>,
+}
+
+/// Starts a library update, unless one is running: of every title, or of those that failed.
+/// Answers at once.
+async fn run_updates(Me(app): Me, Query(which): Query<Failed>) -> Result<Json<Status>> {
+    let source = match which.failed.as_deref() {
+        None => return Ok(Json(app.updates.start())),
+        Some("all") => None,
+        Some(id) => Some(id.parse().map_err(|_| AppError::bad_request("failed takes all or the id of a source"))?),
+    };
+    Ok(Json(app.updates.retry(source).await?))
 }
 
 /// Stops the library update going on. What it found so far stays.
@@ -933,7 +945,7 @@ async fn push_remove(Me(app): Me, Json(device): Json<PushDevice>) -> Result<Json
 
 /// Sends a note to every device of the account, so it can be tried.
 async fn push_test(Me(app): Me) -> Result<Json<Value>> {
-    let note = push::Note { title: "Mango", body: "Notifications reach this device.", url: "#/settings" };
+    let note = push::Note { title: "Mango", body: "Notifications reach this device.", url: "#/settings", tag: "mango-chapters" };
     Ok(Json(json!({ "sent": app.notifier.push.send(&note).await? })))
 }
 
@@ -1122,7 +1134,7 @@ async fn files_size(Me(app): Me) -> Result<Json<files::Size>> {
 // ---------- backups made on a schedule ----------
 
 async fn list_backups(Me(app): Me) -> Json<Value> {
-    Json(json!({ "backups": app.backups.list().await }))
+    Json(json!({ "backups": app.backups.list().await, "failed": app.backups.failure().await }))
 }
 
 async fn make_backup(Me(app): Me) -> Result<Json<Saved>> {

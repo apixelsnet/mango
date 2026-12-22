@@ -126,8 +126,8 @@ self.addEventListener('push', (event) => {
         body: note.body || '',
         icon: 'icons/icon-192.png',
         badge: 'icons/icon-192.png',
-        // A newer word of chapters takes the place of the one before.
-        tag: 'mango-chapters',
+        // A newer word of chapters takes the place of the one before, and so for problems.
+        tag: note.tag || 'mango-chapters',
         data: { url: note.url || '' },
       });
     })(),

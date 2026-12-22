@@ -123,9 +123,9 @@ A test in `api.rs` checks that every route the server answers is listed here.
 | `GET /api/history` | Chapters read, newest first |
 | `DELETE /api/history` | Clears the history |
 | `DELETE /api/history/{chapter}` | Forgets one entry |
-| `GET /api/updates` | New chapters of library titles, and the last run's state |
+| `GET /api/updates` | New chapters of library titles, the last run's state, and what could not be checked: by title (`errors`) and by source (`problems`) |
 | `GET /api/updates/fresh` | Only the number of new chapters |
-| `POST /api/updates/run` | Starts a library update |
+| `POST /api/updates/run` | Starts a library update; `?failed=all`, or a source's id, asks only about the titles that could not be checked |
 | `DELETE /api/updates/run` | Stops the one going on |
 
 ## Downloads and storage
@@ -138,7 +138,7 @@ A test in `api.rs` checks that every route the server answers is listed here.
 | `PUT /api/downloads/order` | Puts the queue in a new order |
 | `POST /api/downloads/pause` | Pauses the queue |
 | `POST /api/downloads/resume` | Resumes it |
-| `POST /api/downloads/retry` | Tries again every chapter that gave up |
+| `POST /api/downloads/retry` | Tries again every chapter that gave up, and at once the ones waiting for a source that is down |
 | `DELETE /api/downloads/{chapter}` | Takes one chapter out of the queue |
 | `POST /api/downloads/{chapter}/retry` | Tries one chapter again |
 | `GET /api/downloads/orphans` | Titles outside the library with chapters saved |
@@ -158,7 +158,7 @@ A test in `api.rs` checks that every route the server answers is listed here.
 | `GET /api/export` | The library as a `.tachibk` |
 | `GET /api/export/files` | Every downloaded chapter as one zip |
 | `GET /api/export/files/size` | How big that zip would be |
-| `GET /api/backups` | Backups kept on the server |
+| `GET /api/backups` | Backups kept on the server, and why the last one could not be made (`failed`) |
 | `POST /api/backups` | Makes one now |
 | `GET /api/backups/{name}` | One backup file |
 | `DELETE /api/backups/{name}` | Deletes one |

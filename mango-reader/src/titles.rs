@@ -9,6 +9,7 @@ use crate::{
     host::{Call, Host},
     local::{self, Local},
     migrate::{key, Key},
+    problems::{self, Trouble},
     settings,
 };
 use reqwest::Method;
@@ -236,6 +237,8 @@ pub struct TitleView {
     pub merged_into: Option<i64>,
     /// This title and the titles merged into it, in their order.
     pub members: Vec<Member>,
+    /// Why the last library update could not check it, when it could not.
+    pub trouble: Option<Trouble>,
     /// In the source's order: the first is usually the newest. With titles merged in, by number.
     pub chapters: Vec<ChapterView>,
 }
@@ -363,6 +366,8 @@ impl Titles {
     /// Fetches details and chapters from the source, then answers like `get`.
     pub async fn refresh(&self, id: i64) -> Result<TitleView> {
         self.fetch(id, true, true).await?;
+        // It answers again: what the last update could not do is over.
+        self.db.call(move |conn| Ok(conn.execute("DELETE FROM update_errors WHERE manga_id = ?1", [id])?)).await?;
         self.get(id).await
     }
 
@@ -1078,6 +1083,7 @@ pub(crate) fn read_title(conn: &Connection, id: i64) -> Result<TitleView> {
                     group_only: r.get(25)?,
                     merged_into: r.get(23)?,
                     members: Vec::new(),
+                    trouble: None,
                     chapters: Vec::new(),
                 })
             },
@@ -1097,6 +1103,7 @@ pub(crate) fn read_title(conn: &Connection, id: i64) -> Result<TitleView> {
         }
         found
     };
+    title.trouble = problems::of_title(conn, id)?;
     title.chapters = listed_chapters(conn, id)?;
     let days = title.chapters.iter().filter(|c| c.date_upload > 0).map(|c| c.date_upload / DAY_MS).collect();
     title.release_days = rhythm(days).map(|(every, _)| every);
@@ -1318,7 +1325,12 @@ pub(crate) fn apply_update(
             known.keys().filter(|url| !listed.contains(url.as_str())).count()
         };
         let swapped = moved >= 2 && moved * 2 >= known.len();
-        // An empty answer for a title that had chapters is a source hiccup, not a deletion.
+        // An empty answer for a title that had chapters is the source failing, not a deletion:
+        // what is here stays, and whoever asked is told.
+        if chapters.is_empty() && !first_fetch {
+            tx.commit()?;
+            return Err(AppError::new(502, "no_chapters", "The source lists no chapters for this title any more. The ones Mango knew were kept."));
+        }
         if !chapters.is_empty() {
             tx.execute("DELETE FROM chapters_left WHERE manga_id = ?1 AND left_at < ?2", params![id, now - LEFT_KEPT_FOR])?;
             // A chapter the source lists under a new address is the one it had under the old:
@@ -1674,8 +1686,8 @@ mod tests {
         assert_eq!(added, [title.chapters[0].id]);
         assert_eq!(title.chapters[1].date_upload, 2 * day, "an unknown date does not erase a known one");
 
-        // An empty list is taken as a hiccup. A downloaded chapter is never dropped.
-        apply_update(&mut conn, id, &manga("/a", "Alpha"), &[], false, true).unwrap();
+        // An empty list is the source failing. A downloaded chapter is never dropped.
+        assert!(apply_update(&mut conn, id, &manga("/a", "Alpha"), &[], false, true).is_err());
         assert_eq!(read_title(&conn, id).unwrap().chapters.len(), 2);
         conn.execute("UPDATE chapters SET download_path = 'x.cbz' WHERE manga_id = ?1 AND url = '/a/2'", [id]).unwrap();
         apply_update(&mut conn, id, &manga("/a", "Alpha"), &[chapter("/a/4", "Chapter 4", 0)], false, true).unwrap();
@@ -1800,6 +1812,22 @@ mod tests {
         let left: Vec<String> = conn.prepare("SELECT url FROM manga ORDER BY id").unwrap().query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
         assert_eq!(left, ["/read", "/kept", "/fresh", "/noted"]);
         assert_eq!(prune(&mut conn, now()).unwrap(), 0);
+    }
+
+    #[test]
+    fn an_answer_without_chapters_is_a_failure() {
+        let mut conn = database();
+        let id = save_listing(&mut conn, 7, &[manga("/a", "Alpha")]).unwrap()[0].id;
+        assert!(apply_update(&mut conn, id, &manga("/a", "Alpha"), &[], true, true).is_ok(), "a title that never had any may have none");
+        apply_update(&mut conn, id, &manga("/a", "Alpha"), &[chapter("/1", "Chapter 1", 0)], true, true).unwrap();
+        conn.execute("UPDATE manga SET chapters_at = 5", []).unwrap();
+
+        let answer = apply_update(&mut conn, id, &manga("/a", "Alpha"), &[], true, true);
+        assert_eq!(answer.unwrap_err().code, "no_chapters");
+        assert_eq!(read_title(&conn, id).unwrap().chapters.len(), 1, "what was there stays");
+        let at: i64 = conn.query_row("SELECT chapters_at FROM manga", [], |r| r.get(0)).unwrap();
+        assert_eq!(at, 5, "the chapters were not seen again");
+        assert!(apply_update(&mut conn, id, &manga("/a", "Alpha"), &[], true, false).is_ok(), "chapters were not asked for");
     }
 
     #[test]
