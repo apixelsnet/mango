@@ -35,6 +35,10 @@ jpeg-decoder = { version = "0.3", default-features = false }
 jpeg-encoder = "0.7"
 png = "0.18"
 image-webp = "0.2"
+# Its fonts and character maps come along, for pages whose own are left out.
+hayro = "0.10"
+# Reading only: no writing, repair, passwords or threads.
+rars = { version = "0.13", default-features = false }
 p256 = { version = "0.13", default-features = false, features = ["ecdh", "ecdsa", "std"] }
 hkdf = "0.13"
 hmac = "0.13"

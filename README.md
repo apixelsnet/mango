@@ -131,7 +131,8 @@ it does, how it was built, and what was and was not tried.
 * **Updates and downloads.** New chapters are found on a schedule. Chapters save
   as CBZ and read with no network, and leave again as one zip that Mango and
   other Mihon-compatible apps read as a local source.
-* **Local source.** A folder of CBZ files or image folders, read without Java.
+* **Local source.** A folder of CBZ, CBR, EPUB and PDF files or image folders, read
+  without Java.
 * **Import and export.** A backup from a Mihon-compatible app (`.tachibk`) brings your
   library, read state and history across, and Mango writes one they read.
 * **Trackers.** AniList, MyAnimeList, Kitsu and MangaUpdates follow along as you
@@ -320,8 +321,9 @@ not run one itself.
 
 ### Your own files
 
-Put them in `local` inside the data folder, one folder per title, one `.cbz`,
-`.zip` or folder of images per chapter:
+Put them in `local` inside the data folder, one folder per title, and in
+it one `.cbz`, `.cbr`, `.zip`, `.rar`, `.epub` or `.pdf` file, or folder of images,
+per chapter:
 
 ```
 local/

@@ -13,6 +13,7 @@ What changed for people who read with Mango, in plain words. Changes to how Mang
 - **Missing chapters are pointed out**: a title's list says where its numbers pass chapters over, and the reader says so before going on. **Find elsewhere** looks for the title on your other sources and reads both together; **Not missing** puts a false alarm away.
 - **Chapters a source removes are told of** on the title's page, with which and when.
 - **Saved searches**: a search on a source, its words and filters, can be kept under a name and opened again with one tap.
+- **CBR, RAR and PDF files** in the local folder are read like CBZ files. A PDF whose pages are pictures shows those pictures as they are; other pages are drawn.
 - **Limits for an account**: an admin can keep 18+ or mixed extensions from an account, or open only the sources picked. The account then gets the admins' extensions within those limits. In **Settings › Account › Accounts**.
 - **Link your whole library to a tracker**: Mango looks for each title that has no link, ticks the ones found by the same name, and links those you confirm. In **Settings › Trackers**.
 - **More like this** on a title's page: titles in your library that share its author or genres, and more from its source, found by the source's own filters.
