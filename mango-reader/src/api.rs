@@ -113,6 +113,8 @@ pub fn router(state: Spaces) -> Router {
         .route("/manga/{id}/details", put(edit_details).delete(unlock_details))
         .route("/manga/{id}/scanlators", put(set_scanlators))
         .route("/manga/{id}/merge/{other}", post(merge_title).delete(unmerge_title))
+        .route("/manga/{id}/gaps", put(hide_gap))
+        .route("/manga/{id}/removed", delete(removed_seen))
         .route("/manga/{id}/namesakes", get(namesakes))
         .route("/manga/{id}/marks", get(title_marks))
         .route("/manga/{id}/library", put(set_library))
@@ -703,6 +705,25 @@ struct Groups {
 async fn set_scanlators(Me(app): Me, Path(id): Path<i64>, Json(body): Json<Groups>) -> Result<Json<TitleView>> {
     app.titles.set_scanlators(id, body.order, body.dedupe, body.group_only).await?;
     Ok(Json(app.titles.get(id).await?))
+}
+
+#[derive(Deserialize)]
+struct GapChoice {
+    from: i64,
+    to: i64,
+    hidden: bool,
+}
+
+/// Says that chapters the list passes over are not missing, or takes that back.
+async fn hide_gap(Me(app): Me, Path(id): Path<i64>, Json(body): Json<GapChoice>) -> Result<StatusCode> {
+    app.titles.hide_gap(id, body.from, body.to, body.hidden).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Puts away the note of the chapters the source removed.
+async fn removed_seen(Me(app): Me, Path(id): Path<i64>) -> Result<StatusCode> {
+    app.titles.removed_seen(id).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Merges another title into this one. The other's source is asked for its chapters first

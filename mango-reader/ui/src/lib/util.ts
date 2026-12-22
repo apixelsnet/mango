@@ -76,6 +76,23 @@ export function chapterShort(chapter: { number: number; name: string }): string 
   return chapter.number >= 0 ? `Ch. ${+chapter.number.toFixed(2)}` : chapter.name;
 }
 
+/** "Chapter 41", or "Chapters 41–43". */
+export function chapterRange({ from, to }: { from: number; to: number }): string {
+  return from === to ? `Chapter ${from}` : `Chapters ${from}–${to}`;
+}
+
+/** Chapter numbers in order, runs of them joined: "1–3, 5, 7.5". At most `most` pieces. */
+export function runs(numbers: number[], most = 8): string {
+  const pieces: [number, number][] = [];
+  for (const n of numbers) {
+    const last = pieces[pieces.length - 1];
+    if (last && n - last[1] <= 1) last[1] = n;
+    else pieces.push([n, n]);
+  }
+  const shown = pieces.slice(0, most).map(([from, to]) => (from === to ? `${from}` : `${from}–${to}`));
+  return shown.join(', ') + (pieces.length > most ? '…' : '');
+}
+
 /** Runs `run` each time the element comes near the viewport. For lists that load as they are scrolled. */
 export function whenVisible(node: HTMLElement, run: () => void) {
   let current = run;

@@ -10,6 +10,8 @@ What changed for people who read with Mango, in plain words. Changes to how Mang
 - **Updates says what is wrong with a source**: titles that could not be checked are grouped by source, with the reason in plain words, since when, and what you can do: try again, update or find the extension, or move the titles to another source. Titles whose extension is missing show there too.
 - **Titles with a problem that lasts** carry a sign in the library, and a filter shows only them. The title's page says why.
 - **Word of problems**: Mango can tell you, where it tells you of new chapters, when a source has failed for 3 days, a backup could not be made or copied, or the disk is full. Turn it on under **Settings › Library**.
+- **Missing chapters are pointed out**: a title's list says where its numbers pass chapters over, and the reader says so before going on. **Find elsewhere** looks for the title on your other sources and reads both together; **Not missing** puts a false alarm away.
+- **Chapters a source removes are told of** on the title's page, with which and when.
 
 ### Changed
 - **Titles that failed are tried again sooner**: after 30 minutes, then 2 hours, rather than at the next update.

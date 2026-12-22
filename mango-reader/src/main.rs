@@ -12,6 +12,7 @@ mod downloads;
 mod error;
 mod export;
 mod files;
+mod gaps;
 mod host;
 mod images;
 mod import;

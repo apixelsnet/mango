@@ -130,6 +130,9 @@ export type PageMark = { chapterId: number; chapterName: string; page: number; n
 /** A library title that goes by the same name as another. */
 export type Namesake = { id: number; title: string; cover: string | null; sourceName: string | null };
 
+/** Whole chapter numbers missing from a title; `hidden` when the reader said they are not missing. */
+export type Gap = { from: number; to: number; hidden: boolean };
+
 export type Title = {
   id: number;
   sourceId: string;
@@ -166,6 +169,10 @@ export type Title = {
   members: Member[];
   /** Why the last library update could not check it, when it could not. */
   trouble: { kind: ProblemKind; error: string; since: number } | null;
+  /** The chapter numbers its list passes over. */
+  gaps: Gap[];
+  /** The chapters its sources stopped listing lately, for a title in the library. */
+  removed: { count: number; numbers: number[]; at: number } | null;
   chapters: Chapter[];
 };
 
@@ -308,6 +315,8 @@ export type ReaderInfo = {
   inLibrary: boolean;
   prev: number | null;
   next: number | null;
+  /** The chapters missing between this one and the next. */
+  skipped: Gap | null;
   /** The chapters read after this one, in turn, as the group being read is followed. */
   ahead: number[];
   /** The scanlation group reading follows, empty when uploads name none: handed on to the next chapter opened. */
