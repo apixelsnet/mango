@@ -149,7 +149,7 @@ const GETS = [
   [/^\/api\/categories$/, () => ({ categories: CATEGORIES })],
   [/^\/api\/backups$/, () => ({ backups: [] })],
   [/^\/api\/backups\/remote$/, () => remote ?? { place: null, last: null }],
-  [/^\/api\/updates$/, () => ({ items: [], errors: [], problems: [], fresh: 0, status: { running: false, stopped: false, done: 0, total: 0, waiting: 0, found: 0, failed: 0, startedAt: null, finishedAt: null } })],
+  [/^\/api\/updates$/, () => ({ items: [], next: null, errors: [], problems: [], fresh: 0, status: { running: false, stopped: false, done: 0, total: 0, waiting: 0, found: 0, failed: 0, startedAt: null, finishedAt: null } })],
   [/^\/api\/updates\/fresh$/, () => ({ fresh: 0 })],
   [/^\/api\/downloads$/, () => ({ queue: [], paused: false, held: false })],
   [

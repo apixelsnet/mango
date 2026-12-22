@@ -301,7 +301,7 @@
   // ---------- two-factor authentication and app passwords ----------
 
   type TwoStep = { on: boolean; codesLeft: number };
-  type AppPassword = { id: number; name: string; api: boolean; createdAt: number; usedAt: number | null; password?: string };
+  type AppPassword = { id: number; name: string; api: boolean; readOnly: boolean; createdAt: number; usedAt: number | null; password?: string };
 
   let twoStep = $state<TwoStep | null>(null);
   /** The authenticator being set up: its key, its link, and the link as a picture to scan. */
@@ -316,6 +316,8 @@
   let appName = $state('');
   /** The next app password is an API token, for scripts calling /api. */
   let appApi = $state(false);
+  /** And one that only reads. */
+  let appReads = $state(false);
   /** The app password just made, with the password, shown this once. */
   let madeApp = $state<AppPassword | null>(null);
   let appsError = $state<string | null>(null);
@@ -411,9 +413,9 @@
   function addApp(event: SubmitEvent) {
     event.preventDefault();
     withApps(async () => {
-      madeApp = await send<AppPassword>('POST', '/auth/apps', { name: appName, api: appApi });
+      madeApp = await send<AppPassword>('POST', '/auth/apps', { name: appName, api: appApi, readOnly: appApi && appReads });
       appName = '';
-      appApi = false;
+      appApi = appReads = false;
     });
   }
 
@@ -2057,7 +2059,7 @@
               <ul class="rows">
                 {#each apps as app (app.id)}
                   <li>
-                    <span class="main"><strong>{app.name}{app.api ? ' · API token' : ''}</strong><span>Made {ago(app.createdAt)} · {app.usedAt ? `last used ${ago(app.usedAt)}` : 'not used yet'}</span></span>
+                    <span class="main"><strong>{app.name}{app.readOnly ? ' · API token, read only' : app.api ? ' · API token' : ''}</strong><span>Made {ago(app.createdAt)} · {app.usedAt ? `last used ${ago(app.usedAt)}` : 'not used yet'}</span></span>
                     <span class="tools"><button class="btn" onclick={() => removeApp(app.id)} title="The app that uses this password can no longer sign in">Revoke</button></span>
                   </li>
                 {/each}
@@ -2071,6 +2073,11 @@
               <button class="btn" type="button" aria-pressed={appApi} onclick={() => (appApi = !appApi)} title="A script sends it as Authorization: Bearer, and may do all this account can">
                 {#if appApi}<Icon name="check" size={18} stroke={3} />{/if}For scripts (API)
               </button>
+              {#if appApi}
+                <button class="btn" type="button" aria-pressed={appReads} onclick={() => (appReads = !appReads)} title="It sees the library, chapters and their pages, history and updates, and changes nothing">
+                  {#if appReads}<Icon name="check" size={18} stroke={3} />{/if}Read only
+                </button>
+              {/if}
               <button class="btn ink">{appApi ? 'Make a token' : 'Make a password'}</button>
             </form>
             {#if appsError}<div class="set stack"><Notice error={appsError} /></div>{/if}

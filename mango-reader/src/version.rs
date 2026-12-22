@@ -120,9 +120,15 @@ struct Check {
     releases: Vec<Release>,
 }
 
+/// The version of `/api`. Within one, routes and fields are only added. Taking one away,
+/// renaming it or changing what it means makes this one higher, and the changelog says so.
+pub const API: u32 = 1;
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct View {
+    /// The version of `/api`; see `API`.
+    api: u32,
     current: &'static str,
     commit: &'static str,
     platform: String,
@@ -242,6 +248,7 @@ impl Releases {
         let latest = newest(&last.releases, VERSION).cloned();
         let update_available = latest.as_ref().is_some_and(|latest| parse(&latest.version) > parse(VERSION));
         View {
+            api: API,
             current: VERSION,
             commit: COMMIT,
             platform: platform(),
