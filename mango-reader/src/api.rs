@@ -113,6 +113,7 @@ pub fn router(state: Spaces) -> Router {
         .route("/manga/{id}/details", put(edit_details).delete(unlock_details))
         .route("/manga/{id}/scanlators", put(set_scanlators))
         .route("/manga/{id}/merge/{other}", post(merge_title).delete(unmerge_title))
+        .route("/manga/{id}/note", put(set_note))
         .route("/manga/{id}/gaps", put(hide_gap))
         .route("/manga/{id}/removed", delete(removed_seen))
         .route("/manga/{id}/namesakes", get(namesakes))
@@ -705,6 +706,19 @@ struct Groups {
 async fn set_scanlators(Me(app): Me, Path(id): Path<i64>, Json(body): Json<Groups>) -> Result<Json<TitleView>> {
     app.titles.set_scanlators(id, body.order, body.dedupe, body.group_only).await?;
     Ok(Json(app.titles.get(id).await?))
+}
+
+#[derive(Deserialize)]
+struct OwnNote {
+    #[serde(default)]
+    note: String,
+    rating: Option<i64>,
+}
+
+/// The reader's own note on a title and rating of it: both, as they are to be.
+async fn set_note(Me(app): Me, Path(id): Path<i64>, Json(body): Json<OwnNote>) -> Result<StatusCode> {
+    app.titles.set_note(id, body.note, body.rating).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]

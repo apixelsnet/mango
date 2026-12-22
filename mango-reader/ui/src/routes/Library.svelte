@@ -13,7 +13,7 @@
   import TitleCard from '../lib/TitleCard.svelte';
   import { startTour, tour } from '../lib/guide.svelte';
 
-  type Sort = 'lastRead' | 'latest' | 'unread' | 'title' | 'added';
+  type Sort = 'lastRead' | 'latest' | 'unread' | 'title' | 'added' | 'rating';
   // `source` is a source's name; '' is every source.
   type View = {
     layout: 'grid' | 'list';
@@ -38,6 +38,7 @@
     ['unread', 'Unread count'],
     ['title', 'Title'],
     ['added', 'Date added'],
+    ['rating', 'My rating'],
   ];
   const KEYS: Record<Sort, (item: LibraryItem) => number | string> = {
     lastRead: (item) => item.lastReadAt,
@@ -45,6 +46,7 @@
     unread: (item) => item.unread,
     title: (item) => item.title.toLowerCase(),
     added: (item) => item.addedAt,
+    rating: (item) => item.rating ?? 0,
   };
   const DEFAULT: View = { layout: 'grid', sort: 'lastRead', down: true, unread: false, downloaded: false, completed: false, recent: false, problem: false, source: '' };
   /** What a title is called when its extension is not installed, in the source filter. */

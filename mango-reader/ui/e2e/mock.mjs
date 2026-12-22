@@ -103,6 +103,8 @@ const title = (id) => ({
   dedupe: false,
   mergedInto: null,
   trouble: null,
+  note: null,
+  rating: null,
   gaps: [],
   removed: null,
   members: [{ id, title: `Test title ${id}`, sourceName: 'Mock' }],

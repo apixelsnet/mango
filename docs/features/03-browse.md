@@ -120,3 +120,9 @@ Code: `routes/Title.svelte`, `lib/markdown.ts`; the library's side in `library.r
 - **Markdown.** The description is read as Markdown: headings, bold, italics, struck text, code, links, bare web addresses, lists, quotes and rules. Text without Markdown shows as before, its paragraphs and line breaks kept. The text is escaped first, so no HTML from a source reaches the page, only the tags the renderer makes; links open in a new tab, only to `http`, `https` and `mailto` addresses, and an image becomes a link to it rather than being loaded.
 
 Checked by `svelte-check`, by the renderer run on plain text, every kind of Markdown it reads, and hostile input (script and image tags, a `javascript:` link, a quote breaking out of an address), and in a browser against a Linux build.
+
+## Saved searches (2026-12-23)
+
+A search on a source, its words and its filters, can be kept under a name ("Save this search", there once a search is on show). Kept ones show as chips over the results on every visit; one tap asks the source again, and the filter panel shows what the search is narrowed by. Each has a Forget button. They are kept for each source by itself in the account's settings (`searches.<source>`), so they follow the account to other devices and into backups. Filters are named by their place in the source's list, as in any search; when a source moves its filters, those that no longer fit are left out of the panel. Code: `routes/Source.svelte`, `lib/SourceFilters.svelte`.
+
+Checked by `e2e/searches.spec.ts` and in a browser against a real source.

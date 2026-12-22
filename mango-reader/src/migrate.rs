@@ -341,7 +341,9 @@ pub fn apply(conn: &mut Connection, from: i64, to: i64, options: &Options) -> Re
              auto_download = auto_download OR (SELECT auto_download FROM manga WHERE id = ?1),
              scanlators = COALESCE(scanlators, (SELECT scanlators FROM manga WHERE id = ?1)),
              dedupe = dedupe OR (SELECT dedupe FROM manga WHERE id = ?1),
-             group_only = group_only OR (SELECT group_only FROM manga WHERE id = ?1)
+             group_only = group_only OR (SELECT group_only FROM manga WHERE id = ?1),
+             note = COALESCE(note, (SELECT note FROM manga WHERE id = ?1)),
+             rating = COALESCE(rating, (SELECT rating FROM manga WHERE id = ?1))
          WHERE id = ?2",
         [from, to],
     )?;
@@ -512,7 +514,7 @@ mod tests {
         conn.execute("INSERT INTO page_marks (chapter_id, page, note, created_at) VALUES (?1, 4, 'the map', 70), (?2, 0, 'gone', 71)", [had[0], had[1]]).unwrap();
         conn.execute(
             "UPDATE manga SET title = 'My name', author = 'Me', thumbnail_url = 'custom:ab', locked = '[\"title\",\"author\",\"cover\"]',
-                 scanlators = '[\"Team A\"]', dedupe = 1, group_only = 1 WHERE id = ?1",
+                 scanlators = '[\"Team A\"]', dedupe = 1, group_only = 1, note = 'Loved it', rating = 9 WHERE id = ?1",
             [old],
         )
         .unwrap();
@@ -533,6 +535,8 @@ mod tests {
         assert_eq!(row.2, "custom:ab");
         assert_eq!(row.3, r#"["title","author","cover"]"#);
         assert_eq!((row.4.as_str(), row.5, row.6), (r#"["Team A"]"#, true, true));
+        let own: (String, i64) = conn.query_row("SELECT note, rating FROM manga WHERE id = ?1", [new], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(own, ("Loved it".into(), 9));
     }
 
     #[test]

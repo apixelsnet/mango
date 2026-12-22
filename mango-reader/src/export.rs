@@ -69,7 +69,7 @@ pub fn write(conn: &Connection) -> Result<Vec<u8>> {
          FROM tracks WHERE manga_id = ?1 ORDER BY tracker",
     )?;
     let mut titles = conn.prepare(
-        "SELECT id, source_id, url, title, artist, author, description, genre, status, thumbnail_url, added_at, reader_mode, update_strategy
+        "SELECT id, source_id, url, title, artist, author, description, genre, status, thumbnail_url, added_at, reader_mode, update_strategy, note, rating
          FROM manga WHERE in_library OR merged_into IS NOT NULL ORDER BY id",
     )?;
     let mut rows = titles.query([])?;
@@ -118,6 +118,8 @@ pub fn write(conn: &Connection) -> Result<Vec<u8>> {
             viewer_flags: viewer_flags(mode.as_deref()),
             history: history.query_map([id], |h| Ok(BackupHistory { url: h.get(0)?, last_read: h.get::<_, i64>(1)? * 1000 }))?.collect::<rusqlite::Result<_>>()?,
             update_strategy: i32::from(strategy == "ONLY_FETCH_ONCE"),
+            notes: r.get::<_, Option<String>>(13)?.unwrap_or_default(),
+            rating: r.get::<_, Option<i32>>(14)?.unwrap_or(0),
         };
         let mut body = manga.encode_to_vec();
         if manga.source == 0 {
@@ -248,7 +250,7 @@ mod tests {
     fn carried(conn: &Connection) -> String {
         let mut out = String::new();
         for sql in [
-            "SELECT source_id, url, title, description, genre, status, in_library, added_at, reader_mode, update_strategy FROM manga WHERE in_library ORDER BY url",
+            "SELECT source_id, url, title, description, genre, status, in_library, added_at, reader_mode, update_strategy, note, rating FROM manga WHERE in_library ORDER BY url",
             "SELECT m.url, c.url, CASE WHEN c.name = '' THEN c.url ELSE c.name END, c.scanlator, c.read, c.last_page_read, c.bookmark, c.date_upload, c.chapter_number, c.source_order, c.fetched_at
                  FROM chapters c JOIN manga m ON m.id = c.manga_id WHERE m.in_library ORDER BY 1, 2",
             "SELECT name FROM categories ORDER BY position",
@@ -272,6 +274,7 @@ mod tests {
     #[test]
     fn what_goes_out_comes_back_the_same() {
         let mut ours = library();
+        ours.execute("UPDATE manga SET note = 'Read on the train', rating = 7 WHERE id = 1", []).unwrap();
         let file = write(&ours).unwrap();
 
         let mut fresh = database();

@@ -86,6 +86,12 @@ pub struct BackupManga {
     /// 0 always update, 1 only fetch once.
     #[prost(int32, tag = "105")]
     pub update_strategy: i32,
+    /// The reader's own note on the title.
+    #[prost(string, tag = "110")]
+    pub notes: String,
+    /// The reader's own rating, 1 to 10. Mango's field: other apps skip a number they do not know.
+    #[prost(int32, tag = "7002")]
+    pub rating: i32,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -604,6 +610,8 @@ fn title(tx: &Connection, manga: &BackupManga, category_ids: &HashMap<i64, i64>,
     let favorite = manga.favorite.unwrap_or(true);
     let added = (manga.date_added > 0).then_some(manga.date_added / 1000).filter(|_| favorite);
     let genre = (!manga.genre.is_empty()).then(|| manga.genre.join(", "));
+    let note = Some(manga.notes.trim()).filter(|note| !note.is_empty()).map(|note| note.chars().take(crate::titles::MAX_NOTE).collect::<String>());
+    let rating = (1..=10).contains(&manga.rating).then_some(manga.rating);
     let strategy = if manga.update_strategy == 1 { "ONLY_FETCH_ONCE" } else { "ALWAYS_UPDATE" };
     let known: Option<i64> = tx.query_row("SELECT id FROM manga WHERE source_id = ?1 AND url = ?2", params![manga.source, manga.url], |r| r.get(0)).optional()?;
     let id = match known {
@@ -614,7 +622,8 @@ fn title(tx: &Connection, manga: &BackupManga, category_ids: &HashMap<i64, i64>,
                      title = CASE WHEN initialized OR ?5 = '' THEN title ELSE ?5 END,
                      artist = COALESCE(artist, ?6), author = COALESCE(author, ?7), description = COALESCE(description, ?8),
                      genre = COALESCE(genre, ?9), thumbnail_url = COALESCE(thumbnail_url, ?10),
-                     status = CASE WHEN status = 0 THEN ?11 ELSE status END
+                     status = CASE WHEN status = 0 THEN ?11 ELSE status END,
+                     note = COALESCE(note, ?12), rating = COALESCE(rating, ?13)
                  WHERE id = ?1",
                 params![
                     id,
@@ -627,7 +636,9 @@ fn title(tx: &Connection, manga: &BackupManga, category_ids: &HashMap<i64, i64>,
                     manga.description,
                     genre,
                     manga.thumbnail_url,
-                    manga.status
+                    manga.status,
+                    note,
+                    rating
                 ],
             )?;
             report.titles_merged += 1;
@@ -636,8 +647,8 @@ fn title(tx: &Connection, manga: &BackupManga, category_ids: &HashMap<i64, i64>,
         None => {
             tx.execute(
                 "INSERT INTO manga (source_id, url, title, artist, author, description, genre, status, thumbnail_url, update_strategy,
-                     initialized, in_library, added_at, reader_mode)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                     initialized, in_library, added_at, reader_mode, note, rating)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
                 params![
                     manga.source,
                     manga.url,
@@ -652,7 +663,9 @@ fn title(tx: &Connection, manga: &BackupManga, category_ids: &HashMap<i64, i64>,
                     manga.description.is_some() || !manga.chapters.is_empty(),
                     favorite,
                     added,
-                    reader_mode(manga.viewer_flags)
+                    reader_mode(manga.viewer_flags),
+                    note,
+                    rating
                 ],
             )?;
             report.titles_added += 1;
