@@ -370,6 +370,9 @@ win. The full list is in
 | `MANGO_ANYONE_INSTALLS` | `on` lets every account bring extensions into Mango. Otherwise only an admin does, and other accounts install what an admin already has. |
 | `MANGO_PROXY_SETTING` | Who sets the proxy the sources reach sites through: `admin` (the default), `anyone`, or `off`, which leaves one set before unused. |
 | `MANGO_SIGNUP` | `on` shows a main page with what Mango does to whoever is not signed in, and lets the holder of an admin's invitation make their own account there. Otherwise only an admin adds accounts. |
+| `MANGO_OIDC_ISSUER` | Address of an OpenID Connect provider that signs people in, such as `https://id.example.org`. Goes with `MANGO_OIDC_CLIENT_ID` and, for most, `MANGO_OIDC_CLIENT_SECRET`. Allow Mango's address followed by `/api/auth/provider/back` there. |
+| `MANGO_OIDC_NAME` | What the sign-in button calls that provider. |
+| `MANGO_OIDC_SIGNUP` | `on` makes an account for everyone the provider signs in. Otherwise an account's holder connects it first, under **Settings › Account**. |
 | `MANGO_WEBVIEW` | `off` keeps sources from opening a web view, and the browser from being downloaded. |
 | `MANGO_RELEASES_TOKEN` | A token that may read the repository, when its releases are not public. |
 

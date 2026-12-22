@@ -33,6 +33,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/020_read_tokens.sql"),
     include_str!("../migrations/021_notes.sql"),
     include_str!("../migrations/022_limits.sql"),
+    include_str!("../migrations/023_sign_in.sql"),
 ];
 
 /// Now, in epoch seconds: the unit of every time the database stores.

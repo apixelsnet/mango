@@ -32,6 +32,11 @@ How Mango is shipped, configured, protected and kept up to date.
 | `signup` | `MANGO_SIGNUP` | `false`; `on` shows the main page to whoever is not signed in, and lets the holder of an admin's invitation make an account |
 | `hold_file` | `MANGO_HOLD_FILE` | none. For whoever runs Mango for others: while this file has a line that reads `full`, the download queue waits, keeping what is queued; `GET /api/downloads` says `held` |
 | `account_url` | `MANGO_ACCOUNT_URL` | none. For whoever runs Mango for others: where a reader's plan and billing are kept, an `https://` address or a path on the same site. Shown as a link in Settings, Account and in the tour; see feature 15 |
+| `oidc.issuer` | `MANGO_OIDC_ISSUER` | none. The address of an OpenID Connect provider that signs people in; see below |
+| `oidc.client_id` | `MANGO_OIDC_CLIENT_ID` | none. Goes with the issuer |
+| `oidc.client_secret` | `MANGO_OIDC_CLIENT_SECRET` | none, for a public client |
+| `oidc.name` | `MANGO_OIDC_NAME` | `single sign-on`; what the button calls the provider |
+| `oidc.signup` | `MANGO_OIDC_SIGNUP` | `false`; `on` makes a reader's account for whoever the provider signs in and no account is connected to |
 | `host.dir` | `MANGO_HOST_DIR` | `host` beside the binary |
 | `host.java` | `MANGO_JAVA` | `java` |
 | `host.idle_secs` | `MANGO_HOST_IDLE_SECS` | `300`; `0` never stops the host |
@@ -69,7 +74,7 @@ Commands: `mango` runs the server, `mango health` asks a running one whether it 
 - Text of a kilobyte or more (the page's script and styles, JSON, the OPDS feeds) goes out gzipped to a caller that says it reads gzip (2026-10-12). An answer marked `no-cache` (the page, the manifest and icons, a cover asked for without its version, an OPDS feed) carries an `ETag` made from its content, and a caller that shows the same one is answered 304 with nothing after it. Both are in `api.rs`, around every route. Checked on Linux and Windows by `smoke.py`: the page's script went out as 77 KB instead of 226 KB and unpacked to the same bytes, and the page asked for again with its mark was answered 304. Not checked: behind a reverse proxy, and a reading app that sends the mark back.
 - A session cookie is for a host name, not a port: another web service under the same name is sent it. Give Mango a name of its own where that matters.
 - Changing the password signs every other browser of that account out. `mango reset-password`, then a restart, opens the first-visit step again; other accounts are left as they are.
-- Everything under `/api` needs a session except `/api/auth`: `GET` for who is asking, `POST /setup`, `/login`, `/logout`, `PUT /password`. The page and its files are served to anyone, since they are what shows the sign-in.
+- Everything under `/api` needs a session except `/api/auth`: `GET` for who is asking, `POST /setup`, `/login`, `/logout`, `PUT /password`, and signing in with a passkey or through the provider. The page and its files are served to anyone, since they are what shows the sign-in.
 
 ## Requests from other sites (2026-10-11)
 
@@ -97,6 +102,25 @@ Checked on Linux, in a container with no network: before the change, a `POST` wi
 - The host is not a wall between an admin and the server: whoever may bring in an extension can read every account's library through it.
 
 An admin does not see into another account's library, and nothing shows one account what another reads.
+
+## Passkeys (2026-12-23)
+
+- An account adds passkeys under Settings, Account, up to 20, each with a name. Adding one takes the password. The sign-in form shows **Use a passkey** once any account has one; the device says whose account it opens, so no name is typed.
+- A passkey stands in for the password and the authenticator's code: the device has to have checked who holds it. It works only under the host name it was made for, in a browser that reaches Mango over HTTPS or as `localhost`, never under an IP address. That is the browsers' rule; Settings says which part is missing.
+- A challenge is random, dated and sealed with a key made at each start, so nothing is stored for one that is never answered. It holds 5 minutes and opens once. The answer has to name the page it was asked from, and its signature (ES256 or RS256) has to be the stored key's. A device's count of uses that does not go up is refused, as a copy's would be. Wrong passkeys count as wrong passwords do. The maker of the device is not asked about.
+- A change of password leaves passkeys as they are. `mango reset-password` removes the first account's, and its connection to the provider.
+- The code is `src/auth/passkeys.rs`; the browser's half is `ui/src/lib/passkey.ts`.
+
+## Signing in through a provider (2026-12-23)
+
+- Whoever runs the server names one OpenID Connect provider: `MANGO_OIDC_ISSUER` and `MANGO_OIDC_CLIENT_ID`, most often with `MANGO_OIDC_CLIENT_SECRET`. No account can. The address to allow at the provider is Mango's own followed by `/api/auth/provider/back`.
+- The sign-in form then has a button for it. It opens the account that is connected to that person there. An account's holder connects it under Settings, Account, with the password. A name or an email address that matches connects nothing: a stranger at the provider could pick either.
+- With `MANGO_OIDC_SIGNUP=on`, someone no account is connected to gets a new one: a reader, never an admin, without a password. Everyone the provider lets in to Mango gets one, so say there who that is. Such an account may set a password. Its last way in cannot be removed (409 `last_way_in`).
+- Mango's own two-factor code is not asked for on this way in; what the provider asks for is its own matter. An account that is taken away at the provider keeps its session here until it runs out or an admin removes the account.
+- It is the authorization code flow with PKCE, a state and a nonce. All three follow from a sealed cookie in the browser that left, which holds 15 minutes, so only that browser comes back and nothing is stored meanwhile. The ID token is read straight from the provider over HTTPS, which vouches for it; its issuer, audience, end and nonce are checked. A provider at an `http://` address works, with a warning in the log.
+- What goes wrong is told on the sign-in form, and in full in the log.
+
+Both were checked on Linux in a browser: a virtual device that adds a passkey, is refused as a second one, and signs in; and a real provider in a container, with an account that is not connected, one that connects and signs in, and one made by signing in. Not checked: a physical security key, and a Mango under a sub-path (the address sent to the provider is covered by a test).
 
 ## Main page and invitations (2026-10-11)
 

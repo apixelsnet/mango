@@ -8,8 +8,12 @@
 //! or, where the owner switched that on, their holders' to make with an admin's
 //! invitation; see `join`.
 
+mod passkeys;
+mod provider;
+
 use crate::{
     api::AppState,
+    config::OidcConfig,
     db::{self, Db},
     error::{AppError, Result},
     limits,
@@ -83,6 +87,9 @@ const BASE32: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const APP_LETTERS: &[u8; 32] = b"abcdefghijkmnpqrstuvwxyz23456789";
 const APP_LENGTH: usize = 16;
 
+/// How much a ticket holds besides its seal: when it was made, and random bytes.
+const TICKET: usize = 24;
+
 /// Who a request comes from.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Who {
@@ -114,6 +121,8 @@ pub struct Account {
     has_password: bool,
     /// Signing in takes a code from an authenticator app as well.
     two_step: bool,
+    /// How many passkeys open it.
+    passkeys: i64,
 }
 
 /// What an admin may change about an account. Whatever is left out stays.
@@ -203,6 +212,8 @@ pub struct Front {
     pub signup: bool,
     /// Where a reader's account is kept, for whoever runs this Mango for others.
     pub account: Option<String>,
+    /// Where else people sign in, to come in here with that; see `provider`.
+    pub oidc: Option<OidcConfig>,
 }
 
 pub struct Auth {
@@ -230,6 +241,11 @@ pub struct Auth {
     misses: Mutex<HashMap<i64, (u32, i64)>>,
     /// Authenticators being set up: account to secret and when the offer ends.
     pending: Mutex<HashMap<i64, (Vec<u8>, i64)>>,
+    /// What tickets are sealed with, made anew at every start; see `ticket`.
+    key: [u8; 32],
+    /// Tickets that were used, and when they run out anyway.
+    spent: Mutex<HashMap<String, i64>>,
+    provider: Option<provider::Provider>,
     /// One hash at a time: each takes 19 MB while it runs.
     hashing: tokio::sync::Mutex<()>,
 }
@@ -254,6 +270,13 @@ pub struct Status {
     #[serde(skip_serializing_if = "Option::is_none")]
     id: Option<i64>,
     admin: bool,
+    /// Whether the signed-in account has a password; one made through the provider has none at first.
+    password: bool,
+    /// Whether a passkey opens any account here: the page offers it.
+    passkeys: bool,
+    /// What the sign-in provider is called, where there is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    provider: Option<String>,
     /// An admin set limits on this account: it does not look after its extensions itself.
     limited: bool,
     /// Where the signed-in reader's account is kept, when whoever runs this Mango keeps one.
@@ -415,9 +438,13 @@ fn too_many(wait: i64) -> AppError {
 }
 
 fn accounts(conn: &Connection) -> Result<Vec<Account>> {
-    let mut stmt = conn.prepare("SELECT id, name, admin, created_at, password IS NOT NULL, totp IS NOT NULL FROM users ORDER BY id")?;
-    let rows = stmt
-        .query_map([], |r| Ok(Account { id: r.get(0)?, name: r.get(1)?, admin: r.get(2)?, created_at: r.get(3)?, has_password: r.get(4)?, two_step: r.get(5)? }))?;
+    let mut stmt = conn.prepare(
+        "SELECT id, name, admin, created_at, password IS NOT NULL, totp IS NOT NULL,
+                                       (SELECT count(*) FROM passkeys WHERE user_id = users.id) FROM users ORDER BY id",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok(Account { id: r.get(0)?, name: r.get(1)?, admin: r.get(2)?, created_at: r.get(3)?, has_password: r.get(4)?, two_step: r.get(5)?, passkeys: r.get(6)? })
+    })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
@@ -428,8 +455,25 @@ fn drop_two_step(conn: &Connection, user: i64) -> Result<()> {
     Ok(())
 }
 
+/// An error unless something still signs `user` in: for a change that takes a way in away.
+fn still_opens(conn: &Connection, user: i64) -> Result<()> {
+    let ways = "SELECT password IS NOT NULL OR EXISTS (SELECT 1 FROM passkeys WHERE user_id = ?1) OR EXISTS (SELECT 1 FROM identities WHERE user_id = ?1)
+                FROM users WHERE id = ?1";
+    match conn.query_row(ways, [user], |r| r.get(0))? {
+        true => Ok(()),
+        false => Err(AppError::new(409, "last_way_in", "Nothing else signs you in. Set a password first.")),
+    }
+}
+
+/// The origin of the page a call comes from. Browsers name it with every change they send.
+fn origin(headers: &HeaderMap) -> Result<String> {
+    let given = headers.get(header::ORIGIN).and_then(|origin| origin.to_str().ok());
+    let url = given.and_then(|origin| reqwest::Url::parse(origin).ok()).filter(|url| matches!(url.scheme(), "http" | "https"));
+    url.map(|url| url.origin().ascii_serialization()).ok_or_else(|| AppError::bad_request("This is for a browser to ask"))
+}
+
 /// Adds an account under a number no account had before. The caller commits.
-fn insert_account(tx: &Connection, name: &str, hash: &str, admin: bool) -> Result<i64> {
+fn insert_account(tx: &Connection, name: &str, hash: Option<&str>, admin: bool) -> Result<i64> {
     let last: i64 = db::state(tx, LAST_ID)?.and_then(|text| text.parse().ok()).unwrap_or(0);
     // The owner's place is kept, even before the owner exists.
     let id: i64 = tx.query_row("SELECT max(1, ?1, coalesce(max(id), 0)) + 1 FROM users", [last], |r| r.get(0))?;
@@ -439,18 +483,21 @@ fn insert_account(tx: &Connection, name: &str, hash: &str, admin: bool) -> Resul
     Ok(id)
 }
 
-/// Removes the owner's password and two-factor authentication, and signs the owner out. For
+/// Removes the owner's password, two-factor authentication and other ways in, and signs the owner out. For
 /// `mango reset-password`, which is for an owner who cannot get in.
 pub fn reset(conn: &Connection) -> Result<()> {
     conn.execute("UPDATE users SET password = NULL WHERE id = ?1", [OWNER])?;
     drop_two_step(conn, OWNER)?;
+    conn.execute("DELETE FROM passkeys WHERE user_id = ?1", [OWNER])?;
+    conn.execute("DELETE FROM identities WHERE user_id = ?1", [OWNER])?;
     conn.execute("DELETE FROM sessions WHERE user_id = ?1", [OWNER])?;
     Ok(())
 }
 
 impl Auth {
     /// `first_password` is used only while the owner has none.
-    pub async fn open(db: Db, on: bool, port: u16, first_password: Option<String>, front: Front) -> Result<Arc<Self>> {
+    pub async fn open(db: Db, on: bool, port: u16, first_password: Option<String>, mut front: Front) -> Result<Arc<Self>> {
+        let provider = front.oidc.take().map(provider::Provider::new).transpose()?;
         let (accounts, sessions) = db
             .call(|conn| {
                 conn.execute("DELETE FROM sessions WHERE expires_at <= ?1 OR user_id NOT IN (SELECT id FROM users)", [db::now()])?;
@@ -475,6 +522,9 @@ impl Auth {
             strikes: Mutex::new(HashMap::new()),
             misses: Mutex::new(HashMap::new()),
             pending: Mutex::new(HashMap::new()),
+            key: random()?,
+            spent: Mutex::new(HashMap::new()),
+            provider,
             hashing: tokio::sync::Mutex::new(()),
         });
         if let (false, Some(password)) = (has_password, first_password) {
@@ -567,6 +617,9 @@ impl Auth {
             signed_in: who.is_some(),
             named: self.on && locked(&self.accounts).len() > 1,
             admin: who.as_ref().is_some_and(|who| who.admin),
+            password: who.as_ref().is_some_and(|who| self.account(who.id).is_ok_and(|account| account.has_password)),
+            passkeys: self.on && locked(&self.accounts).iter().any(|account| account.passkeys > 0),
+            provider: self.provider.as_ref().filter(|_| self.on).map(|provider| provider.name().to_owned()),
             limited: false,
             account: who.as_ref().and(self.front.account.clone()),
             id: who.as_ref().map(|who| who.id),
@@ -714,7 +767,7 @@ impl Auth {
     /// New recovery codes in place of the old ones. Takes the password.
     pub async fn new_codes(&self, from: IpAddr, headers: &HeaderMap, password: String) -> Result<Vec<String>> {
         let who = self.session(headers).ok_or_else(signed_out)?;
-        self.check_password(from, &who.name, password).await?;
+        self.confirm_password(from, &who, password).await?;
         if !self.two_step(who.id) {
             return Err(AppError::bad_request("Two-factor authentication is off"));
         }
@@ -737,7 +790,7 @@ impl Auth {
     /// Switches two-factor authentication off. Takes the password.
     pub async fn leave_two_step(&self, from: IpAddr, headers: &HeaderMap, password: String) -> Result<()> {
         let who = self.session(headers).ok_or_else(signed_out)?;
-        self.check_password(from, &who.name, password).await?;
+        self.confirm_password(from, &who, password).await?;
         self.db.call(move |conn| drop_two_step(conn, who.id)).await?;
         self.reload().await
     }
@@ -946,8 +999,9 @@ impl Auth {
             return Err(signed_out());
         };
         check_length(&password)?;
-        self.check_password(from, &who.name, current).await?;
+        self.confirm_password(from, &who, current).await?;
         self.store(who.id, password).await?;
+        self.reload().await?;
         self.sign_out(who.id, Some(keep)).await
     }
 
@@ -961,7 +1015,7 @@ impl Auth {
             .db
             .call(move |conn| {
                 let tx = conn.transaction()?;
-                let id = insert_account(&tx, &name, &hash, admin)?;
+                let id = insert_account(&tx, &name, Some(&hash), admin)?;
                 tx.commit()?;
                 Ok(id)
             })
@@ -1098,7 +1152,7 @@ impl Auth {
             .db
             .call(move |conn| {
                 let tx = conn.transaction()?;
-                let id = insert_account(&tx, &name, &hash, false)?;
+                let id = insert_account(&tx, &name, Some(&hash), false)?;
                 // Spent in the step that makes the account: two callers with one code make one account.
                 let spend = "UPDATE invites SET used_at = ?1, user_id = ?2 WHERE code_hash = ?3 AND used_at IS NULL AND expires_at > ?1";
                 if tx.execute(spend, params![now, id, key])? != 1 {
@@ -1167,6 +1221,59 @@ impl Auth {
         }
         self.strike(from);
         Err(AppError::new(401, "wrong_password", if several { "That name and password do not match" } else { "That is not the password" }))
+    }
+
+    /// That the signed-in caller knows the account's password. An account without one, made
+    /// through the sign-in provider, has nothing to ask for: its session is all there is.
+    async fn confirm_password(&self, from: IpAddr, who: &Who, password: String) -> Result<()> {
+        if self.account(who.id)?.has_password {
+            self.check_password(from, &who.name, password).await?;
+        }
+        Ok(())
+    }
+
+    // ---------- tickets ----------
+
+    /// The seal on `text`: nobody without the key can make it.
+    fn seal(&self, what: &str, text: &[u8]) -> Hmac<Sha256> {
+        let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(&self.key).expect("HMAC takes a key of any length");
+        mac.update(&(what.len() as u64).to_be_bytes());
+        mac.update(what.as_bytes());
+        mac.update(text);
+        mac
+    }
+
+    /// Something to hand out and know again: random, dated, and sealed for `about` alone.
+    /// Nothing is kept of it, so asking for many of them costs Mango no memory.
+    fn ticket(&self, about: &str) -> Result<String> {
+        let mut ticket = [&db::now().to_be_bytes()[..], &random::<16>()?].concat();
+        let seal = self.seal(about, &ticket).finalize().into_bytes();
+        ticket.extend(seal);
+        Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(ticket))
+    }
+
+    /// Whether `ticket` was made here for `about`, no longer than `secs` ago.
+    fn holds(&self, about: &str, ticket: &str, secs: i64) -> bool {
+        let Ok(ticket) = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(ticket) else { return false };
+        let Some((text, seal)) = ticket.split_at_checked(TICKET) else { return false };
+        let made = i64::from_be_bytes(text[..8].try_into().expect("eight bytes"));
+        self.seal(about, text).verify_slice(seal).is_ok() && (0..=secs).contains(&(db::now() - made))
+    }
+
+    /// `holds`, once: a ticket that was spent no longer does.
+    fn spend(&self, about: &str, ticket: &str, secs: i64) -> bool {
+        if !self.holds(about, ticket, secs) {
+            return false;
+        }
+        let now = db::now();
+        let mut spent = locked(&self.spent);
+        spent.retain(|_, until| *until >= now);
+        spent.insert(ticket.to_owned(), now + secs).is_none()
+    }
+
+    /// A secret that follows from `text`, a different one for each `what`.
+    fn derived(&self, what: &str, text: &str) -> String {
+        hex::encode(self.seal(what, text.as_bytes()).finalize().into_bytes())
     }
 
     async fn hash(&self, password: String) -> Result<String> {
@@ -1309,19 +1416,26 @@ impl Auth {
     }
 
     fn token(&self, headers: &HeaderMap) -> Option<String> {
+        self.cookie_in(headers, &self.cookie).filter(|value| value.len() == 64)
+    }
+
+    fn cookie_in(&self, headers: &HeaderMap, wanted: &str) -> Option<String> {
         let lines = headers.get_all(header::COOKIE).iter().filter_map(|value| value.to_str().ok());
         lines.flat_map(|line| line.split(';')).find_map(|pair| {
             let (name, value) = pair.trim().split_once('=')?;
-            (name == self.cookie && value.len() == 64).then(|| value.to_owned())
+            (name == wanted).then(|| value.to_owned())
         })
     }
 
     /// The header that hands a browser its session, or with an empty token takes it away.
     fn cookie_for(&self, token: &str, headers: &HeaderMap) -> HeaderValue {
+        self.cookie_line(&self.cookie, token, if token.is_empty() { 0 } else { COOKIE_SECS }, headers)
+    }
+
+    fn cookie_line(&self, name: &str, value: &str, age: i64, headers: &HeaderMap) -> HeaderValue {
         // Behind a proxy that speaks HTTPS, the cookie is for HTTPS only.
         let secure = headers.get("x-forwarded-proto").and_then(|value| value.to_str().ok()).is_some_and(|proto| proto.eq_ignore_ascii_case("https"));
-        let age = if token.is_empty() { 0 } else { COOKIE_SECS };
-        let text = format!("{}={token}; Path=/; Max-Age={age}; HttpOnly; SameSite=Lax{}", self.cookie, if secure { "; Secure" } else { "" });
+        let text = format!("{name}={value}; Path=/; Max-Age={age}; HttpOnly; SameSite=Lax{}", if secure { "; Secure" } else { "" });
         HeaderValue::from_str(&text).unwrap_or_else(|_| HeaderValue::from_static(""))
     }
 
@@ -1463,6 +1577,13 @@ pub fn routes() -> Router<Spaces> {
         .route("/two-step/codes", post(new_codes))
         .route("/apps", get(apps).post(add_app))
         .route("/apps/{id}", delete(remove_app))
+        .route("/passkeys", get(passkeys::list).post(passkeys::add))
+        .route("/passkeys/new", post(passkeys::offer))
+        .route("/passkeys/{id}", delete(passkeys::remove))
+        .route("/passkeys/challenge", post(passkeys::challenge))
+        .route("/passkeys/login", post(passkeys::login))
+        .route("/provider", get(provider::status).post(provider::leave).delete(provider::part))
+        .route("/provider/back", get(provider::back))
         .route("/devices", get(devices))
         .route("/devices/{id}", delete(drop_device))
 }

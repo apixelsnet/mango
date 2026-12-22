@@ -30,6 +30,16 @@ A test in `api.rs` checks that every route the server answers is listed here.
 | `GET /api/auth/apps` | App passwords and API tokens |
 | `POST /api/auth/apps` | Makes one: `{name, api, readOnly}`; the answer carries it, this once |
 | `DELETE /api/auth/apps/{id}` | Revokes one |
+| `GET /api/auth/passkeys` | This account's passkeys |
+| `POST /api/auth/passkeys/new` | Starts adding one: `{password}`; answers what the browser needs to make it |
+| `POST /api/auth/passkeys` | Adds what the browser made: `{name, clientData, authenticatorData, publicKey, algorithm}`, the byte fields in base64url |
+| `DELETE /api/auth/passkeys/{id}` | Removes one |
+| `POST /api/auth/passkeys/challenge` | A challenge for signing in with a passkey |
+| `POST /api/auth/passkeys/login` | Signs in with the answer: `{id, clientData, authenticatorData, signature}`; sets the session cookie |
+| `GET /api/auth/provider` | Who this account is at the sign-in provider: `{joined}`, a name or null |
+| `POST /api/auth/provider` | Leaves for the provider: `{join, password, folder}`; answers the `url` to open. `join` connects the signed-in account and takes its password |
+| `DELETE /api/auth/provider` | Disconnects this account from the provider: `{password}` |
+| `GET /api/auth/provider/back` | Where the provider sends the browser back to |
 | `GET /api/auth/devices` | Browsers signed in to this account |
 | `DELETE /api/auth/devices/{id}` | Signs one of them out |
 | `GET /api/users` | Accounts (admin) |

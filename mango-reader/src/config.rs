@@ -51,9 +51,35 @@ pub struct Config {
     /// billing and the like. Shown as a link in Settings and the tour. Unset, nothing is
     /// shown. `MANGO_ACCOUNT_URL`
     pub account_url: Option<String>,
+    /// Signing in with an account elsewhere. In force once `issuer` and `client_id` are set.
+    pub oidc: OidcConfig,
     pub host: HostConfig,
     pub stores: StoresConfig,
     pub releases: ReleasesConfig,
+}
+
+/// An OpenID Connect provider that signs people in to this Mango.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct OidcConfig {
+    /// The provider's address, as it calls itself: what comes before
+    /// `/.well-known/openid-configuration`. `MANGO_OIDC_ISSUER`
+    pub issuer: String,
+    /// What the provider knows Mango by. `MANGO_OIDC_CLIENT_ID`
+    pub client_id: String,
+    /// Unset for a public client. `MANGO_OIDC_CLIENT_SECRET`
+    pub client_secret: Option<String>,
+    /// What the button calls it. `MANGO_OIDC_NAME`
+    pub name: String,
+    /// Make an account for whoever the provider signs in and no account here is joined to.
+    /// Off, only accounts whose holders joined them come in that way. `MANGO_OIDC_SIGNUP`
+    pub signup: bool,
+}
+
+impl Default for OidcConfig {
+    fn default() -> Self {
+        Self { issuer: String::new(), client_id: String::new(), client_secret: None, name: "single sign-on".into(), signup: false }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -147,6 +173,7 @@ impl Default for Config {
             import_max_mb: 768,
             signup: false,
             account_url: None,
+            oidc: OidcConfig::default(),
             host: HostConfig::default(),
             stores: StoresConfig::default(),
             releases: ReleasesConfig::default(),
@@ -269,6 +296,22 @@ impl Config {
         if let Some(v) = switch("MANGO_SIGNUP")? {
             self.signup = v;
         }
+        if let Some(v) = switch("MANGO_OIDC_SIGNUP")? {
+            self.oidc.signup = v;
+        }
+        let text = |name: &str| var(name).map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
+        if let Some(v) = text("MANGO_OIDC_ISSUER") {
+            self.oidc.issuer = v;
+        }
+        if let Some(v) = text("MANGO_OIDC_CLIENT_ID") {
+            self.oidc.client_id = v;
+        }
+        if let Some(v) = text("MANGO_OIDC_CLIENT_SECRET") {
+            self.oidc.client_secret = Some(v);
+        }
+        if let Some(v) = text("MANGO_OIDC_NAME") {
+            self.oidc.name = v;
+        }
         if let Some(v) = switch("MANGO_STORES_LOCAL")? {
             self.stores.local = v;
         }
@@ -309,6 +352,12 @@ impl Config {
                 return Err("releases.repo must read owner/name".into());
             }
         }
+        if self.oidc.issuer.is_empty() != self.oidc.client_id.is_empty() {
+            return Err("oidc.issuer and oidc.client_id go together".into());
+        }
+        if !self.oidc.issuer.is_empty() && !["https://", "http://"].iter().any(|scheme| self.oidc.issuer.starts_with(scheme)) {
+            return Err("oidc.issuer must be an https:// address".into());
+        }
         // It becomes a link: an https address, or a path on this same site.
         if let Some(url) = self.account_url.as_deref() {
             let shaped = url.starts_with("https://") || (url.starts_with('/') && !url.starts_with("//"));
@@ -317,6 +366,11 @@ impl Config {
             }
         }
         Ok(())
+    }
+
+    /// The sign-in provider, when one is named.
+    pub fn oidc(&self) -> Option<OidcConfig> {
+        Some(self.oidc.clone()).filter(|oidc| !oidc.issuer.is_empty())
     }
 
     /// The port in `listen`.
@@ -410,5 +464,18 @@ mod tests {
 
         assert!(cfg.apply_env(|name| (name == "MANGO_HOST_IDLE_SECS").then(|| "soon".into())).is_err());
         assert!(toml::from_str::<Config>("lisen = \"x\"").is_err(), "typos are reported");
+    }
+
+    #[test]
+    fn a_sign_in_provider_takes_an_address_and_an_id() {
+        let with = |vars: &[(&str, &str)]| {
+            let mut cfg = Config::default();
+            cfg.apply_env(|name| vars.iter().find(|(known, _)| *known == name).map(|(_, value)| (*value).to_owned())).map(|()| cfg.oidc())
+        };
+        assert!(with(&[]).unwrap().is_none());
+        let oidc = with(&[("MANGO_OIDC_ISSUER", "https://id.example.org"), ("MANGO_OIDC_CLIENT_ID", " mango ")]).unwrap().unwrap();
+        assert_eq!((oidc.client_id.as_str(), oidc.signup, oidc.client_secret), ("mango", false, None));
+        assert!(with(&[("MANGO_OIDC_ISSUER", "https://id.example.org")]).is_err() && with(&[("MANGO_OIDC_CLIENT_ID", "mango")]).is_err());
+        assert!(with(&[("MANGO_OIDC_ISSUER", "id.example.org"), ("MANGO_OIDC_CLIENT_ID", "mango")]).is_err());
     }
 }

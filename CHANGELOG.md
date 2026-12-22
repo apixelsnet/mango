@@ -14,6 +14,8 @@ What changed for people who read with Mango, in plain words. Changes to how Mang
 - **Chapters a source removes are told of** on the title's page, with which and when.
 - **Saved searches**: a search on a source, its words and filters, can be kept under a name and opened again with one tap.
 - **CBR, RAR and PDF files** in the local folder are read like CBZ files. A PDF whose pages are pictures shows those pictures as they are; other pages are drawn.
+- **Passkeys**: sign in with a fingerprint, face, screen lock or security key in place of the password and the 2FA code. Add one in **Settings › Account**; browsers allow it where Mango is opened over HTTPS by a name.
+- **Sign in through your own provider** (OpenID Connect), for whoever runs the server to set up: see `MANGO_OIDC_ISSUER` in the README. Accounts are connected to it by their holders, or made at the first sign-in if you turn that on.
 - **Limits for an account**: an admin can keep 18+ or mixed extensions from an account, or open only the sources picked. The account then gets the admins' extensions within those limits. In **Settings › Account › Accounts**.
 - **Link your whole library to a tracker**: Mango looks for each title that has no link, ticks the ones found by the same name, and links those you confirm. In **Settings › Trackers**.
 - **More like this** on a title's page: titles in your library that share its author or genres, and more from its source, found by the source's own filters.
