@@ -1,7 +1,7 @@
 //! MyAnimeList: its v2 API. Signing in goes through its own page and comes back with a
 //! code, under an application the owner registers there: its address has to be Mango's.
 
-use super::{call, label, plain, renewal, sign_in, text, tracker_error, whole, year, Account, Entry, Found, Kind, Track};
+use super::{call, label, names, plain, renewal, sign_in, text, tracker_error, whole, year, Account, Entry, Found, Kind, Track};
 use crate::{
     db::now,
     error::{AppError, Result},
@@ -66,7 +66,7 @@ pub(super) async fn search(http: &Client, account: &Account, query: &str) -> Res
     if query.chars().count() < 3 {
         return Err(AppError::bad_request("MyAnimeList wants three letters or more"));
     }
-    let params = [("q", query.as_str()), ("limit", "20"), ("nsfw", "true"), ("fields", "id,title,synopsis,num_chapters,media_type,start_date")];
+    let params = [("q", query.as_str()), ("limit", "20"), ("nsfw", "true"), ("fields", "id,title,alternative_titles,synopsis,num_chapters,media_type,start_date")];
     let body = call(Kind::MyAnimeList, http.get(format!("{base}/manga", base = super::at(API))).bearer_auth(&account.token).query(&params)).await?;
     let found = body["data"].as_array().into_iter().flatten().filter_map(|item| {
         let node = &item["node"];
@@ -74,6 +74,7 @@ pub(super) async fn search(http: &Client, account: &Account, query: &str) -> Res
         Some(Found {
             media_id,
             title: text(&node["title"]),
+            names: names(&node["title"], &[&node["alternative_titles"]]),
             summary: plain(&node["synopsis"]),
             kind: label(&node["media_type"]),
             year: year(&node["start_date"]),

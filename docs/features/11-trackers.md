@@ -70,3 +70,9 @@ Refreshing a tracker link marks as read every numbered chapter up to the last ch
 The four clients are tested against a stand-in on the same machine (`trackers/wire.rs`): signing in, search, finding the entry and saving it, with the answers in the shapes each tracker documents, and that a token that ran out reads as signed out. In tests every tracker address goes to the stand-in (`at` in `trackers/mod.rs`). Signing in to the real trackers is still not checked.
 
 What a refresh takes in: progress on a tracker is the highest chapter read, and a refresh marks every chapter up to it read. Reading the newest chapter first and refreshing marks the ones skipped. This is kept as it is, since a tracker knows only one number.
+
+## Linking the whole library (2026-12-23)
+
+**Settings › Trackers › Link my library** (`#/link/{tracker}`, `routes/LinkMany.svelte`) lists the library titles without a link to that tracker (`GET /api/trackers/{id}/unlinked`, which asks no tracker), looks for each by its name, one every two seconds, and shows the matches. Ticked beforehand is only a title with exactly one match of the same main name that is not a novel, or, where there is none, exactly one that has the name among its others and the name is eight letters or longer; any other is for the reader to check. A tracker's search now also gives a match's other names (`names`), so an English title is recognized where the tracker lists the Japanese one. A name that finds nothing is tried once more without its subtitle. A refusal is waited out for 30 seconds, then the search stops with the reason; what was found stays while the page lives. Nothing is linked before **Link** is pressed, and linking is the same call as from the title's page.
+
+Checked: the clients' new names against the stand-in, the screen in `e2e/linking.spec.ts`, and in a browser the search on AniList for a real library. Linking itself was not run against a real account.

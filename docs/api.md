@@ -180,6 +180,7 @@ A test in `api.rs` checks that every route the server answers is listed here.
 | `POST /api/trackers/{id}/login` | Signs in, or finishes a sign-in |
 | `DELETE /api/trackers/{id}/login` | Signs out |
 | `GET /api/trackers/{id}/search` | Searches the tracker: `?q=` |
+| `GET /api/trackers/{id}/unlinked` | Library titles with no link to this tracker |
 | `GET /api/manga/{id}/tracks` | A title's tracker links |
 | `POST /api/manga/{id}/tracks/{tracker}` | Links the title to an entry |
 | `PUT /api/manga/{id}/tracks/{tracker}` | Changes the entry's status, score or dates |

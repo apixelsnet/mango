@@ -102,3 +102,9 @@ Code: `routes/Library.svelte`.
 A title's page has **My rating** (1 to 10) and **Write a note** (up to 10,000 characters), for any title, in the library or not. They stay in the account and are not sent to trackers. `PUT /api/manga/{id}/note` sets both; `GET /api/manga/{id}` gives them and `GET /api/library` the rating, by which the library can be sorted. A title with either is not let go as one only browsed past. Both go along when a title moves to another source, where the new one has none. Backups carry the note in the field Mihon-compatible apps use for theirs, and the rating in one of Mango's own (7002), which they skip; an import fills only what is empty. Migration 021.
 
 Checked by unit tests (export and import, moving), `e2e/searches.spec.ts`, and on Linux with a real backup taken out and read into an empty Mango.
+
+## More like this (2026-12-23)
+
+**More like this** on a title's page (`lib/Similar.svelte`, `lib/similar.ts`) asks for nothing until it is pressed. From the library it takes titles by the same author or artist, then those that share two genres or more; a genre many titles have counts for less. From the title's source it takes what the source's own filters find: by the author, where there is a field for it, and by up to three genres, the most telling first, with fewer when that finds too little. That is at most five requests to the source. Labels that are no genre, such as a content rating or a language, are left out. No service outside the title's own source is asked.
+
+Checked: `e2e/linking.spec.ts`, and in a browser on a real source.

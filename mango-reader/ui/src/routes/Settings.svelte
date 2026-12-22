@@ -1808,9 +1808,12 @@
               <div class="set">
                 <div class="what">
                   <strong>Signed in{t.userName ? ` as ${t.userName}` : ''}</strong>
-                  <span>Link a title from its own page. Reading a chapter then moves it along on {t.name}.</span>
+                  <span>Link a title from its own page, or look for the whole library at once. Reading a chapter then moves it along on {t.name}.</span>
                 </div>
-                <div class="how"><button class="btn" disabled={working === t.id} onclick={() => tracking(t, () => send('DELETE', `/trackers/${t.id}/login`))}>Sign out</button></div>
+                <div class="how">
+                  {#if !lacks('trackers')}<a class="btn" href="#/link/{t.id}"><Icon name="link" size={18} />Link my library</a>{/if}
+                  <button class="btn" disabled={working === t.id} onclick={() => tracking(t, () => send('DELETE', `/trackers/${t.id}/login`))}>Sign out</button>
+                </div>
               </div>
             {:else if lacks('trackers')}
               <div class="set">

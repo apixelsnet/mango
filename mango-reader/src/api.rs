@@ -169,6 +169,7 @@ pub fn router(state: Spaces) -> Router {
         .route("/trackers/{id}/authorize", post(authorize_tracker))
         .route("/trackers/{id}/login", post(login_tracker).delete(logout_tracker))
         .route("/trackers/{id}/search", get(search_tracker))
+        .route("/trackers/{id}/unlinked", get(unlinked_titles))
         .route("/manga/{id}/tracks", get(tracks))
         .route("/manga/{id}/tracks/{tracker}", post(bind_track).put(edit_track).delete(unbind_track))
         .route("/manga/{id}/tracks/{tracker}/refresh", post(refresh_track))
@@ -1267,6 +1268,11 @@ struct Wanted {
 
 async fn search_tracker(Me(app): Me, Path(id): Path<i64>, Query(wanted): Query<Wanted>) -> Result<Json<Value>> {
     Ok(Json(json!({ "results": app.trackers.search(tracker(id)?, &wanted.q).await? })))
+}
+
+/// The library titles not linked to this tracker, for linking many at once.
+async fn unlinked_titles(Me(app): Me, Path(id): Path<i64>) -> Result<Json<Value>> {
+    Ok(Json(json!({ "titles": app.trackers.unlinked(tracker(id)?).await? })))
 }
 
 /// The trackers and this title's links to them. Asks no tracker.
