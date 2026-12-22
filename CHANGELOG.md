@@ -12,6 +12,8 @@ What changed for people who read with Mango, in plain words. Changes to how Mang
 - **Word of problems**: Mango can tell you, where it tells you of new chapters, when a source has failed for 3 days, a backup could not be made or copied, or the disk is full. Turn it on under **Settings › Library**.
 - **Missing chapters are pointed out**: a title's list says where its numbers pass chapters over, and the reader says so before going on. **Find elsewhere** looks for the title on your other sources and reads both together; **Not missing** puts a false alarm away.
 - **Chapters a source removes are told of** on the title's page, with which and when.
+- **Read-only API tokens**: a token for scripts can be made to only read your library, chapters, history and updates.
+- **The API has a version** (`GET /api/version` says `"api": 1`): within one, nothing is renamed or removed. `GET /api/updates` can be read in pages, and unread only.
 
 ### Changed
 - **Titles that failed are tried again sooner**: after 30 minutes, then 2 hours, rather than at the next update.

@@ -9,7 +9,7 @@
 use crate::{
     db::{now, Db},
     downloads::Downloads,
-    error::Result,
+    error::{AppError, Result},
     library::FOLLOWED,
     notify::Notifier,
     problems::{self, Problem, UNCHECKED},
@@ -17,8 +17,10 @@ use crate::{
     titles::{cover_url, id_list, rhythm, Titles, MAX_RELEASE_DAYS},
     trackers::{self, Trackers},
 };
-use rusqlite::Connection;
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use rusqlite::{params, Connection};
 use serde::Serialize;
+use serde_json::json;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex as StdMutex},
@@ -95,6 +97,8 @@ pub struct UpdateError {
 #[derive(Serialize)]
 pub struct UpdatesView {
     pub items: Vec<UpdateItem>,
+    /// Given back as `?after=`, brings the ones after these. None at the end.
+    pub next: Option<String>,
     pub errors: Vec<UpdateError>,
     /// The same by source, with the titles whose extension is not installed.
     pub problems: Vec<Problem>,
@@ -126,12 +130,12 @@ impl Updates {
         self.status.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    pub async fn view(&self, limit: i64) -> Result<UpdatesView> {
+    pub async fn view(&self, ask: Ask) -> Result<UpdatesView> {
         let status = self.status();
         self.db
             .call(move |conn| {
-                let (items, errors) = list(conn, limit)?;
-                Ok(UpdatesView { items, errors, problems: problems::by_source(conn)?, fresh: fresh(conn)?, status })
+                let (items, next) = list(conn, &ask)?;
+                Ok(UpdatesView { items, next, errors: errors(conn)?, problems: problems::by_source(conn)?, fresh: fresh(conn)?, status })
             })
             .await
     }
@@ -451,21 +455,50 @@ fn is_update() -> String {
     format!("{FOLLOWED} AND c.fetched_at > COALESCE(m.added_at, 0)")
 }
 
+/// Which of the updates are asked for.
+#[derive(Default)]
+pub struct Ask {
+    /// 200 when not given.
+    pub limit: Option<i64>,
+    pub unread: bool,
+    /// Those after this place, which the answer before named as `next`.
+    pub after: Option<String>,
+}
+
+/// A place in the list: the values it is ordered by, for the last item given.
+type Place = (i64, String, i64, i64);
+
+fn place_name(place: &Place) -> String {
+    URL_SAFE_NO_PAD.encode(json!(place).to_string())
+}
+
+fn place_of(name: &str) -> Result<Place> {
+    let read = || serde_json::from_slice(&URL_SAFE_NO_PAD.decode(name).ok()?).ok();
+    read().ok_or_else(|| AppError::bad_request("Not a place in the list: give `after` as `next` was given"))
+}
+
+/// The updates asked for, the newest first, and the place to go on from when there are more.
+/// A place holds values and not a count, so chapters found meanwhile move nothing.
 /// Chapters of a merged title show under the title it was merged into.
-fn list(conn: &Connection, limit: i64) -> Result<(Vec<UpdateItem>, Vec<UpdateError>)> {
+fn list(conn: &Connection, ask: &Ask) -> Result<(Vec<UpdateItem>, Option<String>)> {
+    let limit = ask.limit.unwrap_or(200).clamp(1, 1000);
+    let after = ask.after.as_deref().map(place_of).transpose()?;
+    let (at, title, order, id) = after.clone().unwrap_or_default();
     let mut stmt = conn.prepare(&format!(
-        "SELECT c.id, c.name, c.fetched_at, c.read, c.download_path IS NOT NULL, h.id, h.title, h.thumbnail_url, s.name
+        "SELECT c.id, c.name, c.fetched_at, c.read, c.download_path IS NOT NULL, h.id, h.title, h.thumbnail_url, s.name, c.source_order
          FROM chapters c JOIN manga m ON m.id = c.manga_id JOIN manga h ON h.id = COALESCE(m.merged_into, m.id)
          LEFT JOIN sources s ON s.id = m.source_id
-         WHERE {}
-         ORDER BY c.fetched_at DESC, h.title, c.source_order LIMIT ?1",
-        is_update()
+         WHERE {}{} AND (?6 = 0 OR (c.fetched_at <= ?2 AND (c.fetched_at < ?2 OR (h.title, c.source_order, c.id) > (?3, ?4, ?5))))
+         ORDER BY c.fetched_at DESC, h.title, c.source_order, c.id LIMIT ?1",
+        is_update(),
+        if ask.unread { " AND c.read = 0" } else { "" },
     ))?;
-    let items = stmt
-        .query_map([limit.clamp(1, 1000)], |r| {
+    // One more than asked for tells whether there are more.
+    let mut items = stmt
+        .query_map(params![limit + 1, at, title, order, id, after.is_some()], |r| {
             let manga_id: i64 = r.get(5)?;
             let thumbnail: Option<String> = r.get(7)?;
-            Ok(UpdateItem {
+            let item = UpdateItem {
                 chapter_id: r.get(0)?,
                 chapter_name: r.get(1)?,
                 fetched_at: r.get(2)?,
@@ -475,17 +508,25 @@ fn list(conn: &Connection, limit: i64) -> Result<(Vec<UpdateItem>, Vec<UpdateErr
                 title: r.get(6)?,
                 cover: cover_url(manga_id, thumbnail.as_deref()),
                 source_name: r.get(8)?,
-            })
+            };
+            Ok((item, r.get::<_, i64>(9)?))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    let more = items.len() as i64 > limit;
+    items.truncate(limit as usize);
+    let next = items.last().filter(|_| more).map(|(item, order)| place_name(&(item.fetched_at, item.title.clone(), *order, item.chapter_id)));
+    Ok((items.into_iter().map(|(item, _)| item).collect(), next))
+}
 
+/// The library titles that could not be checked.
+fn errors(conn: &Connection) -> Result<Vec<UpdateError>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT e.manga_id, m.title, e.error, e.at FROM update_errors e JOIN manga m ON m.id = e.manga_id
          WHERE {FOLLOWED} ORDER BY m.title COLLATE NOCASE"
     ))?;
     let errors =
         stmt.query_map([], |r| Ok(UpdateError { manga_id: r.get(0)?, title: r.get(1)?, error: r.get(2)?, at: r.get(3)? }))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok((items, errors))
+    Ok(errors)
 }
 
 /// Unread chapters found in the last week: the number beside Updates in the menu.
@@ -500,8 +541,6 @@ pub(crate) fn fresh(conn: &Connection) -> Result<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rusqlite::params;
-    use serde_json::json;
 
     fn database() -> Connection {
         let mut conn = Connection::open_in_memory().unwrap();
@@ -633,10 +672,44 @@ mod tests {
     fn updates_are_what_came_after_joining() {
         let conn = database();
         conn.execute("INSERT INTO update_errors (manga_id, error, at) VALUES (2, 'boom', 5), (4, 'unseen', 5)", []).unwrap();
-        let (items, errors) = list(&conn, 50).unwrap();
+        let (items, next) = list(&conn, &Ask::default()).unwrap();
+        assert_eq!(next, None);
+        let errors = errors(&conn).unwrap();
         assert_eq!(items.iter().map(|i| i.chapter_name.as_str()).collect::<Vec<_>>(), ["Read", "New"]);
         assert_eq!(errors.iter().map(|e| e.title.as_str()).collect::<Vec<_>>(), ["Completed"], "only library titles report errors");
         assert_eq!(fresh(&conn).unwrap(), 1, "the menu counts what is new and unread");
+    }
+
+    #[test]
+    fn updates_come_in_pages() {
+        let conn = database();
+        // Twelve found in the same second and one before it, in two titles; every third is read.
+        for n in 0..13 {
+            let at = if n == 12 { 500 } else { 600 };
+            conn.execute(
+                "INSERT INTO chapters (id, manga_id, url, name, source_order, fetched_at, read) VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6)",
+                params![100 + n, 1 + n % 2, format!("p{n}"), n / 4, at, n % 3 == 0],
+            )
+            .unwrap();
+        }
+        let ids = |items: &[UpdateItem]| items.iter().map(|item| item.chapter_id).collect::<Vec<_>>();
+        for unread in [false, true] {
+            let whole = ids(&list(&conn, &Ask { unread, ..Ask::default() }).unwrap().0);
+            assert_eq!(whole.len(), if unread { 1 + 8 } else { 2 + 13 });
+            let (mut paged, mut after) = (Vec::new(), None);
+            loop {
+                let (items, next) = list(&conn, &Ask { limit: Some(4), unread, after }).unwrap();
+                paged.extend(ids(&items));
+                // One found meanwhile moves nothing.
+                conn.execute("UPDATE chapters SET fetched_at = fetched_at + 1 WHERE id = 11", []).unwrap();
+                after = next;
+                if after.is_none() {
+                    break;
+                }
+            }
+            assert_eq!(paged, whole, "each once, in the same order");
+        }
+        assert_eq!(list(&conn, &Ask { after: Some("nonsense".into()), ..Ask::default() }).err().unwrap().code, "bad_request");
     }
 
     #[test]
@@ -647,7 +720,7 @@ mod tests {
         conn.execute("INSERT INTO chapters (id, manga_id, url, name, source_order, fetched_at) VALUES (40, 4, 'x', 'Merged', 0, 9999999999)", []).unwrap();
         let plan = plan(&conn, TODAY).unwrap();
         assert!(plan.sources.iter().any(|(source, titles)| *source == 8 && titles.contains(&(4, true))));
-        let (items, _) = list(&conn, 50).unwrap();
+        let (items, _) = list(&conn, &Ask::default()).unwrap();
         let merged = items.iter().find(|i| i.chapter_id == 40).unwrap();
         assert_eq!((merged.manga_id, merged.title.as_str()), (1, "Ongoing"));
         set(&conn, ONLY, json!([1]));

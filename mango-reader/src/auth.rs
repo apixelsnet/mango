@@ -19,7 +19,7 @@ use argon2::{
 };
 use axum::{
     extract::{ConnectInfo, Path, Query, Request, State},
-    http::{header, HeaderMap, HeaderValue},
+    http::{header, HeaderMap, HeaderValue, Method},
     middleware::Next,
     response::{IntoResponse, Response},
     routing::{delete, get, post, put},
@@ -87,6 +87,8 @@ pub struct Who {
     pub id: i64,
     pub name: String,
     pub admin: bool,
+    /// Asks with a token that only reads: `may_read` says what it reaches.
+    pub read_only: bool,
 }
 
 impl Who {
@@ -145,6 +147,8 @@ pub struct AppPassword {
     name: String,
     /// An API token: it opens /api too, sent as `Authorization: Bearer`.
     api: bool,
+    /// A token that only reads.
+    read_only: bool,
     created_at: i64,
     used_at: Option<i64>,
     /// The password. Only the answer that makes it carries it: Mango keeps its hashes.
@@ -739,22 +743,33 @@ impl Auth {
         let who = self.session(headers).ok_or_else(signed_out)?;
         self.db
             .call(move |conn| {
-                let mut stmt = conn.prepare("SELECT id, name, created_at, used_at, api FROM app_passwords WHERE user_id = ?1 ORDER BY id DESC")?;
+                let mut stmt = conn.prepare("SELECT id, name, created_at, used_at, api, read_only FROM app_passwords WHERE user_id = ?1 ORDER BY id DESC")?;
                 let rows = stmt.query_map([who.id], |r| {
-                    Ok(AppPassword { id: r.get(0)?, name: r.get(1)?, created_at: r.get(2)?, used_at: r.get(3)?, api: r.get(4)?, password: None })
+                    Ok(AppPassword {
+                        id: r.get(0)?,
+                        name: r.get(1)?,
+                        created_at: r.get(2)?,
+                        used_at: r.get(3)?,
+                        api: r.get(4)?,
+                        read_only: r.get(5)?,
+                        password: None,
+                    })
                 })?;
                 Ok(rows.collect::<rusqlite::Result<_>>()?)
             })
             .await
     }
 
-    /// Makes a password for one reading app, or with `api` a token for scripts. It is in this
-    /// answer and nowhere else.
-    pub async fn add_app(&self, headers: &HeaderMap, name: &str, api: bool) -> Result<AppPassword> {
+    /// Makes a password for one reading app, or with `api` a token for scripts, which may be one
+    /// that only reads. It is in this answer and nowhere else.
+    pub async fn add_app(&self, headers: &HeaderMap, name: &str, api: bool, read_only: bool) -> Result<AppPassword> {
         let who = self.session(headers).ok_or_else(signed_out)?;
         let name: String = name.trim().chars().filter(|c| !c.is_control()).take(MAX_NOTE).collect();
         if name.is_empty() {
             return Err(AppError::bad_request("Name the app the password is for"));
+        }
+        if read_only && !api {
+            return Err(AppError::bad_request("Only a token for scripts can be read-only"));
         }
         let password: String = random::<APP_LENGTH>()?.iter().map(|byte| APP_LETTERS[usize::from(byte & 31)] as char).collect();
         let (hash, md5_hash, now) = (token_hash(&password), token_hash(&md5_hex(&password)), db::now());
@@ -767,13 +782,13 @@ impl Auth {
                     return Err(AppError::bad_request(format!("An account has at most {MAX_APPS} app passwords. Revoke one first.")));
                 }
                 conn.execute(
-                    "INSERT INTO app_passwords (user_id, name, hash, md5_hash, created_at, api) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    params![who.id, kept, hash, md5_hash, now, api],
+                    "INSERT INTO app_passwords (user_id, name, hash, md5_hash, created_at, api, read_only) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![who.id, kept, hash, md5_hash, now, api, read_only],
                 )?;
                 Ok(conn.last_insert_rowid())
             })
             .await?;
-        Ok(AppPassword { id, name, api, created_at: now, used_at: None, password: Some(password) })
+        Ok(AppPassword { id, name, api, read_only, created_at: now, used_at: None, password: Some(password) })
     }
 
     /// Takes an app password back. The app it was for is out from its next call.
@@ -788,13 +803,14 @@ impl Auth {
     }
 
     /// The account an app password opens, when `name` is its account's. `column` is the
-    /// hash it is looked up by: of the password, or of its MD5.
+    /// hash it is looked up by: of the password, or of its MD5. A token that only reads is
+    /// none: reading apps and sync move the reader's place.
     async fn app_password(&self, column: &'static str, hash: String, name: &str) -> Result<Option<Who>> {
         let now = db::now();
         let found = self
             .db
             .call(move |conn| {
-                let find = format!("SELECT id, user_id FROM app_passwords WHERE {column} = ?1");
+                let find = format!("SELECT id, user_id FROM app_passwords WHERE {column} = ?1 AND read_only = 0");
                 let Some((id, user)) = conn.query_row(&find, [hash], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).optional()? else {
                     return Ok(None);
                 };
@@ -805,7 +821,7 @@ impl Auth {
         let Some(account) = found.and_then(|user| self.account(user).ok()) else { return Ok(None) };
         let name = name.trim();
         let fits = if name.is_empty() { locked(&self.accounts).len() == 1 } else { account.name.eq_ignore_ascii_case(name) };
-        Ok(fits.then_some(Who { id: account.id, name: account.name, admin: account.admin }))
+        Ok(fits.then_some(Who { id: account.id, name: account.name, admin: account.admin, read_only: false }))
     }
 
     /// Who a script calling /api is: an API token in `Authorization: Bearer`. A wrong one
@@ -817,10 +833,14 @@ impl Auth {
     /// behind one proxy or one home router.
     pub async fn bearer(&self, from: IpAddr, headers: &HeaderMap) -> Option<Who> {
         let given = headers.get(header::AUTHORIZATION).and_then(|value| value.to_str().ok()).and_then(|value| value.strip_prefix("Bearer "))?;
-        let (key, now) = (format!("bearer:{}", token_hash(given.trim())), db::now());
-        let known = locked(&self.basics).get(&key).copied().filter(|(_, until)| *until > now);
-        if let Some(account) = known.and_then(|(user, _)| self.account(user).ok()) {
-            return Some(Who { id: account.id, name: account.name, admin: account.admin });
+        // What a token may do is part of what it is remembered under.
+        let key = |read_only: bool| format!("{}:{}", if read_only { "reads" } else { "bearer" }, token_hash(given.trim()));
+        let now = db::now();
+        for read_only in [false, true] {
+            let known = locked(&self.basics).get(&key(read_only)).copied().filter(|(_, until)| *until > now);
+            if let Some(account) = known.and_then(|(user, _)| self.account(user).ok()) {
+                return Some(Who { id: account.id, name: account.name, admin: account.admin, read_only });
+            }
         }
         let from = bucket(from);
         let waiting = wait_in(&self.strikes, &from) > 0;
@@ -829,17 +849,19 @@ impl Auth {
             .db
             .call(move |conn| {
                 let row = conn
-                    .query_row("SELECT id, user_id FROM app_passwords WHERE hash = ?1 AND api = 1", [hash], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))
+                    .query_row("SELECT id, user_id, read_only FROM app_passwords WHERE hash = ?1 AND api = 1", [hash], |r| {
+                        Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, bool>(2)?))
+                    })
                     .optional()?;
-                if let Some((id, _)) = row {
+                if let Some((id, ..)) = row {
                     conn.execute("UPDATE app_passwords SET used_at = ?2 WHERE id = ?1", params![id, db::now()])?;
                 }
-                Ok(row.map(|(_, user)| user))
+                Ok(row.map(|(_, user, read_only)| (user, read_only)))
             })
             .await
             .ok()
             .flatten();
-        let Some(account) = found.and_then(|user| self.account(user).ok()) else {
+        let Some((account, read_only)) = found.and_then(|(user, read_only)| Some((self.account(user).ok()?, read_only))) else {
             // One that has to wait already is not held up any longer, as before.
             if !waiting {
                 strike_in(&self.strikes, from);
@@ -850,8 +872,8 @@ impl Auth {
         if basics.len() > 256 {
             basics.retain(|_, (_, until)| *until > now);
         }
-        basics.insert(key, (account.id, now + BASIC_SECS));
-        Some(Who { id: account.id, name: account.name, admin: account.admin })
+        basics.insert(key(read_only), (account.id, now + BASIC_SECS));
+        Some(Who { id: account.id, name: account.name, admin: account.admin, read_only })
     }
 
     /// Who KOReader's sync comes from: it sends the account's name and the MD5 of an app
@@ -1128,7 +1150,7 @@ impl Auth {
                 true => accounts.first().filter(|_| accounts.len() == 1),
                 false => accounts.iter().find(|account| account.name.eq_ignore_ascii_case(name)),
             };
-            (found.map(|account| Who { id: account.id, name: account.name.clone(), admin: account.admin }), accounts.len() > 1)
+            (found.map(|account| Who { id: account.id, name: account.name.clone(), admin: account.admin, read_only: false }), accounts.len() > 1)
         };
         // A name nobody has costs as much time as a wrong password, so the wait does not tell them apart.
         let user = found.as_ref().map_or(0, |who| who.id);
@@ -1208,7 +1230,7 @@ impl Auth {
     pub fn who(&self, headers: &HeaderMap) -> Option<Who> {
         if !self.on {
             let owner = locked(&self.accounts).iter().find(|account| account.id == OWNER).map(|account| account.name.clone());
-            return Some(Who { id: OWNER, name: owner.unwrap_or_else(|| OWNER_NAME.into()), admin: true });
+            return Some(Who { id: OWNER, name: owner.unwrap_or_else(|| OWNER_NAME.into()), admin: true, read_only: false });
         }
         self.session(headers)
     }
@@ -1239,7 +1261,7 @@ impl Auth {
                 None => return None,
             }
         };
-        self.account(user).ok().map(|account| Who { id: account.id, name: account.name, admin: account.admin })
+        self.account(user).ok().map(|account| Who { id: account.id, name: account.name, admin: account.admin, read_only: false })
     }
 
     /// Who a call that carries a name and password comes from: for reading apps, which
@@ -1253,7 +1275,7 @@ impl Auth {
         let (key, now) = (token_hash(given), db::now());
         let known = locked(&self.basics).get(&key).copied().filter(|(_, until)| *until > now);
         if let Some(account) = known.and_then(|(user, _)| self.account(user).ok()) {
-            return Ok(Who { id: account.id, name: account.name, admin: account.admin });
+            return Ok(Who { id: account.id, name: account.name, admin: account.admin, read_only: false });
         }
         let text = base64::engine::general_purpose::STANDARD.decode(given.trim()).ok().and_then(|bytes| String::from_utf8(bytes).ok());
         let Some((name, password)) = text.as_deref().and_then(|text| text.split_once(':')) else { return Err(signed_out()) };
@@ -1349,6 +1371,42 @@ fn bad_invite() -> AppError {
     AppError::new(403, "invite_code", "That invitation does not open: its code is mistyped, used already or too old.")
 }
 
+/// What a token that only reads may ask for, `{n}` standing for a number. Everything else is
+/// refused, a route added later too until it is named here: settings hold addresses and keys,
+/// and some routes that answer a GET ask a source or write a file.
+const READABLE: [&str; 13] = [
+    "/version",
+    "/library",
+    "/categories",
+    "/manga/{n}",
+    "/manga/{n}/cover",
+    "/manga/{n}/marks",
+    "/chapters/{n}",
+    "/chapters/{n}/pages",
+    "/chapters/{n}/pages/{n}",
+    "/chapters/{n}/file",
+    "/history",
+    "/updates",
+    "/updates/fresh",
+];
+
+fn may_read(method: &Method, path: &str) -> bool {
+    let path = path.strip_prefix("/api").unwrap_or(path);
+    let number = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    (method == Method::GET || method == Method::HEAD)
+        && READABLE.iter().any(|route| {
+            let (mut wanted, mut asked) = (route.split('/'), path.split('/'));
+            loop {
+                match (wanted.next(), asked.next()) {
+                    (None, None) => return true,
+                    (Some("{n}"), Some(part)) if number(part) => {}
+                    (Some(want), Some(part)) if want == part => {}
+                    _ => return false,
+                }
+            }
+        })
+}
+
 /// Lets a request through to the API only from a signed-in browser, and hands it
 /// the library of the account that browser belongs to.
 pub async fn require(State(server): State<Spaces>, ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>, mut request: Request, next: Next) -> Response {
@@ -1361,6 +1419,9 @@ pub async fn require(State(server): State<Spaces>, ConnectInfo(peer): ConnectInf
     let Some(who) = who else {
         return if auth.has_password() { signed_out() } else { setup_required() }.into_response();
     };
+    if who.read_only && !may_read(request.method(), request.uri().path()) {
+        return AppError::new(403, "read_only", "This token only reads the library, chapters, history and updates").into_response();
+    }
     match server.of(who) {
         Ok(app) => {
             request.extensions_mut().insert(app);
@@ -1445,6 +1506,9 @@ struct Typed {
     /// For a new app password: an API token, which opens /api too.
     #[serde(default)]
     api: bool,
+    /// Such a token that only reads.
+    #[serde(default, rename = "readOnly")]
+    read_only: bool,
     #[serde(default)]
     code: String,
     #[serde(default)]
@@ -1491,7 +1555,7 @@ async fn apps(State(server): State<Spaces>, headers: HeaderMap) -> Result<Json<s
 }
 
 async fn add_app(State(server): State<Spaces>, headers: HeaderMap, Json(body): Json<Typed>) -> Result<Json<AppPassword>> {
-    Ok(Json(server.auth.add_app(&headers, &body.name, body.api).await?))
+    Ok(Json(server.auth.add_app(&headers, &body.name, body.api, body.read_only).await?))
 }
 
 async fn remove_app(State(server): State<Spaces>, headers: HeaderMap, Path(id): Path<i64>) -> Result<Json<serde_json::Value>> {
@@ -1613,7 +1677,7 @@ mod tests {
         assert!(!auth.has_password(), "a refused password leaves setup open");
 
         let first = auth.setup("correct horse".into(), "", true, String::new()).await.unwrap();
-        assert_eq!(auth.who(&with(&auth, &first)).unwrap(), Who { id: OWNER, name: "owner".into(), admin: true });
+        assert_eq!(auth.who(&with(&auth, &first)).unwrap(), Who { id: OWNER, name: "owner".into(), admin: true, read_only: false });
         assert!(auth.who(&with(&auth, &"0".repeat(64))).is_none());
         assert_eq!(auth.setup("another one".into(), "", true, String::new()).await.unwrap_err().code, "already_set");
 
@@ -1658,7 +1722,7 @@ mod tests {
         assert!(auth.login(here, "kid", "correct horse".into(), "", String::new()).await.is_err());
         let token = auth.login(here, "KID", "battery staple".into(), "", String::new()).await.unwrap();
         let headers = with(&auth, &token);
-        assert_eq!(auth.who(&headers).unwrap(), Who { id: 2, name: "Kid".into(), admin: false });
+        assert_eq!(auth.who(&headers).unwrap(), Who { id: 2, name: "Kid".into(), admin: false, read_only: false });
         assert!(auth.who(&headers).unwrap().admin().is_err());
 
         // A reading app sends name and password with the call.
@@ -1727,6 +1791,34 @@ mod tests {
         assert!(auth.login(there, "", "correct horse".into(), "", String::new()).await.is_ok());
     }
 
+    #[test]
+    fn a_token_that_only_reads() {
+        for path in ["/library", "/api/library", "/manga/12", "/manga/12/cover", "/chapters/3/pages/0", "/updates", "/history", "/version"] {
+            assert!(may_read(&Method::GET, path), "{path}");
+            assert!(!may_read(&Method::POST, path) && !may_read(&Method::PUT, path) && !may_read(&Method::DELETE, path), "{path}");
+        }
+        for path in [
+            "/settings",
+            "/export",
+            "/backups",
+            "/backups/x",
+            "/users",
+            "/auth/apps",
+            "/proxy",
+            "/manga/12/migrate/3",
+            "/manga/12/tracks",
+            "/manga/x",
+            "/library/",
+            "//library",
+            "/manga//cover",
+            "/sources",
+            "/metrics",
+            "/",
+        ] {
+            assert!(!may_read(&Method::GET, path), "{path}");
+        }
+    }
+
     #[tokio::test]
     async fn wrong_passwords_do_not_hold_up_a_right_api_token() {
         let db = Db::open(Path::new(":memory:")).unwrap();
@@ -1734,7 +1826,7 @@ mod tests {
         // One address for everyone, as behind a proxy or a home router.
         let here: IpAddr = [10, 0, 0, 1].into();
         let session = auth.login(here, "", "correct horse".into(), "", String::new()).await.unwrap();
-        let secret = auth.add_app(&with(&auth, &session), "Script", true).await.unwrap().password.unwrap();
+        let secret = auth.add_app(&with(&auth, &session), "Script", true, false).await.unwrap().password.unwrap();
         let bearer = |token: &str| -> HeaderMap { [(header::AUTHORIZATION, format!("Bearer {token}").parse().unwrap())].into_iter().collect() };
         for _ in 0..FREE_TRIES {
             assert_eq!(auth.login(here, "", "nope nope".into(), "", String::new()).await.unwrap_err().code, "wrong_password");
@@ -1865,17 +1957,26 @@ mod tests {
         // tries come from elsewhere, so that they do not hold up the holder's.
         let there: IpAddr = [10, 0, 0, 9].into();
         assert_eq!(auth.basic(here, &basic("owner:correct horse")).await.unwrap_err().code, "app_password_required");
-        let app = auth.add_app(&headers, " KOReader ", false).await.unwrap();
+        let app = auth.add_app(&headers, " KOReader ", false, false).await.unwrap();
         let password = app.password.clone().unwrap();
         // An app password is not an API token: it opens no /api call.
         let bearer = |token: &str| -> HeaderMap { [(header::AUTHORIZATION, format!("Bearer {token}").parse().unwrap())].into_iter().collect() };
         assert!(auth.bearer(here, &bearer(&password)).await.is_none());
-        let token = auth.add_app(&headers, "Script", true).await.unwrap();
+        let token = auth.add_app(&headers, "Script", true, false).await.unwrap();
         let secret = token.password.clone().unwrap();
         assert!(token.api);
         assert_eq!(auth.bearer(here, &bearer(&secret)).await.map(|who| who.id), Some(OWNER), "an API token opens /api");
         assert_eq!(auth.bearer(here, &bearer(&secret)).await.map(|who| who.id), Some(OWNER), "and again, from memory");
         assert!(auth.bearer(there, &bearer("not-a-token")).await.is_none());
+        // One that only reads says so, from memory too, and is no password for reading apps.
+        let reads = auth.add_app(&headers, "Phone", true, true).await.unwrap().password.unwrap();
+        for _ in 0..2 {
+            assert!(auth.bearer(here, &bearer(&reads)).await.unwrap().read_only);
+        }
+        assert!(!auth.bearer(here, &bearer(&secret)).await.unwrap().read_only);
+        assert!(auth.basic(there, &basic(&format!("owner:{reads}"))).await.is_err());
+        assert!(auth.kosync(there, "owner", &md5_hex(&reads)).await.is_err(), "sync writes");
+        assert!(auth.add_app(&headers, "KOReader", false, true).await.is_err());
         auth.remove_app(&headers, token.id).await.unwrap();
         assert!(auth.bearer(here, &bearer(&secret)).await.is_none(), "revoked, it opens nothing, though it was remembered");
         assert_eq!((app.name.as_str(), password.len()), ("KOReader", APP_LENGTH));

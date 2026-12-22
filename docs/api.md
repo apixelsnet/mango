@@ -2,7 +2,9 @@
 
 Every screen of Mango talks to the server through `/api`, and scripts can use the same routes.
 
-**Signing in from a script.** In Settings › Account, make an app password "For scripts (API)", and send it as `Authorization: Bearer <token>`. The token can do whatever the account can. Revoking it takes effect at once. A wrong token makes its sender wait, as a wrong password does; a right one opens even while its address waits. Plain app passwords open only the reading-app catalog (`/opds`) and reading sync (`/opds/kosync`).
+**Signing in from a script.** In Settings › Account, make an app password "For scripts (API)", and send it as `Authorization: Bearer <token>`. The token can do whatever the account can, unless it is made **Read only**: then it may `GET` the library, categories, titles with their covers and notes, chapters with their pages and files, history, updates and the version, and everything else answers 403 `read_only`. Revoking it takes effect at once. A wrong token makes its sender wait, as a wrong password does; a right one opens even while its address waits. Plain app passwords open only the reading-app catalog (`/opds`) and reading sync (`/opds/kosync`).
+
+**Versions.** `GET /api/version` says which version of the API this is, as `api`; it is `1`. Within a version, routes and fields are only added: ignore a field you do not know. Taking one away, renaming it or changing what it means makes the number higher, and the changelog says so.
 
 **Shape.** Bodies are JSON unless a route says otherwise. Changes are `POST`, `PUT` or `DELETE`. A failure answers `{"error": {"code", "message"}}` with an HTTP status that fits. Ids are numbers, except source ids, which are 64-bit and travel as strings. Times are seconds since 1970 unless a field says otherwise. Field names are camelCase.
 
@@ -26,7 +28,7 @@ A test in `api.rs` checks that every route the server answers is listed here.
 | `DELETE /api/auth/two-step` | Turns it off |
 | `POST /api/auth/two-step/codes` | New one-time recovery codes |
 | `GET /api/auth/apps` | App passwords and API tokens |
-| `POST /api/auth/apps` | Makes one: `{name, api}`; the answer carries it, this once |
+| `POST /api/auth/apps` | Makes one: `{name, api, readOnly}`; the answer carries it, this once |
 | `DELETE /api/auth/apps/{id}` | Revokes one |
 | `GET /api/auth/devices` | Browsers signed in to this account |
 | `DELETE /api/auth/devices/{id}` | Signs one of them out |
@@ -44,7 +46,7 @@ A test in `api.rs` checks that every route the server answers is listed here.
 |---|---|
 | `GET /api/health` | Answers when the server is up |
 | `GET /api/metrics` | The account's and the server's numbers in the Prometheus text format, for a monitoring tool; an API token works |
-| `GET /api/version` | This Mango's version, and the newest release when one was found |
+| `GET /api/version` | This Mango's version, the API's (`api`), and the newest release when one was found |
 | `POST /api/version/check` | Asks the release list now |
 | `GET /api/settings` | The account's settings, as one object |
 | `PUT /api/settings` | Sets the keys given; `null` removes one; keys not named stay |
@@ -125,7 +127,7 @@ A test in `api.rs` checks that every route the server answers is listed here.
 | `GET /api/history` | Chapters read, newest first |
 | `DELETE /api/history` | Clears the history |
 | `DELETE /api/history/{chapter}` | Forgets one entry |
-| `GET /api/updates` | New chapters of library titles, the last run's state, and what could not be checked: by title (`errors`) and by source (`problems`) |
+| `GET /api/updates` | New chapters of library titles, the last run's state, and what could not be checked: by title (`errors`) and by source (`problems`). `?limit=` up to 1000 (200), `?unread=1`, and `?after=` with the `next` of the answer before for the ones after it; `next` is null at the end |
 | `GET /api/updates/fresh` | Only the number of new chapters |
 | `POST /api/updates/run` | Starts a library update; `?failed=all`, or a source's id, asks only about the titles that could not be checked |
 | `DELETE /api/updates/run` | Stops the one going on |

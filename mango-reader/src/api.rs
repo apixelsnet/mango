@@ -21,7 +21,7 @@ use crate::{
     titles::{Browse, Edit, Listing, Namesake, PageMark, ReaderView, TitleView, Titles},
     trackers::{self, Change, Credentials, Kind, Pick, Track, Trackers},
     ui,
-    updates::{Status, Updates, UpdatesView},
+    updates::{Ask, Status, Updates, UpdatesView},
     version::{self, Releases},
 };
 use axum::{
@@ -876,9 +876,17 @@ async fn chapter_file(Me(app): Me, Path(id): Path<i64>) -> Result<Response> {
 
 // ---------- updates and downloads ----------
 
+#[derive(Deserialize)]
+struct UpdatesAsked {
+    limit: Option<i64>,
+    unread: Option<String>,
+    after: Option<String>,
+}
+
 /// New chapters of library titles, newest first, with the failures and state of the last run.
-async fn updates(Me(app): Me, Query(slice): Query<Slice>) -> Result<Json<UpdatesView>> {
-    Ok(Json(app.updates.view(slice.limit.unwrap_or(200)).await?))
+async fn updates(Me(app): Me, Query(asked): Query<UpdatesAsked>) -> Result<Json<UpdatesView>> {
+    let unread = asked.unread.as_deref().is_some_and(|value| value != "0" && value != "false");
+    Ok(Json(app.updates.view(Ask { limit: asked.limit, unread, after: asked.after }).await?))
 }
 
 /// Only the number beside Updates in the menu, which every screen change asks for.
