@@ -434,6 +434,25 @@
     }
   }
 
+  // ---------- the reader's own note and rating ----------
+
+  let noting = $state(false);
+  let noteText = $state('');
+
+  /** Shows the note and rating as they are to be, and sends both. A failure puts back what was. */
+  function keepNote(note: string, rating: number | null) {
+    if (!title) return;
+    const was = { note: title.note, rating: title.rating };
+    Object.assign(title, { note: note.trim() || null, rating });
+    noting = false;
+    change(() =>
+      send('PUT', `/manga/${id}/note`, { note, rating }).catch((e) => {
+        if (title) Object.assign(title, was);
+        throw e;
+      }),
+    );
+  }
+
   // ---------- scanlation groups ----------
 
   let order = $state<string[]>([]);
@@ -796,6 +815,34 @@
           <div class:hot={unread > 0}><span class="display">{unread}</span><span>Unread</span></div>
           <div><span class="display">{saved}</span><span>Saved</span></div>
         </div>
+
+        <div class="own-word">
+          <label>
+            <span>My rating</span>
+            <select class="btn" value={title.rating ?? 0} onchange={(e) => keepNote(title?.note ?? '', Number(e.currentTarget.value) || null)}>
+              <option value={0}>None</option>
+              {#each [10, 9, 8, 7, 6, 5, 4, 3, 2, 1] as n (n)}<option value={n}>{n} / 10</option>{/each}
+            </select>
+          </label>
+          {#if !noting}
+            <button class="btn" onclick={() => ((noteText = title?.note ?? ''), (noting = true))}>{title.note ? 'Edit my note' : 'Write a note'}</button>
+          {/if}
+        </div>
+        {#if noting}
+          <form class="panel editor" onsubmit={(e) => (e.preventDefault(), keepNote(noteText, title?.rating ?? null))}>
+            <label class="field">
+              <span>My note, seen only in this account</span>
+              <!-- svelte-ignore a11y_autofocus -->
+              <textarea rows="5" bind:value={noteText} maxlength="10000" autofocus></textarea>
+            </label>
+            <div class="tools">
+              <button class="btn ink">Save</button>
+              <button class="btn" type="button" onclick={() => (noting = false)}>Cancel</button>
+            </div>
+          </form>
+        {:else if title.note}
+          <p class="my-note">{title.note}</p>
+        {/if}
 
         {#if panel === 'edit'}
           <form class="panel editor" onsubmit={saveEdit}>
@@ -1172,6 +1219,27 @@
     text-decoration: underline;
   }
 
+  .own-word {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .own-word label {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 700;
+  }
+
+  .my-note {
+    padding-left: 12px;
+    border-left: 3px solid var(--ink);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
   .cats {
     display: flex;
     flex-direction: column;
@@ -1452,6 +1520,20 @@
   .editor textarea,
   .editor select {
     font: inherit;
+  }
+
+  /* The frame around it shows the focus, and is the border too. */
+  .editor .field textarea {
+    padding: 4px 0 10px;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: inherit;
+    resize: vertical;
+  }
+
+  .editor .field > span {
+    padding-top: 8px;
   }
 
   .picker {

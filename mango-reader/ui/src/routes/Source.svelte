@@ -5,6 +5,7 @@
   import Icon from '../lib/Icon.svelte';
   import { keep, recall } from '../lib/keep';
   import Notice from '../lib/Notice.svelte';
+  import { pref, setPref } from '../lib/prefs.svelte';
   import { route } from '../lib/router.svelte';
   import SourceFilters from '../lib/SourceFilters.svelte';
   import TitleCard from '../lib/TitleCard.svelte';
@@ -83,6 +84,41 @@
     open(query || changes.length ? 'search' : 'popular');
   }
 
+  // ---------- searches kept under a name ----------
+
+  /** The words and filters of a search. Kept for each source by itself, with the account's settings. */
+  type Saved = { name: string; query: string; changes: FilterChange[] };
+
+  const key = $derived(`searches.${id}`);
+  const saved = $derived(pref<Saved[]>(key, []));
+  let naming = $state(false);
+  let newName = $state('');
+  /** The kept search on show, if it is one. */
+  const shownAs = $derived(
+    tab === 'search' ? (saved.find((one) => one.query === query && JSON.stringify(one.changes) === JSON.stringify(changes))?.name ?? null) : null,
+  );
+
+  function saveSearch(event: SubmitEvent) {
+    event.preventDefault();
+    const name = newName.trim();
+    if (!name) return;
+    const one: Saved = { name, query, changes: $state.snapshot(changes) as FilterChange[] };
+    setPref(key, [...saved.filter((other) => other.name !== name), one]).catch((e) => (error = message(e)));
+    naming = false;
+  }
+
+  function openSaved(one: Saved) {
+    typed = query = one.query;
+    changes = $state.snapshot(one.changes) as FilterChange[];
+    naming = false;
+    open('search');
+  }
+
+  function forgetSaved(name: string) {
+    const rest = saved.filter((one) => one.name !== name);
+    setPref(key, rest.length ? rest : null).catch((e) => (error = message(e)));
+  }
+
   function toggleFilters() {
     filtering = !filtering;
     filtersSeen = true;
@@ -139,7 +175,31 @@
   </div>
 
   {#if filtersSeen}
-    <div hidden={!filtering}><SourceFilters {id} onapply={narrow} /></div>
+    <div hidden={!filtering}><SourceFilters {id} set={changes} onapply={narrow} /></div>
+  {/if}
+
+  {#if saved.length || tab === 'search'}
+    <div class="tools" role="group" aria-label="Saved searches">
+      {#each saved as one (one.name)}
+        <span class="chip">
+          <button class="btn pill" aria-pressed={shownAs === one.name} onclick={() => openSaved(one)}>{one.name}</button>
+          <button class="btn icon" aria-label="Forget the saved search {one.name}" onclick={() => forgetSaved(one.name)}><Icon name="close" size={14} /></button>
+        </span>
+      {/each}
+      {#if naming}
+        <form class="naming" onsubmit={saveSearch}>
+          <label class="field">
+            <span class="sr">Name for this search</span>
+            <!-- svelte-ignore a11y_autofocus -->
+            <input type="text" bind:value={newName} placeholder="Name, e.g. Finished romance" maxlength="40" autofocus />
+          </label>
+          <button class="btn ink" disabled={!newName.trim()}>Save</button>
+          <button type="button" class="btn icon" aria-label="Don't save" onclick={() => (naming = false)}><Icon name="close" /></button>
+        </form>
+      {:else if tab === 'search' && !shownAs}
+        <button class="btn" onclick={() => ((newName = query), (naming = true))}><Icon name="bookmark" size={18} />Save this search</button>
+      {/if}
+    </div>
   {/if}
 
   <div class="grid">
@@ -183,8 +243,19 @@
     text-transform: uppercase;
   }
 
-  form {
+  form[role='search'] {
     flex: 0 1 340px;
+  }
+
+  .chip {
+    display: inline-flex;
+    gap: 4px;
+  }
+
+  .naming {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
   }
 
   .more {

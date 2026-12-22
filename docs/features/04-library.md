@@ -96,3 +96,9 @@ Code: `routes/Library.svelte`.
 - **Updated this week** in the filters keeps the titles with a chapter out in the last seven days (`latestAt`).
 - **Save this view** names the filters, sort, search and category in use. Saved views show as chips under the filters; one opens them all at once, and the chip of the view in use is pressed. Each has its own Forget button. They are kept in the account's settings (`library.saved`), so they follow the account to other devices and into backups; the layout (grid or list) is not part of a view.
 - Checked by `e2e/views.spec.ts` (desktop, phone, Firefox), then in a browser against a server build with seven titles from a real source, one last updated three weeks before: the filter left it out, a view saved as "This week" was pressed, still there after a reload, opened the same six titles, and was in `library.saved`. No sideways scroll at phone width.
+
+## Notes and ratings of one's own (2026-12-23)
+
+A title's page has **My rating** (1 to 10) and **Write a note** (up to 10,000 characters), for any title, in the library or not. They stay in the account and are not sent to trackers. `PUT /api/manga/{id}/note` sets both; `GET /api/manga/{id}` gives them and `GET /api/library` the rating, by which the library can be sorted. A title with either is not let go as one only browsed past. Both go along when a title moves to another source, where the new one has none. Backups carry the note in the field Mihon-compatible apps use for theirs, and the rating in one of Mango's own (7002), which they skip; an import fills only what is empty. Migration 021.
+
+Checked by unit tests (export and import, moving), `e2e/searches.spec.ts`, and on Linux with a real backup taken out and read into an empty Mango.

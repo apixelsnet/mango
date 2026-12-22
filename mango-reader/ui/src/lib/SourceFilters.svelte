@@ -1,10 +1,11 @@
 <script lang="ts">
   import { get, message, type FilterChange, type SourceFilter } from './api';
+  import { untrack } from 'svelte';
   import Icon from './Icon.svelte';
   import Notice from './Notice.svelte';
 
   // What a source's search can be narrowed by, drawn from the source's own list.
-  let { id, onapply }: { id: string; onapply: (changes: FilterChange[]) => void } = $props();
+  let { id, set = [], onapply }: { id: string; /** What the list on show was searched with. */ set?: FilterChange[]; onapply: (changes: FilterChange[]) => void } = $props();
 
   let filters = $state<SourceFilter[]>([]);
   // The list as the source made it, to tell what was set to something else.
@@ -12,18 +13,38 @@
   let loading = $state(true);
   let error = $state<string | null>(null);
 
-  async function load() {
+  /** The source's list with these changes made. One that no longer fits, as the source moved its filters, is left out. */
+  function changed(list: SourceFilter[], to: FilterChange[]): SourceFilter[] {
+    const out = structuredClone(list);
+    for (const { position, state } of to) {
+      const f = out[position];
+      if (!f) continue;
+      if (f.type === 'group') {
+        if (Array.isArray(state)) f.filters = changed(f.filters, state as FilterChange[]);
+      } else if ('state' in f && (f.type === 'sort' || typeof f.state === typeof state)) (f as { state: unknown }).state = state;
+    }
+    return out;
+  }
+
+  // Another search opened, such as a saved one, shows its filters here.
+  $effect(() => {
+    const to = $state.snapshot(set) as FilterChange[];
+    if (untrack(() => loading || JSON.stringify(changes(filters, made)) === JSON.stringify(to))) return;
+    filters = changed(made, to);
+  });
+
+  async function load(wanted: FilterChange[]) {
     loading = true;
     error = null;
     try {
       made = (await get<{ filters: SourceFilter[] }>(`/sources/${id}/filters`)).filters;
-      filters = structuredClone(made);
+      filters = changed(made, wanted);
     } catch (e) {
       error = message(e);
     }
     loading = false;
   }
-  load();
+  untrack(() => load($state.snapshot(set) as FilterChange[]));
 
   /** Only what differs from the source's list is sent: a filter is named by its place in it. */
   function changes(now: SourceFilter[], was: SourceFilter[]): FilterChange[] {
@@ -47,7 +68,7 @@
 
   /** Back to the list as the source makes it now. Some fill theirs in only after a first look at the site. */
   async function reset() {
-    await load();
+    await load([]);
     if (!error) onapply([]);
   }
 
@@ -122,7 +143,7 @@
 {/snippet}
 
 <form class="panel filters" onsubmit={apply}>
-  <Notice {loading} {error} retry={load} />
+  <Notice {loading} {error} retry={() => load($state.snapshot(set) as FilterChange[])} />
   {#if !loading && !error}
     {#if filters.length === 0}
       <p class="muted">This source has no filters.</p>

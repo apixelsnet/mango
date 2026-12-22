@@ -169,6 +169,9 @@ export type Title = {
   members: Member[];
   /** Why the last library update could not check it, when it could not. */
   trouble: { kind: ProblemKind; error: string; since: number } | null;
+  /** The reader's own note and rating, from 1 to 10. */
+  note: string | null;
+  rating: number | null;
   /** The chapter numbers its list passes over. */
   gaps: Gap[];
   /** The chapters its sources stopped listing lately, for a title in the library. */
@@ -214,6 +217,8 @@ export type LibraryItem = {
   categories: number[];
   /** What keeps it from being checked for new chapters, when that lasts. */
   problem?: ProblemKind;
+  /** The reader's own rating, from 1 to 10. */
+  rating?: number;
 };
 
 /** `parent` is the category it sits inside. */

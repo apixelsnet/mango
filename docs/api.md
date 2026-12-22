@@ -90,6 +90,7 @@ A test in `api.rs` checks that every route the server answers is listed here.
 | `PUT /api/manga/{id}/details` | Edits the details; edited fields stop following the source |
 | `DELETE /api/manga/{id}/details` | Lets the details follow the source again |
 | `PUT /api/manga/{id}/scanlators` | Group order, duplicates, and following one group |
+| `PUT /api/manga/{id}/note` | The reader's own note and rating: `{note, rating}`, 1 to 10 or null; both are set |
 | `PUT /api/manga/{id}/gaps` | Says that chapters the list passes over are not missing, or are after all: `{from, to, hidden}` |
 | `DELETE /api/manga/{id}/removed` | Puts away the note of the chapters the source removed |
 | `POST /api/manga/{id}/merge/{other}` | Merges another title into this one |

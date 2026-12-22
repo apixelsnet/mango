@@ -50,6 +50,9 @@ pub struct LibraryItem {
     /// The kind of problem that keeps it from being checked for new chapters, when one lasts.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
+    /// The reader's own rating, from 1 to 10.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rating: Option<i64>,
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -150,7 +153,7 @@ pub fn read(conn: &Connection) -> Result<LibraryView> {
                 COALESCE((SELECT MAX(read_at) FROM history WHERE manga_id IN (SELECT m.id UNION ALL SELECT id FROM manga WHERE merged_into = m.id)), 0),
                 COALESCE(MAX(CASE WHEN c.date_upload > 0 THEN c.date_upload / 1000 ELSE c.fetched_at END), 0),
                 (SELECT group_concat(category_id) FROM manga_categories WHERE manga_id = m.id),
-                m.author, m.artist, m.genre
+                m.author, m.artist, m.genre, m.rating
          FROM manga m
          {WITH_CHAPTERS}
          LEFT JOIN sources s ON s.id = m.source_id
@@ -183,6 +186,7 @@ pub fn read(conn: &Connection) -> Result<LibraryView> {
                 latest_at: r.get(10)?,
                 categories: categories.iter().flat_map(|list| list.split(',')).filter_map(|id| id.parse().ok()).collect(),
                 problem: problems.remove(&id),
+                rating: r.get(15)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;

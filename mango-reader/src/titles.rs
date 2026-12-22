@@ -240,6 +240,9 @@ pub struct TitleView {
     pub members: Vec<Member>,
     /// Why the last library update could not check it, when it could not.
     pub trouble: Option<Trouble>,
+    /// The reader's own note and rating, from 1 to 10.
+    pub note: Option<String>,
+    pub rating: Option<i64>,
     /// The chapter numbers its list passes over.
     pub gaps: Vec<Gap>,
     /// The chapters its sources stopped listing lately, for a title in the library.
@@ -497,6 +500,19 @@ impl Titles {
             Ok(conn.execute("UPDATE manga SET thumbnail_url = ?2, locked = ?3 WHERE id = ?1", params![id, format!("{CUSTOM_COVER}{mark}"), locked])?)
         })
         .await
+    }
+
+    /// Keeps the reader's own note on a title, empty for none, and rating of it.
+    pub async fn set_note(&self, id: i64, note: String, rating: Option<i64>) -> Result<()> {
+        let note = note.trim().to_owned();
+        if note.chars().count() > MAX_NOTE {
+            return Err(AppError::bad_request(format!("A note has {MAX_NOTE} characters at most")));
+        }
+        if rating.is_some_and(|rating| !(1..=10).contains(&rating)) {
+            return Err(AppError::bad_request("A rating is from 1 to 10"));
+        }
+        let note = (!note.is_empty()).then_some(note);
+        self.change(move |conn| Ok(conn.execute("UPDATE manga SET note = ?2, rating = ?3 WHERE id = ?1", params![id, note, rating])?)).await
     }
 
     /// Says that the chapters `from` to `to` are not missing, or takes that back.
@@ -1068,7 +1084,7 @@ pub(crate) fn read_title(conn: &Connection, id: i64) -> Result<TitleView> {
         .query_row(
             "SELECT m.id, m.source_id, s.name, s.lang, s.base_url, m.url, m.title, m.artist, m.author, m.description, m.genre,
                     m.status, m.thumbnail_url, m.in_library, m.added_at, m.initialized, m.reader_mode, m.reader_fit,
-                    m.auto_download, m.chapters_at, m.locked, m.scanlators, m.dedupe, m.merged_into, m.web_url, m.group_only
+                    m.auto_download, m.chapters_at, m.locked, m.scanlators, m.dedupe, m.merged_into, m.web_url, m.group_only, m.note, m.rating
              FROM manga m LEFT JOIN sources s ON s.id = m.source_id WHERE m.id = ?1",
             [id],
             |r| {
@@ -1104,6 +1120,8 @@ pub(crate) fn read_title(conn: &Connection, id: i64) -> Result<TitleView> {
                     merged_into: r.get(23)?,
                     members: Vec::new(),
                     trouble: None,
+                    note: r.get(26)?,
+                    rating: r.get(27)?,
                     gaps: Vec::new(),
                     removed: None,
                     chapters: Vec::new(),
@@ -1237,6 +1255,9 @@ fn read_reader(conn: &Connection, chapter: i64, group: Option<String>) -> Result
     let marks = page_marks(conn, &format!("p.chapter_id = {chapter}"))?;
     Ok(ReaderView { chapter: view, manga_id, title, kind, reader_mode, reader_fit, reader_prefs, in_library, prev, next, skipped, ahead, group, chapters, marks })
 }
+
+/// The longest note on a title, in characters.
+pub(crate) const MAX_NOTE: usize = 10_000;
 
 /// The most chapters downloaded ahead of the one open.
 const MOST_AHEAD: usize = 10;
@@ -1438,7 +1459,7 @@ pub(crate) fn prune(conn: &mut Connection, now: i64) -> Result<usize> {
     let gone = conn.execute(
         "DELETE FROM manga WHERE in_library = 0 AND COALESCE(seen_at, details_at, chapters_at, 0) < ?1
              AND locked IS NULL AND reader_mode IS NULL AND reader_fit IS NULL AND reader_prefs IS NULL AND scanlators IS NULL
-             AND auto_download = 0 AND merged_into IS NULL
+             AND auto_download = 0 AND merged_into IS NULL AND note IS NULL AND rating IS NULL
              AND NOT EXISTS (SELECT 1 FROM manga other WHERE other.merged_into = manga.id)
              AND NOT EXISTS (SELECT 1 FROM chapters c WHERE c.manga_id = manga.id
                  AND (c.read OR c.last_page_read > 0 OR c.bookmark OR c.download_path IS NOT NULL
