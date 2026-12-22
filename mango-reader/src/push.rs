@@ -58,6 +58,8 @@ pub struct Note<'a> {
     pub body: &'a str,
     /// Where tapping it leads, inside Mango.
     pub url: &'a str,
+    /// A newer note with the same tag takes the place of the one before.
+    pub tag: &'a str,
 }
 
 struct Device {

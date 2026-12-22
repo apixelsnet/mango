@@ -15,7 +15,7 @@ use crate::{
 use reqwest::{Client, Url};
 use rusqlite::Connection;
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::time::Duration;
 
 /// Where word goes. Empty or unset: nowhere.
@@ -100,35 +100,57 @@ impl Notifier {
         }
         let title = format!("{} new {}", list.len(), if list.len() == 1 { "chapter" } else { "chapters" });
         if let Some((url, kind)) = target {
-            if let Err(e) = self.send(&url, &kind, &title, &list).await {
+            let payload = json!({ "event": "chapters", "count": list.len(), "chapters": list });
+            if let Err(e) = self.send(&url, &kind, &title, message(&title, &list), payload).await {
                 tracing::warn!("notifications: {}", e.message);
             }
         }
         let body = message(&title, &list[..list.len().min(PUSHED)]);
         let body = if list.len() > PUSHED { format!("{body}\nand {} more", list.len() - PUSHED) } else { body };
-        if let Err(e) = self.push.send(&Note { title: &title, body: &body, url: "#/updates" }).await {
+        if let Err(e) = self.push.send(&Note { title: &title, body: &body, url: "#/updates", tag: "mango-chapters" }).await {
             tracing::warn!("push: {}", e.message);
         }
+    }
+
+    /// Tells of problems that last, a line each, where new chapters are told of. Answers
+    /// whether it reached anyone.
+    pub async fn problems(&self, lines: &[String]) -> bool {
+        let title = if lines.len() == 1 { "Mango has a problem".to_owned() } else { format!("Mango has {} problems", lines.len()) };
+        let body = lines.join("\n");
+        let mut reached = false;
+        if let Ok(Some((url, kind))) = self.db.call(|conn| Ok(target(conn))).await {
+            let payload = json!({ "event": "problems", "count": lines.len(), "problems": lines });
+            match self.send(&url, &kind, &title, body.clone(), payload).await {
+                Ok(()) => reached = true,
+                Err(e) => tracing::warn!("notifications: {}", e.message),
+            }
+        }
+        match self.push.send(&Note { title: &title, body: &body, url: "#/updates", tag: "mango-problems" }).await {
+            Ok(devices) => reached |= devices > 0,
+            Err(e) => tracing::warn!("push: {}", e.message),
+        }
+        reached
     }
 
     /// Sends a message that says only that it arrived, so the owner can try an address.
     pub async fn test(&self) -> Result<()> {
         let (url, kind) = self.db.call(|conn| Ok(target(conn))).await?.ok_or_else(|| AppError::bad_request("Set an address for notifications first"))?;
-        self.send(&url, &kind, "Mango can reach you here", &[]).await
+        let title = "Mango can reach you here";
+        self.send(&url, &kind, title, title.to_owned(), json!({ "event": "chapters", "count": 0, "chapters": [] })).await
     }
 
-    async fn send(&self, url: &str, kind: &str, title: &str, list: &[Fresh]) -> Result<()> {
+    /// Sends `text`, or `payload` to an address that takes JSON.
+    async fn send(&self, url: &str, kind: &str, title: &str, text: String, payload: Value) -> Result<()> {
         let to = Url::parse(url).map_err(|_| AppError::bad_request("The notification address is not an address"))?;
         if !matches!(to.scheme(), "https" | "http") || net::refusal(&to, self.local).is_some() {
             return Err(AppError::bad_request(
                 "Notifications go to HTTPS addresses on the internet. MANGO_STORES_LOCAL=on allows this machine's network and plain HTTP.",
             ));
         }
-        let text = message(title, list);
         let signed = self.db.call(|conn| Ok(settings::get::<String>(conn, HEADER))).await?;
         let request = match kind {
             "discord" => self.http.post(to).json(&json!({ "username": "Mango", "content": text.chars().take(1900).collect::<String>() })),
-            "webhook" => self.http.post(to).json(&json!({ "event": "chapters", "count": list.len(), "chapters": list })),
+            "webhook" => self.http.post(to).json(&payload),
             // ntfy takes the text as the body and the rest as headers, which must be plain ASCII.
             _ => self.http.post(to).header("Title", ascii(title)).header("Tags", "books").body(text),
         };
@@ -218,7 +240,7 @@ mod tests {
     async fn this_machine_is_not_reached() {
         let notifier = Notifier::new(Db::open(std::path::Path::new(":memory:")).unwrap(), false).unwrap();
         for url in ["http://ntfy.example.org/t", "https://127.0.0.1/t", "https://10.0.0.2/t", "file:///etc/passwd"] {
-            assert_eq!(notifier.send(url, "ntfy", "t", &[]).await.unwrap_err().status, 400, "{url}");
+            assert_eq!(notifier.send(url, "ntfy", "t", String::new(), Value::Null).await.unwrap_err().status, 400, "{url}");
         }
     }
 }

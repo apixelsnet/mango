@@ -8,12 +8,13 @@ use crate::{
     error::{AppError, Result},
     images::Images,
     library::FOLLOWED,
-    settings,
+    problems, settings,
     titles::{head_of, listed_chapters},
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use std::{
+    collections::{HashMap, HashSet},
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -34,6 +35,12 @@ const DEFAULT_PAGES_AT_ONCE: i64 = 2;
 const TRIES: i64 = 5;
 /// Seconds to wait before the next try, by how many have failed so far.
 const WAITS: [i64; 4] = [30, 120, 600, 1800];
+/// Chapters of one source that fail one after another before its others are held back.
+const OUTAGE: usize = 3;
+/// Seconds a source that is down is left alone, by how often it was found down.
+const HOLDS: [i64; 4] = [600, 1800, 7200, 21_600];
+/// How often a chapter given up on is queued again because its source answers.
+const REVIVALS: i64 = 3;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -49,6 +56,8 @@ pub struct Queued {
     pub attempts: i64,
     pub retry_at: Option<i64>,
     pub error: Option<String>,
+    /// Its source is down: nothing of it is fetched before `retry_at`.
+    pub source_down: bool,
 }
 
 #[derive(Serialize)]
@@ -81,6 +90,7 @@ pub struct ReadFiles {
 /// A chapter picked from the queue, with what its file name and ComicInfo need.
 struct Job {
     chapter: i64,
+    source_id: i64,
     attempts: i64,
     source: String,
     title: String,
@@ -92,6 +102,28 @@ struct Job {
     genre: Option<String>,
     summary: Option<String>,
     lang: Option<String>,
+}
+
+/// A source whose chapters fail one after another by no fault of their own.
+#[derive(Default)]
+struct Outage {
+    /// The chapters that failed since the source last sent one.
+    failing: HashSet<i64>,
+    /// Left alone until then. 0: not held.
+    until: i64,
+    /// How often in a row it was held.
+    times: usize,
+}
+
+impl Outage {
+    /// Counts a chapter that failed, and holds the source once enough of them did.
+    fn count(&mut self, chapter: i64, at: i64) {
+        self.failing.insert(chapter);
+        if self.failing.len() >= OUTAGE || self.times > 0 {
+            self.until = at + HOLDS[self.times.min(HOLDS.len() - 1)];
+            self.times += 1;
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -107,6 +139,8 @@ pub struct Downloads {
     wake: Arc<Notify>,
     /// The chapter being fetched: its id, pages done, pages in all.
     progress: Arc<StdMutex<Option<(i64, i64, i64)>>>,
+    /// The sources in trouble, by id.
+    outages: Arc<StdMutex<HashMap<i64, Outage>>>,
 }
 
 impl Downloads {
@@ -120,6 +154,7 @@ impl Downloads {
             hold,
             wake: Arc::default(),
             progress: Arc::default(),
+            outages: Arc::default(),
         }
     }
 
@@ -149,7 +184,8 @@ impl Downloads {
     }
 
     pub async fn list(&self) -> Result<QueueView> {
-        let mut view = self.db.call(|conn| read_queue(conn)).await?;
+        let held_back = self.held_back();
+        let mut view = self.db.call(move |conn| read_queue(conn, &held_back)).await?;
         view.held = held(self.hold.as_deref());
         let live = *self.progress.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((chapter, done, total)) = live {
@@ -174,12 +210,50 @@ impl Downloads {
             .await
     }
 
+    /// The sources left alone for now, and until when.
+    fn held_back(&self) -> HashMap<i64, i64> {
+        let at = now();
+        let outages = self.outages.lock().unwrap_or_else(|e| e.into_inner());
+        outages.iter().filter(|(_, outage)| outage.until > at).map(|(source, outage)| (*source, outage.until)).collect()
+    }
+
+    /// Tries every source again at once: someone asked.
+    fn forget_outages(&self) {
+        self.outages.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+
+    /// Called when a title's source answers: the chapters of that source given up on while
+    /// it was down are queued again, a few times at most.
+    pub async fn source_answered(&self, manga: i64) {
+        let revived = self
+            .db
+            .call(move |conn| {
+                let source: Option<i64> = conn.query_row("SELECT source_id FROM manga WHERE id = ?1", [manga], |r| r.get(0)).optional()?;
+                let Some(source) = source else { return Ok((0, 0)) };
+                Ok((source, revive(conn, source)?))
+            })
+            .await;
+        if let Ok((source, revived)) = revived {
+            let held = self.outages.lock().unwrap_or_else(|e| e.into_inner()).remove(&source).is_some_and(|outage| outage.until > 0);
+            if held || revived > 0 {
+                self.wake.notify_one();
+            }
+        }
+    }
+
     /// Gives every parked chapter a fresh set of tries. Answers how many there were.
     pub async fn retry_all(&self) -> Result<usize> {
         let again = self
             .db
-            .call(|conn| Ok(conn.execute("UPDATE downloads SET state = 'queued', attempts = 0, retry_at = NULL, error = NULL WHERE state = 'failed'", [])?))
+            .call(|conn| {
+                let failed =
+                    conn.execute("UPDATE downloads SET state = 'queued', attempts = 0, retry_at = NULL, error = NULL, kind = NULL WHERE state = 'failed'", [])?;
+                // The ones waiting for their next try need not wait either.
+                conn.execute("UPDATE downloads SET retry_at = NULL WHERE state = 'queued'", [])?;
+                Ok(failed)
+            })
             .await?;
+        self.forget_outages();
         self.wake.notify_one();
         Ok(again)
     }
@@ -243,12 +317,13 @@ impl Downloads {
         self.db
             .call(move |conn| {
                 conn.execute(
-                    "UPDATE downloads SET state = 'queued', attempts = 0, retry_at = NULL, error = NULL WHERE chapter_id = ?1 AND state != 'downloading'",
+                    "UPDATE downloads SET state = 'queued', attempts = 0, retry_at = NULL, error = NULL, kind = NULL WHERE chapter_id = ?1 AND state != 'downloading'",
                     [chapter],
                 )?;
                 Ok(())
             })
             .await?;
+        self.forget_outages();
         self.wake.notify_one();
         Ok(())
     }
@@ -332,7 +407,8 @@ impl Downloads {
                 let _ = tokio::time::timeout(Duration::from_secs(30), self.wake.notified()).await;
                 continue;
             }
-            let Ok(Some(job)) = self.db.call(|conn| next_job(conn)).await else {
+            let held_back = self.held_back();
+            let Ok(Some(job)) = self.db.call(move |conn| next_job(conn, &held_back)).await else {
                 // Nothing due. Wait for a nudge, and look again before long in case a retry has come due.
                 let _ = tokio::time::timeout(Duration::from_secs(30), self.wake.notified()).await;
                 continue;
@@ -342,7 +418,17 @@ impl Downloads {
             if let Err(e) = &outcome {
                 tracing::warn!("download of {} / {} failed: {e}", job.title, job.name);
             }
-            let (chapter, attempts) = (job.chapter, job.attempts);
+            let (chapter, attempts, source) = (job.chapter, job.attempts, job.source_id);
+            match &outcome {
+                Ok(Some(_)) => {
+                    self.outages.lock().unwrap_or_else(|e| e.into_inner()).remove(&source);
+                    let _ = self.db.call(move |conn| revive(conn, source)).await;
+                }
+                Err(e) if problems::outage(problems::kind(e)) => {
+                    self.outages.lock().unwrap_or_else(|e| e.into_inner()).entry(source).or_default().count(chapter, now());
+                }
+                _ => {}
+            }
             if let Err(e) = self.db.call(move |conn| record(conn, chapter, attempts, outcome)).await {
                 tracing::warn!("could not record a download: {e}");
             }
@@ -584,25 +670,29 @@ fn saved_read(conn: &Connection) -> Result<Vec<(i64, String)>> {
     Ok(files)
 }
 
-fn read_queue(conn: &Connection) -> Result<QueueView> {
+/// `held_back` are the sources left alone for now, and until when.
+fn read_queue(conn: &Connection, held_back: &HashMap<i64, i64>) -> Result<QueueView> {
     let mut stmt = conn.prepare(
-        "SELECT d.chapter_id, c.name, m.id, m.title, d.state, c.page_count, d.attempts, d.retry_at, d.error
+        "SELECT d.chapter_id, c.name, m.id, m.title, d.state, c.page_count, d.attempts, d.retry_at, d.error, m.source_id
          FROM downloads d JOIN chapters c ON c.id = d.chapter_id JOIN manga m ON m.id = c.manga_id
          ORDER BY d.state != 'downloading', d.position, d.chapter_id",
     )?;
     let queue = stmt
         .query_map([], |r| {
+            let (state, retry_at): (String, Option<i64>) = (r.get(4)?, r.get(7)?);
+            let until = held_back.get(&r.get(9)?).filter(|_| state == "queued").copied();
             Ok(Queued {
                 chapter_id: r.get(0)?,
                 chapter_name: r.get(1)?,
                 manga_id: r.get(2)?,
                 title: r.get(3)?,
-                state: r.get(4)?,
+                state,
                 done: 0,
                 total: r.get(5)?,
                 attempts: r.get(6)?,
-                retry_at: r.get(7)?,
+                retry_at: retry_at.max(until),
                 error: r.get(8)?,
+                source_down: until.is_some(),
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -610,18 +700,21 @@ fn read_queue(conn: &Connection) -> Result<QueueView> {
 }
 
 /// The next chapter that is due, marked as being fetched. None while paused or when nothing is due.
-fn next_job(conn: &Connection) -> Result<Option<Job>> {
+fn next_job(conn: &Connection, held_back: &HashMap<i64, i64>) -> Result<Option<Job>> {
     if settings::get::<bool>(conn, PAUSED).unwrap_or(false) {
         return Ok(None);
     }
     let job = conn
         .query_row(
-            "SELECT d.chapter_id, d.attempts, COALESCE(s.name, 'Unknown source'), m.title, c.name, c.chapter_number, c.scanlator,
-                    m.author, m.artist, m.genre, m.description, s.lang
+            &format!(
+                "SELECT d.chapter_id, d.attempts, COALESCE(s.name, 'Unknown source'), m.title, c.name, c.chapter_number, c.scanlator,
+                    m.author, m.artist, m.genre, m.description, s.lang, m.source_id
              FROM downloads d JOIN chapters c ON c.id = d.chapter_id JOIN manga m ON m.id = c.manga_id
              LEFT JOIN sources s ON s.id = m.source_id
-             WHERE d.state = 'queued' AND (d.retry_at IS NULL OR d.retry_at <= ?1)
+             WHERE d.state = 'queued' AND (d.retry_at IS NULL OR d.retry_at <= ?1) AND m.source_id NOT IN ({})
              ORDER BY d.position, d.chapter_id LIMIT 1",
+                crate::titles::id_list(&held_back.keys().copied().collect::<Vec<_>>())
+            ),
             [now()],
             |r| {
                 Ok(Job {
@@ -637,6 +730,7 @@ fn next_job(conn: &Connection) -> Result<Option<Job>> {
                     genre: r.get(9)?,
                     summary: r.get(10)?,
                     lang: r.get(11)?,
+                    source_id: r.get(12)?,
                 })
             },
         )
@@ -706,12 +800,22 @@ fn record(conn: &Connection, chapter: i64, attempts: i64, outcome: Result<Option
                 _ => ("failed", None),
             };
             conn.execute(
-                "UPDATE downloads SET state = ?2, attempts = ?3, retry_at = ?4, error = ?5 WHERE chapter_id = ?1",
-                params![chapter, state, tried, retry_at, e.message],
+                "UPDATE downloads SET state = ?2, attempts = ?3, retry_at = ?4, error = ?5, kind = ?6 WHERE chapter_id = ?1",
+                params![chapter, state, tried, retry_at, e.message, problems::kind(&e)],
             )?;
         }
     }
     Ok(())
+}
+
+/// Queues again the chapters of a source that were given up on while it was down.
+fn revive(conn: &Connection, source: i64) -> Result<usize> {
+    Ok(conn.execute(
+        "UPDATE downloads SET state = 'queued', attempts = 0, retry_at = NULL, error = NULL, kind = NULL, revived = revived + 1
+         WHERE state = 'failed' AND revived < ?2 AND kind IN ('down', 'blocked', 'busy', 'slow')
+           AND chapter_id IN (SELECT c.id FROM chapters c JOIN manga m ON m.id = c.manga_id WHERE m.source_id = ?1)",
+        params![source, REVIVALS],
+    )?)
 }
 
 /// Bytes the disk that holds `dir` has free for Mango. None where that is not known.
@@ -804,7 +908,7 @@ mod tests {
     }
 
     fn states(conn: &Connection) -> Vec<(i64, String, i64)> {
-        read_queue(conn).unwrap().queue.into_iter().map(|q| (q.chapter_id, q.state, q.attempts)).collect()
+        read_queue(conn, &HashMap::new()).unwrap().queue.into_iter().map(|q| (q.chapter_id, q.state, q.attempts)).collect()
     }
 
     #[test]
@@ -815,14 +919,14 @@ mod tests {
         assert_eq!(add(&mut conn, &unread).unwrap(), 2);
         assert_eq!(add(&mut conn, &[12, 999]).unwrap(), 0, "queued and unknown chapters are skipped");
 
-        let job = next_job(&conn).unwrap().unwrap();
+        let job = next_job(&conn, &HashMap::new()).unwrap().unwrap();
         assert_eq!((job.chapter, job.source.as_str()), (12, "Unknown source"));
         assert_eq!(states(&conn)[0], (12, "downloading".into(), 0));
-        assert_eq!(next_job(&conn).unwrap().unwrap().chapter, 10, "the one being fetched is not handed out twice");
+        assert_eq!(next_job(&conn, &HashMap::new()).unwrap().unwrap().chapter, 10, "the one being fetched is not handed out twice");
 
         // A failure waits before its next try; five in a row park the chapter.
         record(&conn, 12, 0, Err(AppError::new(502, "source_error", "boom"))).unwrap();
-        let queue = read_queue(&conn).unwrap().queue;
+        let queue = read_queue(&conn, &HashMap::new()).unwrap().queue;
         let failed = queue.iter().find(|q| q.chapter_id == 12).unwrap();
         assert_eq!((failed.state.as_str(), failed.attempts, failed.error.as_deref()), ("queued", 1, Some("boom")));
         assert!(failed.retry_at.unwrap() > now());
@@ -916,14 +1020,52 @@ mod tests {
     }
 
     #[test]
+    fn a_source_that_is_down_is_left_alone() {
+        let mut conn = database();
+        add(&mut conn, &[10, 11, 12]).unwrap();
+        // One chapter that fails, however often, holds nothing back; three do, longer each time.
+        let mut outage = Outage::default();
+        outage.count(10, 100);
+        outage.count(10, 200);
+        outage.count(11, 300);
+        assert_eq!(outage.until, 0);
+        outage.count(12, 400);
+        assert_eq!(outage.until, 400 + HOLDS[0]);
+        outage.count(12, 2000);
+        assert_eq!(outage.until, 2000 + HOLDS[1]);
+
+        let held = HashMap::from([(7, now() + 600)]);
+        assert!(next_job(&conn, &held).unwrap().is_none(), "nothing of that source is handed out");
+        let queue = read_queue(&conn, &held).unwrap().queue;
+        assert!(queue.iter().all(|q| q.source_down && q.retry_at == held.get(&7).copied()));
+        assert!(next_job(&conn, &HashMap::from([(8, now() + 600)])).unwrap().is_some(), "another source goes on");
+    }
+
+    #[test]
+    fn chapters_given_up_on_come_back_with_their_source() {
+        let mut conn = database();
+        add(&mut conn, &[10, 11, 12]).unwrap();
+        record(&conn, 10, TRIES - 1, Err(AppError::new(502, "source_error", "The site answered HTTP 503"))).unwrap();
+        record(&conn, 11, TRIES - 1, Err(AppError::new(502, "source_error", "The site answered HTTP 404"))).unwrap();
+        assert_eq!(revive(&conn, 8).unwrap(), 0, "another source's answer says nothing");
+        assert_eq!(revive(&conn, 7).unwrap(), 1, "a page that is gone stays given up on");
+        for _ in 0..5 {
+            conn.execute("UPDATE downloads SET state = 'failed', kind = 'down' WHERE chapter_id = 10", []).unwrap();
+            revive(&conn, 7).unwrap();
+        }
+        let revived: i64 = conn.query_row("SELECT revived FROM downloads WHERE chapter_id = 10", [], |r| r.get(0)).unwrap();
+        assert_eq!(revived, REVIVALS, "not for ever");
+    }
+
+    #[test]
     fn pause_holds_the_queue() {
         let mut conn = database();
         add(&mut conn, &[10]).unwrap();
         settings::set(&conn, PAUSED, &true.into()).unwrap();
-        assert!(next_job(&conn).unwrap().is_none());
-        assert!(read_queue(&conn).unwrap().paused);
+        assert!(next_job(&conn, &HashMap::new()).unwrap().is_none());
+        assert!(read_queue(&conn, &HashMap::new()).unwrap().paused);
         settings::set(&conn, PAUSED, &false.into()).unwrap();
-        assert!(next_job(&conn).unwrap().is_some());
+        assert!(next_job(&conn, &HashMap::new()).unwrap().is_some());
     }
 
     #[test]
@@ -935,6 +1077,7 @@ mod tests {
         assert_eq!(clean(&"x".repeat(300)).len(), 120);
 
         let job = Job {
+            source_id: 7,
             chapter: 1,
             attempts: 0,
             source: "Src".into(),

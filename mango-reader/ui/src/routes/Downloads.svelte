@@ -63,8 +63,9 @@
   function describe(entry: Queued): string {
     if (entry.state === 'downloading') return entry.total ? `Downloading, page ${entry.done} of ${entry.total}` : 'Downloading';
     if (entry.state === 'failed') return `Gave up after ${entry.attempts} tries: ${entry.error ?? 'unknown error'}`;
+    const wait = entry.retryAt ? Math.max(0, Math.ceil((entry.retryAt - Date.now() / 1000) / 60)) : 0;
+    if (entry.sourceDown) return `Waiting for its source, which is failing. Next try ${wait > 90 ? `in ${Math.round(wait / 60)} h` : wait > 0 ? `in ${wait} min` : 'soon'}`;
     if (entry.error) {
-      const wait = entry.retryAt ? Math.max(0, Math.ceil((entry.retryAt - Date.now() / 1000) / 60)) : 0;
       return `Try ${entry.attempts} failed: ${entry.error}. Next try ${wait > 0 ? `in ${wait} min` : 'soon'}`;
     }
     return data?.held ? 'Waiting, storage full' : data?.paused ? 'Waiting, queue paused' : 'Waiting';
@@ -86,6 +87,8 @@
         {/if}
         {#if queue.some((q) => q.state === 'failed')}
           <button class="btn" onclick={() => act('POST', '/downloads/retry')}><Icon name="refresh" size={18} />Retry all that failed</button>
+        {:else if queue.some((q) => q.sourceDown)}
+          <button class="btn" onclick={() => act('POST', '/downloads/retry')}><Icon name="refresh" size={18} />Try again now</button>
         {/if}
         {#if queue.length}
           <button class="btn" onclick={clear}><Icon name="trash" size={18} />{sure ? 'Really clear the queue?' : 'Clear queue'}</button>

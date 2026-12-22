@@ -47,6 +47,9 @@ pub struct LibraryItem {
     /// When its newest chapter came out, or was first seen when the source gives no date.
     pub latest_at: i64,
     pub categories: Vec<i64>,
+    /// The kind of problem that keeps it from being checked for new chapters, when one lasts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -138,6 +141,7 @@ pub enum Bulk {
 /// The whole library in one answer. Sorting and filtering happen on screen. A title counts
 /// the chapters of the titles merged into it; one that shows one upload per chapter counts chapters, not uploads.
 pub fn read(conn: &Connection) -> Result<LibraryView> {
+    let mut problems = crate::problems::lasting(conn)?;
     let distinct = distinct_counts(conn)?;
     let mut stmt = conn.prepare(&format!(
         "SELECT m.id, m.title, m.thumbnail_url, s.name, m.status, COALESCE(m.added_at, 0),
@@ -178,6 +182,7 @@ pub fn read(conn: &Connection) -> Result<LibraryView> {
                 last_read_at: r.get(9)?,
                 latest_at: r.get(10)?,
                 categories: categories.iter().flat_map(|list| list.split(',')).filter_map(|id| id.parse().ok()).collect(),
+                problem: problems.remove(&id),
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;

@@ -826,9 +826,11 @@
 
   let backups = $state<Backup[]>([]);
   let backingUp = $state(false);
+  /** Why the last backup could not be made, when it could not. */
+  let backupFailed = $state<{ at: number; error: string } | null>(null);
 
   async function loadBackups() {
-    backups = (await get<{ backups: Backup[] }>('/backups')).backups;
+    ({ backups, failed: backupFailed = null } = await get<{ backups: Backup[]; failed?: typeof backupFailed }>('/backups'));
   }
 
   $effect(() => {
@@ -1371,6 +1373,16 @@
             {/if}
             {#if pushNote}<p class="muted" role="status">{pushNote}</p>{/if}
           </div>
+          <div class="set">
+            <div class="what">
+              <strong>Tell me of problems too</strong>
+              <span>
+                Word goes to the address and the devices above when a source has failed for 3 days, a backup could not be made or copied, or downloads stopped because the
+                disk is full. Once for each problem.
+              </span>
+            </div>
+            <div class="how">{@render toggle(pref('notify.problems', false), 'Tell me of problems too', () => flip('notify.problems'))}</div>
+          </div>
           {#if categories.length}
             {#each [['updates.categories', 'Only these categories', 'None picked: all of them.'], ['updates.excluded', 'Never these categories', 'Left out even when picked above.']] as [key, label, hint] (key)}
               <div class="set stack" role="group" aria-label={label}>
@@ -1647,7 +1659,7 @@
             <div class="how"><a class="btn" href="api/export" download><Icon name="upload" size={18} />Export a backup</a></div>
           </div>
           <div class="set">
-            <div class="what"><strong>Back up by itself</strong><span>The same file, made on a schedule and kept on this server. The oldest go as new ones come. When nothing changed since the last one, no new one is made, so they take little room.</span>{#if backupNote}<span role="status">{backupNote}</span>{/if}</div>
+            <div class="what"><strong>Back up by itself</strong><span>The same file, made on a schedule and kept on this server. The oldest go as new ones come. When nothing changed since the last one, no new one is made, so they take little room.</span>{#if backupFailed}<span role="status" class="bad">The last backup could not be made, {ago(backupFailed.at)}: {backupFailed.error}{pref('backup.hours', 0) ? ' It is tried again by itself.' : ''}</span>{/if}{#if backupNote}<span role="status">{backupNote}</span>{/if}</div>
             <div class="how">
               <select class="btn" aria-label="How often to back up" value={String(pref('backup.hours', 0))} onchange={(e) => setPref('backup.hours', Number(e.currentTarget.value))}>
                 <option value="0">Never</option>

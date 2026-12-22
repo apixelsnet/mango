@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { get, message, send, type Queued, type UpdateItem, type Updates } from '../lib/api';
+  import { get, message, send, type Problem, type Queued, type UpdateItem, type Updates } from '../lib/api';
   import DownloadTag from '../lib/DownloadTag.svelte';
   import Icon from '../lib/Icon.svelte';
   import { keep, recall } from '../lib/keep';
   import Notice from '../lib/Notice.svelte';
+  import { dayOf, wrong } from '../lib/problems';
   import { left, moving, queueOf, waiting, type Waits } from '../lib/queue';
   import { ago, dayKey, dayLabel, every } from '../lib/util';
 
@@ -13,7 +14,8 @@
   let loading = $state(!kept);
   let error = $state<string | null>(null);
   let note = $state('');
-  let showErrors = $state(false);
+  // The sources whose titles that could not be checked are listed, by id.
+  let shown = $state<Record<string, boolean>>({});
   // The titles whose new chapters of a day are shown one by one, by `day:title`.
   let opened = $state<Record<string, boolean>>({});
 
@@ -106,6 +108,24 @@
     }
   }
 
+  /** Asks again about the titles that failed, of one source. */
+  async function again(problem: Problem) {
+    note = '';
+    try {
+      const status = await send<Updates['status']>('POST', `/updates/run?failed=${problem.sourceId}`);
+      if (data) data.status = status;
+    } catch (e) {
+      error = message(e);
+    }
+  }
+
+  function when(problem: Problem): string {
+    const since = problem.since === null ? '' : ` · since ${dayOf(problem.since)}`;
+    const wait = problem.retryAt === null ? null : Math.max(1, Math.ceil((problem.retryAt - Date.now() / 1000) / 60));
+    if (wait === null || running) return since;
+    return `${since} · next try ${wait < 90 ? `in ${wait} min` : `in ${Math.round(wait / 60)} h`}`;
+  }
+
   async function run() {
     note = '';
     try {
@@ -142,20 +162,42 @@
     </p>
   {/if}
 
-  {#if data?.errors.length}
-    <section class="panel problems">
-      <button class="btn" aria-expanded={showErrors} onclick={() => (showErrors = !showErrors)}>
-        {data.errors.length} {data.errors.length === 1 ? 'title' : 'titles'} could not be checked<Icon name={showErrors ? 'up' : 'down'} size={18} />
-      </button>
-      {#if showErrors}
-        <ul class="rows">
-          {#each data.errors as failure (failure.mangaId)}
-            <li>
-              <a class="main" href="#/title/{failure.mangaId}"><strong>{failure.title}</strong><span>{failure.error} · {ago(failure.at)}</span></a>
-            </li>
-          {/each}
-        </ul>
-      {/if}
+  {#if data?.problems?.length}
+    <section class="panel problems" aria-labelledby="problems">
+      <h2 class="display" id="problems">Could not be checked</h2>
+      <ul class="rows">
+        {#each data.problems as problem (problem.sourceId)}
+          {@const name = problem.sourceName ?? 'A source that is not installed'}
+          {@const many = problem.titles.length}
+          <li>
+            <span class="main">
+              <strong>{name}: {many} {many === 1 ? 'title' : 'titles'}</strong>
+              <span>{wrong(problem)}{when(problem)}</span>
+            </span>
+            <span class="tools">
+              {#if problem.since === null}
+                <a class="btn" href="#/extensions{problem.sourceName ? `?q=${encodeURIComponent(problem.sourceName)}` : ''}"><Icon name="puzzle" size={18} />Find the extension</a>
+              {:else}
+                <button class="btn" disabled={running} aria-label="Try {name} again" onclick={() => again(problem)}><Icon name="refresh" size={18} />Try again</button>
+                {#if problem.updateAvailable}
+                  <a class="btn" href="#/extensions"><Icon name="puzzle" size={18} />Update the extension</a>
+                {/if}
+              {/if}
+              <a class="btn" href="#/migrate/many?ids={problem.titles.map((title) => title.mangaId).join(',')}"><Icon name="arrow" size={18} />Move {many === 1 ? 'it' : `${many} titles`}</a>
+              <button class="btn icon" aria-label={shown[problem.sourceId] ? `Hide the titles of ${name}` : `Show the titles of ${name}`} aria-expanded={!!shown[problem.sourceId]} onclick={() => (shown[problem.sourceId] = !shown[problem.sourceId])}>
+                <Icon name={shown[problem.sourceId] ? 'up' : 'down'} />
+              </button>
+            </span>
+          </li>
+          {#if shown[problem.sourceId]}
+            {#each problem.titles as failure (failure.mangaId)}
+              <li class="under">
+                <a class="main" href="#/title/{failure.mangaId}"><strong>{failure.title}</strong><span>{failure.error}{failure.at ? ` · ${ago(failure.at)}` : ''}</span></a>
+              </li>
+            {/each}
+          {/if}
+        {/each}
+      </ul>
     </section>
   {/if}
 
@@ -237,8 +279,17 @@
     font-size: 20px;
   }
 
+  .problems h2 {
+    font-size: 18px;
+  }
+
+  .under {
+    margin-left: 18px;
+  }
+
   .problems {
     align-items: flex-start;
+    gap: 10px;
     padding: 12px;
     box-shadow: var(--sh-4);
   }
