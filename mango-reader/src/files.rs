@@ -66,7 +66,7 @@ pub async fn plan(db: &Db, images: &Images, downloads: &Path) -> Result<Vec<Titl
             let mut stmt = conn.prepare(
                 "SELECT m.id, m.title, m.author, m.artist, m.description, m.genre, m.status, m.thumbnail_url, s.name, c.download_path
                  FROM chapters c JOIN manga m ON m.id = c.manga_id LEFT JOIN sources s ON s.id = m.source_id
-                 WHERE c.download_path IS NOT NULL ORDER BY m.title COLLATE NOCASE, m.id, c.source_order DESC",
+                 WHERE c.download_path IS NOT NULL AND m.barred = 0 ORDER BY m.title COLLATE NOCASE, m.id, c.source_order DESC",
             )?;
             let rows = stmt
                 .query_map([], |r| Ok((r.get(0)?, r.get(1)?, [r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?], r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?)))?

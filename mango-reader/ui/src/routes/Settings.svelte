@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AccountLimits from '../lib/AccountLimits.svelte';
   import { get, message, send, type Backup, type Category, type Orphan, type ReadFiles, type Tracker } from '../lib/api';
   import { COVERS, detectDevice, DEVICES, display, MENUS, PAGES, setDisplay, SIZES, thisDevice, type Device } from '../lib/display.svelte';
   import Icon, { type IconName } from '../lib/Icon.svelte';
@@ -446,6 +447,8 @@
   let rekeyed = $state<number | null>(null);
   let rekey = $state('');
   let leaving = $state<number | null>(null);
+  /** The account whose limits are open. */
+  let limiting = $state<number | null>(null);
 
   async function withUsers(work: () => Promise<unknown>) {
     usersError = null;
@@ -1502,8 +1505,12 @@
             </div>
           {/if}
           <div class="set">
-            <div class="what"><strong>Extensions and repositories</strong><span>Install, update and remove the extensions that fetch titles.</span></div>
-            <div class="how"><a class="btn" href="#/extensions"><Icon name="puzzle" size={18} />Open extensions</a></div>
+            {#if session.limited}
+              <div class="what"><strong>Extensions and repositories</strong><span>An admin of this Mango looks after these for your account.</span></div>
+            {:else}
+              <div class="what"><strong>Extensions and repositories</strong><span>Install, update and remove the extensions that fetch titles.</span></div>
+              <div class="how"><a class="btn" href="#/extensions"><Icon name="puzzle" size={18} />Open extensions</a></div>
+            {/if}
           </div>
         </section>
 
@@ -2130,6 +2137,9 @@
                         <!-- For a holder who lost both the phone and the recovery codes. -->
                         <button class="btn" onclick={() => withUsers(() => send('PUT', `/users/${user.id}`, { twoStep: false }))}>Turn off 2FA</button>
                       {/if}
+                      {#if !user.admin}
+                        <button class="btn" aria-expanded={limiting === user.id} onclick={() => (limiting = limiting === user.id ? null : user.id)}>Limits</button>
+                      {/if}
                       {#if user.id !== 1}
                         <button class="btn" onclick={() => withUsers(() => send('PUT', `/users/${user.id}`, { admin: !user.admin }))}>
                           {user.admin ? 'Make reader' : 'Make admin'}
@@ -2141,6 +2151,7 @@
                     </div>
                   {/if}
                 </div>
+                {#if limiting === user.id && !user.admin}<AccountLimits id={user.id} name={user.name} close={() => (limiting = null)} />{/if}
               {/each}
               <form class="set" onsubmit={addUser}>
                 <label class="field grow">

@@ -313,7 +313,12 @@ impl Importer {
                 let mut status = shared.lock().unwrap_or_else(|e| e.into_inner());
                 (status.done, status.total) = (done, total);
             };
-            let outcome = db.second().and_then(|mut conn| run(&mut conn, &file, &progress));
+            let outcome = db.second().and_then(|mut conn| {
+                let outcome = run(&mut conn, &file, &progress);
+                // What a limited account may not see comes in barred, also when the import broke off.
+                crate::limits::settle(&mut conn)?;
+                outcome
+            });
             let mut status = shared.lock().unwrap_or_else(|e| e.into_inner());
             status.running = false;
             match outcome {

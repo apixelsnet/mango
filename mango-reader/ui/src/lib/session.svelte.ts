@@ -5,7 +5,7 @@ import { forgetAll, noteWho } from './offline';
 import { dropAll } from './unsent';
 import { turnOff } from './push';
 
-type Status = { login: boolean; setup: boolean; setupCode: boolean; signup: boolean; signedIn: boolean; named: boolean; name: string | null; id?: number; admin: boolean; account?: string };
+type Status = { login: boolean; setup: boolean; setupCode: boolean; signup: boolean; signedIn: boolean; named: boolean; name: string | null; id?: number; admin: boolean; limited?: boolean; account?: string };
 
 export const session = $state({
   /** False until Mango has said who we are. */
@@ -28,6 +28,8 @@ export const session = $state({
   id: null as number | null,
   /** Whether that account may change what all accounts share: the accounts themselves, and the solver. */
   admin: false,
+  /** An admin set limits on this account, and looks after its extensions. */
+  limited: false,
   /** Where this reader's account is kept, when whoever runs this Mango keeps one: their plan, billing and the like. */
   account: null as string | null,
 });

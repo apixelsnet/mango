@@ -36,6 +36,8 @@ A test in `api.rs` checks that every route the server answers is listed here.
 | `POST /api/users` | Adds an account: `{name, password, admin}` (admin) |
 | `PUT /api/users/{id}` | Changes an account (admin) |
 | `DELETE /api/users/{id}` | Removes an account with its library (admin) |
+| `GET /api/users/{id}/limits` | What is kept from an account, and the sources to pick from (admin) |
+| `PUT /api/users/{id}/limits` | Sets it: `{content, sources}`, `content` being `everything`, `mixed` or `safe`, `sources` a list of ids or null for any (admin) |
 | `GET /api/invites` | Invitations (admin) |
 | `POST /api/invites` | Makes an invitation; the answer carries its code, this once (admin) |
 | `DELETE /api/invites/{id}` | Withdraws one (admin) |

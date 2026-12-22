@@ -16,6 +16,7 @@ use crate::{
     host::Host,
     images::{CacheBudget, Images},
     import::Importer,
+    limits::{self, Given, Held, Limits},
     local::Local,
     notify::Notifier,
     offsite::Offsite,
@@ -151,6 +152,7 @@ impl Spaces {
             downloads,
             updates,
             local_dir: shared.local.root().display().to_string(),
+            limits: Held::load(&db)?,
             db: db.clone(),
         };
         self.fleet.join(id, db);
@@ -168,6 +170,68 @@ impl Spaces {
         let open = self.open.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let space = open.get(&who.id).ok_or_else(|| AppError::internal("this account has no library"))?;
         Ok(AppState { me: who, ..space.app.clone() })
+    }
+
+    /// The limits an admin set on an account, and the extensions to pick from: those of the
+    /// admins, and its own.
+    pub async fn limits(&self, id: i64) -> Result<(Limits, Vec<Given>)> {
+        let mine = self.library(id)?;
+        let mut offered = self.offered().await?;
+        for ext in mine.db.call(|conn| limits::extensions(conn)).await? {
+            if !offered.iter().any(|other| other.pkg == ext.pkg) {
+                offered.push(ext);
+            }
+        }
+        offered.sort_by_key(|ext| ext.name.to_lowercase());
+        Ok((mine.limits.get(), offered))
+    }
+
+    /// Sets an account's limits, and gives it what they leave of the admins' extensions.
+    pub async fn limit(&self, id: i64, limits: Limits) -> Result<()> {
+        let mine = self.library(id)?;
+        mine.limits.set(&mine.db, limits).await?;
+        self.give(&mine).await
+    }
+
+    /// Brings every limited account up to date with the admins' extensions. Call it after they change.
+    pub async fn follow_extensions(&self) {
+        for id in self.auth.ids() {
+            let Ok(space) = self.library(id) else { continue };
+            if !space.limits.get().any() {
+                continue;
+            }
+            if let Err(e) = self.give(&space).await {
+                tracing::warn!("account {id} could not follow the admins' extensions: {e}");
+            }
+        }
+    }
+
+    async fn give(&self, to: &AppState) -> Result<()> {
+        let offered = self.offered().await?;
+        to.db
+            .call(move |conn| {
+                limits::give(conn, &offered)?;
+                limits::settle(conn)
+            })
+            .await
+    }
+
+    /// The extensions of every admin, each once.
+    async fn offered(&self) -> Result<Vec<Given>> {
+        let mut offered: Vec<Given> = Vec::new();
+        for admin in self.auth.list().into_iter().filter(|account| account.admin) {
+            for ext in self.library(admin.id)?.db.call(|conn| limits::extensions(conn)).await? {
+                if !offered.iter().any(|other| other.pkg == ext.pkg) {
+                    offered.push(ext);
+                }
+            }
+        }
+        Ok(offered)
+    }
+
+    fn library(&self, id: i64) -> Result<AppState> {
+        let open = self.open.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        open.get(&id).map(|space| space.app.clone()).ok_or_else(|| AppError::not_found("No such account"))
     }
 
     /// Stops an account's background work and deletes its library. Not for the owner's.

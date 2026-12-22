@@ -723,7 +723,7 @@ pub(crate) fn head_of(conn: &Connection, id: i64) -> Result<i64> {
 
 /// A title, then the titles merged into it in the order they came.
 pub(crate) fn members(conn: &Connection, head: i64) -> Result<Vec<i64>> {
-    let mut stmt = conn.prepare_cached("SELECT id FROM manga WHERE merged_into = ?1 ORDER BY merged_at, id")?;
+    let mut stmt = conn.prepare_cached("SELECT id FROM manga WHERE merged_into = ?1 AND barred = 0 ORDER BY merged_at, id")?;
     let mut ids = vec![head];
     for id in stmt.query_map([head], |r| r.get(0))? {
         ids.push(id?);
@@ -1459,7 +1459,7 @@ pub(crate) fn prune(conn: &mut Connection, now: i64) -> Result<usize> {
     let gone = conn.execute(
         "DELETE FROM manga WHERE in_library = 0 AND COALESCE(seen_at, details_at, chapters_at, 0) < ?1
              AND locked IS NULL AND reader_mode IS NULL AND reader_fit IS NULL AND reader_prefs IS NULL AND scanlators IS NULL
-             AND auto_download = 0 AND merged_into IS NULL AND note IS NULL AND rating IS NULL
+             AND auto_download = 0 AND merged_into IS NULL AND barred = 0 AND note IS NULL AND rating IS NULL
              AND NOT EXISTS (SELECT 1 FROM manga other WHERE other.merged_into = manga.id)
              AND NOT EXISTS (SELECT 1 FROM chapters c WHERE c.manga_id = manga.id
                  AND (c.read OR c.last_page_read > 0 OR c.bookmark OR c.download_path IS NOT NULL

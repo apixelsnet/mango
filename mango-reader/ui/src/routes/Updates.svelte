@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { session } from '../lib/session.svelte';
   import { get, message, send, type Problem, type Queued, type UpdateItem, type Updates } from '../lib/api';
   import DownloadTag from '../lib/DownloadTag.svelte';
   import Icon from '../lib/Icon.svelte';
@@ -175,11 +176,13 @@
               <span>{wrong(problem)}{when(problem)}</span>
             </span>
             <span class="tools">
-              {#if problem.since === null}
+              {#if problem.since === null && session.limited}
+                <!-- Nothing to do here: an admin looks after this account's extensions. -->
+              {:else if problem.since === null}
                 <a class="btn" href="#/extensions{problem.sourceName ? `?q=${encodeURIComponent(problem.sourceName)}` : ''}"><Icon name="puzzle" size={18} />Find the extension</a>
               {:else}
                 <button class="btn" disabled={running} aria-label="Try {name} again" onclick={() => again(problem)}><Icon name="refresh" size={18} />Try again</button>
-                {#if problem.updateAvailable}
+                {#if problem.updateAvailable && !session.limited}
                   <a class="btn" href="#/extensions"><Icon name="puzzle" size={18} />Update the extension</a>
                 {/if}
               {/if}

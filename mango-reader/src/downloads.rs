@@ -279,8 +279,9 @@ impl Downloads {
         let chapters = self
             .db
             .call(|conn| {
-                let mut stmt =
-                    conn.prepare(&format!("SELECT c.id FROM chapters c JOIN manga m ON m.id = c.manga_id WHERE c.download_path IS NOT NULL AND NOT {FOLLOWED}"))?;
+                let mut stmt = conn.prepare(&format!(
+                    "SELECT c.id FROM chapters c JOIN manga m ON m.id = c.manga_id WHERE c.download_path IS NOT NULL AND m.barred = 0 AND NOT {FOLLOWED}"
+                ))?;
                 let ids = stmt.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<i64>>>()?;
                 Ok(ids)
             })
@@ -643,7 +644,7 @@ fn unread_of(conn: &Connection, titles: &[i64]) -> Result<Vec<i64>> {
 fn orphaned(conn: &Connection) -> Result<Vec<(i64, String, Option<String>, Vec<String>)>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT m.id, m.title, s.name, c.download_path FROM chapters c JOIN manga m ON m.id = c.manga_id LEFT JOIN sources s ON s.id = m.source_id
-         WHERE c.download_path IS NOT NULL AND NOT {FOLLOWED} ORDER BY m.title COLLATE NOCASE, m.id"
+         WHERE c.download_path IS NOT NULL AND m.barred = 0 AND NOT {FOLLOWED} ORDER BY m.title COLLATE NOCASE, m.id"
     ))?;
     let mut found: Vec<(i64, String, Option<String>, Vec<String>)> = Vec::new();
     let mut rows = stmt.query([])?;
