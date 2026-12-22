@@ -37,6 +37,7 @@
     type Prefs,
   } from '../lib/reader';
   import { pref, prefs, setPref } from '../lib/prefs.svelte';
+  import { chapterRange } from '../lib/util';
   import { go, rename, route, up } from '../lib/router.svelte';
   import Zones from '../lib/Zones.svelte';
 
@@ -515,11 +516,38 @@
     else go(`/read/${chapter}`, true);
   }
 
+  /** The chapter whose reader was told that some are missing after it. */
+  let warned = $state(0);
+  /** The same title on other sources, picked to be read along with this one. */
+  const elsewhere = $derived(info ? `#/search?q=${encodeURIComponent(info.title)}&merge=${info.mangaId}` : '');
+
+  /**
+   * On a chapter's last page, tells once of the chapters missing after it, and gives whether that
+   * holds the turn back. The next chapter may be in the run already, so this comes before any
+   * turn. A strip says it between its chapters instead.
+   */
+  function stopsAtGap(): boolean {
+    if (!paged || !info?.skipped || reached !== start + count - 1) return false;
+    if (warned === info.chapter.id) {
+      overlay = false;
+      return false;
+    }
+    warned = info.chapter.id;
+    if (auto) {
+      say(`${chapterRange(info.skipped)} missing`);
+      return false;
+    }
+    note = `${chapterRange(info.skipped)} missing here. Turn once more to go on.`;
+    overlay = true;
+    return true;
+  }
+
   function next() {
     if (splitting(index) && half === 0) {
       half = 1;
       stage?.scrollTo({ top: 0, left: 0 });
-    } else if (reached < total - 1) show(reached + 1);
+    } else if (stopsAtGap()) return;
+    else if (reached < total - 1) show(reached + 1);
     else if (info?.next) reach(info.next);
     else {
       note = 'That was the last chapter.';
@@ -1412,9 +1440,11 @@
     >
       <div class="run" bind:this={run}>
         {#each chain as each, k (each.id)}
-        {#if k > 0 && p.breaks}
+        {@const skipped = k > 0 ? chain[k - 1].info.skipped : null}
+        {#if k > 0 && (p.breaks || skipped)}
           <div class="break" role="separator" aria-label="{chain[k - 1].info.chapter.name} ends, {each.info.chapter.name} begins">
             <span>Finished <strong>{chain[k - 1].info.chapter.name}</strong></span>
+            {#if skipped}<span class="lacks">{chapterRange(skipped)} missing · <a class="link" href={elsewhere}>Find elsewhere</a></span>{/if}
             <span>Next <strong>{each.info.chapter.name}</strong></span>
           </div>
         {/if}
@@ -1466,6 +1496,7 @@
               <button class="btn" onclick={() => turnTo(beyond)}>Open it on its own<Icon name="arrow" size={16} stroke={3} /></button>
             {/if}
           {:else}
+            {#if info?.skipped}<span class="lacks">{chapterRange(info.skipped)} missing · <a class="link" href={elsewhere}>Find elsewhere</a></span>{/if}
             {#if stalled}<span class="why">The next chapter did not load: {stalled}</span>{/if}
             <div class="tools">
               {#if stalled}
@@ -1540,7 +1571,9 @@
       <button class="btn icon" aria-label="Hide the controls" onclick={() => (overlay = false)}><Icon name="close" /></button>
     </div>
     <div class="bar bottom">
-      {#if note}<p role="status">{note}</p>{/if}
+      {#if note}
+        <p role="status">{note}{#if info.skipped && warned === info.chapter.id}{' '}<a class="link" href={elsewhere}>Find elsewhere</a>{/if}</p>
+      {/if}
       <div class="line">
         <button class="btn icon" aria-label="Previous chapter" disabled={!info.prev} onclick={() => jump(info?.prev)}>
           <Icon name="first" />
@@ -1943,6 +1976,16 @@
 
   .break strong {
     font-size: 1.05rem;
+  }
+
+  .lacks {
+    font-weight: 700;
+  }
+
+  .lacks .link,
+  .bar .link {
+    color: inherit;
+    text-decoration: underline;
   }
 
   .sideways .break {

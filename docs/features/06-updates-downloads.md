@@ -181,3 +181,13 @@ Failures used to be a list of titles with an error each, and some were not seen 
 - **Word of problems** (`notify.problems`, off by default): the notification address and the devices with notifications on are told when a source has failed for 3 days, a backup could not be made or copied off the server, or downloads stopped because the disk is full. Once for each, until it is over. A webhook gets `{event: "problems", count, problems: [text]}`.
 
 Reproduced first: unit tests for the empty list and the failed backup failed on the code before. Checked by unit tests, `e2e/problems.spec.ts`, and on Linux against a real source whose site was made unreachable in the container: the panel, the round after 30 minutes, four downloads held after three failures, all of it clearing once the site was back, and an alert that came to a webhook once and not again ten minutes later.
+
+## Chapters missing and chapters removed (2026-12-23)
+
+Code: `gaps.rs`, `titles.rs`; migration 019; UI in `routes/Title.svelte` and `routes/Reader.svelte`.
+
+- **Missing.** A title's list shows a row where chapter numbers are passed over: "Chapters 41–43 missing", with Find elsewhere (search for the title on the other sources; the one picked is merged in, and its chapters fill the list) and Not missing, which puts the row away for good, with Undo and "Count again" under the list. In an order by date, or narrowed by a filter, the rows stand over the list instead.
+- **The reader** says so before it goes on over a gap: paged modes stop once at the last page, a strip says it between the two chapters. Auto-scroll goes on with a short word.
+- **When numbers mislead.** Only whole numbers count, whatever upload or season has them, so numbering that starts again each season names only what every season lacks. "Ch. 41-43" stands for three. A gap is not named when a chapter without a number stands in it, when more than a quarter of the chapters have none, or when it is longer than 50 and than the title's own list (numbers made of dates). Chapter 0 is never missed.
+- **Removed.** For a title in the library, a note says how many chapters its source stopped listing, which, and when, from what is remembered for 90 days in `chapters_left`. A chapter whose number is still listed, by another group or another merged source, does not count. OK puts the note away until more are removed.
+- Both come with `GET /api/manga/{id}` (`gaps`, `removed`), worked out from chapters it reads anyway; `GET /api/chapters/{id}` has `skipped`. No page makes another request.

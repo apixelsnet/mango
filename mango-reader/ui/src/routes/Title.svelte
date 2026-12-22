@@ -1,7 +1,7 @@
 <script lang="ts">
   import { offer, tell } from '../lib/undoing.svelte';
   import { name } from '../lib/named.svelte';
-  import { get, message, send, type Category, type Chapter, type Namesake, type PageMark, type Queued, type Title } from '../lib/api';
+  import { get, message, send, type Category, type Chapter, type Gap, type Namesake, type PageMark, type Queued, type Title } from '../lib/api';
   import Cover from '../lib/Cover.svelte';
   import DownloadTag from '../lib/DownloadTag.svelte';
   import Icon from '../lib/Icon.svelte';
@@ -16,7 +16,7 @@
   import { left, moving, queueOf, waiting, type Waits } from '../lib/queue';
   import { back, go } from '../lib/router.svelte';
   import Tracking from '../lib/Tracking.svelte';
-  import { ago, chapterShort, copyText, every, langName, STATUS } from '../lib/util';
+  import { ago, chapterRange, chapterShort, copyText, runs, every, langName, STATUS } from '../lib/util';
   import { markdown } from '../lib/markdown';
 
   const WEEK = 7 * 86400;
@@ -120,6 +120,68 @@
     }
     return view.down ? list : list.reverse();
   });
+  // Where each gap in the numbers shows: over the chapter it stands before in the list, or at its
+  // end. One with no such place, in an order that is not by number, shows over the list.
+  const gaps = $derived.by(() => {
+    const open = (title?.gaps ?? []).filter((gap) => !gap.hidden);
+    const over: Record<number, Gap[]> = {};
+    const end: Gap[] = [];
+    if (filtering || view.sort === 'date') return { over, end, loose: open };
+    const left = new Set(open);
+    const take = (low: number, high: number) => {
+      const found = [...left].filter((gap) => gap.from > low && gap.to < high);
+      for (const gap of found) left.delete(gap);
+      return view.down ? found.reverse() : found;
+    };
+    const numbered = listed.filter((c) => c.number >= 0);
+    numbered.forEach((c, k) => {
+      if (!k) return;
+      const near = [Math.floor(numbered[k - 1].number), Math.floor(c.number)];
+      const found = take(Math.min(...near), Math.max(...near));
+      if (found.length) over[c.id] = found;
+    });
+    // Those under the lowest number go beyond the oldest chapter.
+    const oldest = view.down ? numbered[numbered.length - 1] : numbered[0];
+    if (oldest) {
+      const found = take(-1, Math.floor(oldest.number));
+      if (view.down) end.push(...found);
+      else if (found.length) over[oldest.id] = found;
+    }
+    return { over, end, loose: [...left] };
+  });
+  const putAway = $derived((title?.gaps ?? []).filter((gap) => gap.hidden));
+  /** The same title on other sources, picked to be read along with this one. */
+  const elsewhere = $derived(`#/search?q=${encodeURIComponent(title?.title ?? '')}&merge=${id}`);
+
+  function notMissing(gap: Gap) {
+    const mark = (hidden: boolean) => {
+      if (title) title.gaps = title.gaps.map((one) => (one.from === gap.from && one.to === gap.to ? { ...one, hidden } : one));
+    };
+    mark(true);
+    offer(`${chapterRange(gap)} not counted as missing.`, {
+      undo: () => mark(false),
+      commit: () => send('PUT', `/manga/${id}/gaps`, { from: gap.from, to: gap.to, hidden: true }),
+      failed: () => mark(false),
+    });
+  }
+
+  async function missingAgain() {
+    try {
+      for (const { from, to } of putAway) await send('PUT', `/manga/${id}/gaps`, { from, to, hidden: false });
+      if (title) title.gaps = title.gaps.map((gap) => ({ ...gap, hidden: false }));
+    } catch (e) {
+      tell(`That did not work: ${message(e)}`);
+    }
+  }
+
+  function seenRemoved() {
+    const was = title?.removed ?? null;
+    if (title) title.removed = null;
+    send('DELETE', `/manga/${id}/removed`).catch((e) => {
+      if (title) title.removed = was;
+      tell(`That did not work: ${message(e)}`);
+    });
+  }
   // Only what is shown is acted on: a chapter the filter hides drops out.
   const chosen = $derived(listed.filter((c) => picked[c.id]));
   const allKept = $derived(chosen.length > 0 && chosen.every((c) => c.bookmark));
@@ -593,6 +655,14 @@
   }
 </script>
 
+{#snippet missing(gap: Gap)}
+  <li class="gap">
+    <span class="main"><strong>{chapterRange(gap)} missing</strong><span>The source does not list {gap.from === gap.to ? 'it' : 'them'}</span></span>
+    <a class="btn" href={elsewhere}><Icon name="search" size={18} />Find elsewhere</a>
+    <button class="btn" aria-label="{chapterRange(gap)}: not missing" onclick={() => notMissing(gap)}>Not missing</button>
+  </li>
+{/snippet}
+
 <!-- A chapter's menu closes when anything else is pressed. -->
 <svelte:window
   onclick={(e) => opened !== null && !(e.target as Element).closest?.('.own') && (opened = null)}
@@ -659,6 +729,17 @@
         <span class="tools">
           <button class="btn" onclick={refresh}><Icon name="refresh" size={18} />Try again</button>
           <a class="btn" href="#/search?q={encodeURIComponent(title.title)}&for={id}"><Icon name="arrow" size={18} />Move to another source</a>
+        </span>
+      </div>
+    {/if}
+
+    {#if title.removed && !refreshing}
+      <div class="panel warn" role="status">
+        <strong>The source removed {title.removed.count === 1 ? 'a chapter' : `${title.removed.count} chapters`}{title.removed.count === 1 ? '' : ', the last'} on {dayOf(title.removed.at)}</strong>
+        {#if title.removed.numbers.length}<span>Chapter{title.removed.numbers.length === 1 ? '' : 's'} {runs(title.removed.numbers)}. What you read of {title.removed.count === 1 ? 'it' : 'them'} is remembered for 90 days.</span>{/if}
+        <span class="tools">
+          <a class="btn" href={elsewhere}><Icon name="search" size={18} />Find elsewhere</a>
+          <button class="btn" onclick={seenRemoved}>OK</button>
         </span>
       </div>
     {/if}
@@ -887,9 +968,17 @@
         {#if inQueue.length || note}<p role="status"><strong>{inQueue.length ? queueLine : note}</strong> <a class="link" href="#/downloads">See downloads</a></p>{/if}
         {#if keeping}<p role="status"><strong>{keeping}</strong></p>{/if}
 
+        {#if gaps.loose.length && !picking}
+          <ul class="rows">
+            {#each gaps.loose as gap (gap.from)}{@render missing(gap)}{/each}
+          </ul>
+        {/if}
         <ul class="rows">
           {#each listed as chapter, at (chapter.id)}
             {@const fetch = queued[chapter.id]}
+            {#if !picking}
+              {#each gaps.over[chapter.id] ?? [] as gap (gap.from)}{@render missing(gap)}{/each}
+            {/if}
             {#if view.volumes && (at === 0 || listed[at - 1].volume !== chapter.volume)}
               <li class="volume" aria-hidden="true"><strong>{volumeName(chapter.volume)}</strong></li>
             {/if}
@@ -966,7 +1055,13 @@
               {/if}
             </li>
           {/each}
+          {#if !picking}
+            {#each gaps.end as gap (gap.from)}{@render missing(gap)}{/each}
+          {/if}
         </ul>
+        {#if putAway.length}
+          <p class="quiet">Not counted as missing: {runs(putAway.flatMap(({ from, to }) => Array.from({ length: to - from + 1 }, (_, k) => from + k)))}. <button class="link" onclick={missingAgain}>Count again</button></p>
+        {/if}
         {#if !refreshing && listed.length === 0}
           <Notice>{nothing}</Notice>
         {/if}
@@ -1369,6 +1464,20 @@
     inset: 0;
     opacity: 0;
     cursor: pointer;
+  }
+
+  .rows .gap {
+    flex-wrap: wrap;
+    border-bottom-style: dashed;
+  }
+
+  /* On a phone the buttons go under the words. */
+  .rows .gap .main {
+    flex-basis: 190px;
+  }
+
+  .quiet {
+    font-size: 0.85rem;
   }
 
   .rows .volume {

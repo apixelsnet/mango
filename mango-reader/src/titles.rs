@@ -6,6 +6,7 @@
 use crate::{
     db::{now, Db},
     error::{AppError, Result},
+    gaps::{self, Gap, Removed},
     host::{Call, Host},
     local::{self, Local},
     migrate::{key, Key},
@@ -130,7 +131,7 @@ pub struct Listing {
     pub has_next_page: bool,
 }
 
-#[derive(Serialize, Debug, Clone)]
+#[derive(Serialize, Debug, Clone, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ChapterView {
     pub id: i64,
@@ -239,6 +240,10 @@ pub struct TitleView {
     pub members: Vec<Member>,
     /// Why the last library update could not check it, when it could not.
     pub trouble: Option<Trouble>,
+    /// The chapter numbers its list passes over.
+    pub gaps: Vec<Gap>,
+    /// The chapters its sources stopped listing lately, for a title in the library.
+    pub removed: Option<Removed>,
     /// In the source's order: the first is usually the newest. With titles merged in, by number.
     pub chapters: Vec<ChapterView>,
 }
@@ -266,6 +271,8 @@ pub struct ReaderView {
     /// The chapter read before this one, and the one read after it.
     pub prev: Option<i64>,
     pub next: Option<i64>,
+    /// The chapters missing between this one and the next.
+    pub skipped: Option<Gap>,
     /// The chapters read after this one, in turn, as many as may be downloaded ahead.
     pub ahead: Vec<i64>,
     /// The scanlation group reading follows, empty for uploads that name none. The reader hands
@@ -490,6 +497,19 @@ impl Titles {
             Ok(conn.execute("UPDATE manga SET thumbnail_url = ?2, locked = ?3 WHERE id = ?1", params![id, format!("{CUSTOM_COVER}{mark}"), locked])?)
         })
         .await
+    }
+
+    /// Says that the chapters `from` to `to` are not missing, or takes that back.
+    pub async fn hide_gap(&self, id: i64, from: i64, to: i64, hidden: bool) -> Result<()> {
+        if from < 0 || to < from {
+            return Err(AppError::bad_request("Not a range of chapters"));
+        }
+        self.db.call(move |conn| gaps::hide(conn, head_of(conn, id)?, from, to, hidden)).await
+    }
+
+    /// Puts away the note of the chapters the source removed. Ones removed later are told of again.
+    pub async fn removed_seen(&self, id: i64) -> Result<()> {
+        self.change(move |conn| Ok(conn.execute("UPDATE manga SET removed_seen = ?2 WHERE id = ?1", params![id, now()])?)).await
     }
 
     /// The order a title's scanlation groups are wanted in, whether only the preferred upload
@@ -1084,6 +1104,8 @@ pub(crate) fn read_title(conn: &Connection, id: i64) -> Result<TitleView> {
                     merged_into: r.get(23)?,
                     members: Vec::new(),
                     trouble: None,
+                    gaps: Vec::new(),
+                    removed: None,
                     chapters: Vec::new(),
                 })
             },
@@ -1105,6 +1127,10 @@ pub(crate) fn read_title(conn: &Connection, id: i64) -> Result<TitleView> {
     };
     title.trouble = problems::of_title(conn, id)?;
     title.chapters = listed_chapters(conn, id)?;
+    title.gaps = gaps::of_title(conn, id, &title.chapters)?;
+    if title.in_library {
+        title.removed = gaps::removed(conn, id, &title.members, &title.chapters)?;
+    }
     let days = title.chapters.iter().filter(|c| c.date_upload > 0).map(|c| c.date_upload / DAY_MS).collect();
     title.release_days = rhythm(days).map(|(every, _)| every);
     Ok(title)
@@ -1194,6 +1220,10 @@ fn read_reader(conn: &Connection, chapter: i64, group: Option<String>) -> Result
     // filled in for it, else the open chapter's own.
     let group = group.filter(|wanted| listed.iter().any(|c| group_of(c) == wanted)).unwrap_or_else(|| group_of(&view).to_owned());
     let (next, prev) = (follow(&listed, &view, &group, only, &order, true), follow(&listed, &view, &group, only, &order, false));
+    let skipped = match next.and_then(|id| listed.iter().find(|c| c.id == id)) {
+        Some(after) => gaps::between(&gaps::of_title(conn, manga_id, &listed)?, view.number, after.number),
+        None => None,
+    };
     // The chapters reading goes on to, in turn, for downloading ahead: the group's, as the
     // reader will open them, not every upload listed after this one.
     let mut ahead = Vec::new();
@@ -1205,7 +1235,7 @@ fn read_reader(conn: &Connection, chapter: i64, group: Option<String>) -> Result
     // The list shows the uploads the title prefers, and the one open.
     let chapters: Vec<ChapterName> = listed.into_iter().filter(|c| !c.duplicate || c.id == chapter).map(|c| ChapterName { id: c.id, name: c.name }).collect();
     let marks = page_marks(conn, &format!("p.chapter_id = {chapter}"))?;
-    Ok(ReaderView { chapter: view, manga_id, title, kind, reader_mode, reader_fit, reader_prefs, in_library, prev, next, ahead, group, chapters, marks })
+    Ok(ReaderView { chapter: view, manga_id, title, kind, reader_mode, reader_fit, reader_prefs, in_library, prev, next, skipped, ahead, group, chapters, marks })
 }
 
 /// The most chapters downloaded ahead of the one open.
@@ -1431,7 +1461,7 @@ const LEFT_KEPT_FOR: i64 = 90 * 24 * 3600;
 
 /// A chapter's place among the chapters a source stopped listing: its number to the
 /// hundredth or, with none, its name; and its scanlation group.
-fn left_key(number: f64, name: &str, scanlator: Option<&str>) -> (String, String) {
+pub(crate) fn left_key(number: f64, name: &str, scanlator: Option<&str>) -> (String, String) {
     let at = match crate::migrate::key(number, name) {
         crate::migrate::Key::Number(n) => format!("n{n}"),
         crate::migrate::Key::Name(name) => format!("s{name}"),
@@ -1867,6 +1897,45 @@ mod tests {
         apply_update(&mut conn, id, &manga("/a", "Alpha"), &more, false, true).unwrap();
         let left: i64 = conn.query_row("SELECT COUNT(*) FROM chapters_left", [], |r| r.get(0)).unwrap();
         assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn chapters_missing_and_removed_are_told_of() {
+        let mut conn = database();
+        let id = save_listing(&mut conn, 7, &[manga("/a", "Alpha")]).unwrap()[0].id;
+        conn.execute("UPDATE manga SET in_library = 1 WHERE id = ?1", [id]).unwrap();
+        let all: Vec<WireChapter> = (1..=6).rev().map(|n| chapter(&format!("/{n}"), &format!("Chapter {n}"), 0)).collect();
+        apply_update(&mut conn, id, &manga("/a", "Alpha"), &all, false, true).unwrap();
+        let title = read_title(&conn, id).unwrap();
+        assert!(title.gaps.is_empty() && title.removed.is_none());
+
+        // The source takes 3 and 4 down.
+        let fewer: Vec<WireChapter> = all.iter().filter(|c| c.url != "/3" && c.url != "/4").cloned().collect();
+        apply_update(&mut conn, id, &manga("/a", "Alpha"), &fewer, false, true).unwrap();
+        let title = read_title(&conn, id).unwrap();
+        assert_eq!(title.gaps, [Gap { from: 3, to: 4, hidden: false }]);
+        let removed = title.removed.unwrap();
+        assert_eq!((removed.count, removed.numbers), (2, vec![3.0, 4.0]));
+        let two = title.chapters.iter().find(|c| c.number == 2.0).unwrap().id;
+        assert_eq!(read_reader(&conn, two, None).unwrap().skipped, Some(Gap { from: 3, to: 4, hidden: false }), "the reader says so before going on");
+        let one = title.chapters.iter().find(|c| c.number == 1.0).unwrap().id;
+        assert_eq!(read_reader(&conn, one, None).unwrap().skipped, None);
+
+        // Said not to be missing, and the note put away.
+        gaps::hide(&conn, id, 3, 4, true).unwrap();
+        conn.execute("UPDATE manga SET removed_seen = ?2 WHERE id = ?1", params![id, now()]).unwrap();
+        let title = read_title(&conn, id).unwrap();
+        assert!(title.gaps[0].hidden && title.removed.is_none());
+        assert_eq!(read_reader(&conn, two, None).unwrap().skipped, None);
+        gaps::hide(&conn, id, 3, 4, false).unwrap();
+        conn.execute("UPDATE manga SET removed_seen = 0", []).unwrap();
+
+        // Another source with those chapters is merged in: nothing is missing any more.
+        let other = save_listing(&mut conn, 8, &[manga("/b", "Alpha")]).unwrap()[0].id;
+        apply_update(&mut conn, other, &manga("/b", "Alpha"), &all, false, true).unwrap();
+        merge(&mut conn, id, other).unwrap();
+        let title = read_title(&conn, id).unwrap();
+        assert!(title.gaps.is_empty() && title.removed.is_none());
     }
 
     #[test]
