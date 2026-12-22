@@ -392,7 +392,7 @@ export type Track = {
 export type TrackingView = { trackers: Tracker[]; tracks: Track[] };
 
 /** A title as a tracker's search lists it. */
-export type TrackerMatch = { mediaId: number; title: string; summary: string; kind: string; year: number | null; totalChapters: number; url: string };
+export type TrackerMatch = { mediaId: number; title: string; /** What else the tracker calls it. */ names: string[]; summary: string; kind: string; year: number | null; totalChapters: number; url: string };
 
 export type Source = {
   id: string;

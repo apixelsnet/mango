@@ -1,7 +1,7 @@
 //! MangaUpdates: its v1 API. Signing in trades a name and password for a session token.
 //! What other trackers call a status is here one of the account's five lists.
 
-use super::{ask, call, judge, label, plain, sign_in, text, tracker_error, year, Account, Entry, Found, Kind, Track};
+use super::{ask, call, judge, label, names, plain, sign_in, text, tracker_error, year, Account, Entry, Found, Kind, Track};
 use crate::error::Result;
 use reqwest::{Client, StatusCode};
 use serde_json::json;
@@ -25,6 +25,8 @@ pub(super) async fn search(http: &Client, query: &str) -> Result<Vec<Found>> {
         Some(Found {
             media_id: record["series_id"].as_i64()?,
             title: text(&record["title"]),
+            // The name the search hit, when it is not the main one.
+            names: names(&record["title"], &[&item["hit_title"]]),
             summary: plain(&record["description"]),
             kind: label(&record["type"]),
             year: year(&record["year"]),

@@ -1,6 +1,6 @@
 //! Kitsu: a JSON:API. Signing in trades the account's e-mail and password for tokens.
 
-use super::{call, label, plain, renewal, sign_in, text, tracker_error, whole, year, Account, Entry, Found, Kind, Track};
+use super::{call, label, names, plain, renewal, sign_in, text, tracker_error, whole, year, Account, Entry, Found, Kind, Track};
 use crate::{db::now, error::Result};
 use reqwest::{
     header::{ACCEPT, CONTENT_TYPE},
@@ -56,7 +56,8 @@ pub(super) async fn renew(http: &Client, old: &Account) -> Result<Account> {
 
 /// Open to everyone.
 pub(super) async fn search(http: &Client, query: &str) -> Result<Vec<Found>> {
-    let params = [("filter[text]", query), ("page[limit]", "20"), ("fields[manga]", "canonicalTitle,chapterCount,synopsis,subtype,startDate,slug")];
+    let params =
+        [("filter[text]", query), ("page[limit]", "20"), ("fields[manga]", "canonicalTitle,titles,abbreviatedTitles,chapterCount,synopsis,subtype,startDate,slug")];
     let body = call(Kind::Kitsu, http.get(format!("{base}/manga", base = super::at(API))).header(ACCEPT, JSON_API).query(&params)).await?;
     let found = body["data"].as_array().into_iter().flatten().filter_map(|item| {
         let (media_id, about) = (whole(&item["id"]), &item["attributes"]);
@@ -64,6 +65,7 @@ pub(super) async fn search(http: &Client, query: &str) -> Result<Vec<Found>> {
         (media_id > 0).then(|| Found {
             media_id,
             title: text(&about["canonicalTitle"]),
+            names: names(&about["canonicalTitle"], &[&about["titles"], &about["abbreviatedTitles"]]),
             summary: plain(&about["synopsis"]),
             kind: label(&about["subtype"]),
             year: year(&about["startDate"]),

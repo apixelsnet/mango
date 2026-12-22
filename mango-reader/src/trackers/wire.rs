@@ -63,7 +63,7 @@ async fn every_tracker_client_speaks_its_trackers_tongue() {
         let data = if text.contains("Viewer") {
             json!({ "Viewer": { "id": 7, "name": "Ann" } })
         } else if text.contains("Page(perPage") {
-            json!({ "Page": { "media": [{ "id": 31, "title": { "userPreferred": "Alpha" }, "format": "ONE_SHOT", "chapters": 12, "description": "<b>Bold</b> start", "startDate": { "year": 2019 } }] } })
+            json!({ "Page": { "media": [{ "id": 31, "title": { "userPreferred": "Alpha", "romaji": "Alpha", "english": "The First", "native": null }, "synonyms": ["First", "The First"], "format": "ONE_SHOT", "chapters": 12, "description": "<b>Bold</b> start", "startDate": { "year": 2019 } }] } })
         } else if text.contains("mediaList") {
             json!({ "Page": { "mediaList": [{ "id": 3, "status": "PAUSED", "progress": 12, "score": 80, "media": { "chapters": 50 } }] } })
         } else if query["variables"]["progress"] == json!(-1) {
@@ -84,6 +84,7 @@ async fn every_tracker_client_speaks_its_trackers_tongue() {
     let found = anilist::search(&http, "alpha").await.unwrap();
     assert_eq!((found[0].media_id, found[0].kind.as_str(), found[0].year, found[0].total_chapters), (31, "one shot", Some(2019), 12));
     assert_eq!(found[0].summary, "Bold start", "tags out of the summary");
+    assert_eq!(found[0].names, ["The First", "First"], "its other names, each once");
     assert_eq!(last(&seen).auth, "", "searching takes no token");
     let entry = anilist::find(&http, &account, 31).await.unwrap().unwrap();
     assert_eq!((entry.library_id, entry.status, entry.last_chapter_read, entry.score, entry.total_chapters), (3, 3, 12.0, 80.0, 50));
@@ -99,7 +100,7 @@ async fn every_tracker_client_speaks_its_trackers_tongue() {
         ("GET", "/api/edge/users") => (StatusCode::OK, json!({ "data": [{ "id": "5", "attributes": { "name": "Kit" } }] })),
         ("GET", "/api/edge/manga") => (
             StatusCode::OK,
-            json!({ "data": [{ "id": "12", "attributes": { "canonicalTitle": "Beta", "chapterCount": 30, "synopsis": "S", "subtype": "manga", "startDate": "2001-02-03", "slug": "beta" } }] }),
+            json!({ "data": [{ "id": "12", "attributes": { "canonicalTitle": "Beta", "titles": { "en": "Second", "en_jp": "Beta" }, "abbreviatedTitles": null, "chapterCount": 30, "synopsis": "S", "subtype": "manga", "startDate": "2001-02-03", "slug": "beta" } }] }),
         ),
         ("GET", "/api/edge/library-entries") => (
             StatusCode::OK,
@@ -115,6 +116,7 @@ async fn every_tracker_client_speaks_its_trackers_tongue() {
     let token_call = seen.lock().unwrap()[0].clone();
     assert!(token_call.body.contains("grant_type=password") && token_call.body.contains("username=kit%40example.org"), "{}", token_call.body);
     let found = kitsu::search(&http, "beta").await.unwrap();
+    assert_eq!(found[0].names, ["Second"]);
     assert_eq!((found[0].media_id, found[0].year, found[0].url.as_str()), (12, Some(2001), "https://kitsu.app/manga/beta"));
     let entry = kitsu::find(&http, &account, 12).await.unwrap().unwrap();
     assert_eq!(
@@ -168,7 +170,7 @@ async fn every_tracker_client_speaks_its_trackers_tongue() {
         ("PUT", "/v1/account/login") => (StatusCode::OK, json!({ "context": { "session_token": "s1", "uid": 3 } })),
         ("POST", "/v1/series/search") => (
             StatusCode::OK,
-            json!({ "results": [{ "record": { "series_id": 555, "title": "Delta", "url": "https://www.mangaupdates.com/series/x", "type": "Manhua", "year": "2010", "description": "D" } }] }),
+            json!({ "results": [{ "hit_title": "Fourth", "record": { "series_id": 555, "title": "Delta", "url": "https://www.mangaupdates.com/series/x", "type": "Manhua", "year": "2010", "description": "D" } }] }),
         ),
         ("PUT", _) | ("POST", _) | ("DELETE", _) => (StatusCode::OK, json!({})),
         ("GET", "/v1/lists/series/555") => (StatusCode::OK, json!({ "list_id": 1, "status": { "chapter": 5 } })),
@@ -179,6 +181,7 @@ async fn every_tracker_client_speaks_its_trackers_tongue() {
     let account = mangaupdates::login(&http, "reader", "pw").await.unwrap();
     assert_eq!((account.token.as_str(), account.user_id.as_str(), account.user_name.as_str()), ("s1", "3", "reader"));
     let found = mangaupdates::search(&http, "delta").await.unwrap();
+    assert_eq!(found[0].names, ["Fourth"]);
     assert_eq!((found[0].media_id, found[0].kind.as_str(), found[0].year), (555, "manhua", Some(2010)));
     let entry = mangaupdates::find(&http, &account, 555).await.unwrap().unwrap();
     assert_eq!((entry.library_id, entry.status, entry.last_chapter_read, entry.score), (555, 1, 5.0, 8.5));

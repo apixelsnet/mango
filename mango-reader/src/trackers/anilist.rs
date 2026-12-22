@@ -1,7 +1,7 @@
 //! AniList: one GraphQL address. Signing in is a token the owner gets there and pastes in,
 //! since AniList only sends tokens to addresses registered with it.
 
-use super::{ask, judge, label, plain, said, sign_in, signed_out, text, tracker_error, year, Account, Entry, Found, Kind, Track};
+use super::{ask, judge, label, names, plain, said, sign_in, signed_out, text, tracker_error, year, Account, Entry, Found, Kind, Track};
 use crate::error::{AppError, Result};
 use reqwest::Client;
 use serde_json::{json, Value};
@@ -10,7 +10,7 @@ const API: &str = "https://graphql.anilist.co";
 const STATUSES: [(i32, &str); 6] = [(1, "CURRENT"), (2, "COMPLETED"), (3, "PAUSED"), (4, "DROPPED"), (5, "PLANNING"), (6, "REPEATING")];
 
 const SEARCH: &str = "query ($q: String) { Page(perPage: 20) { media(search: $q, type: MANGA, format_not_in: [NOVEL]) {
-    id title { userPreferred } format chapters description startDate { year } siteUrl } } }";
+    id title { userPreferred english romaji native } synonyms format chapters description startDate { year } siteUrl } } }";
 // Scores are asked for out of 100 whatever scale the account shows them in.
 const FIND: &str = "query ($user: Int, $media: Int) { Page { mediaList(userId: $user, mediaId: $media, type: MANGA) {
     id status progress score(format: POINT_100) media { chapters } } } }";
@@ -56,6 +56,7 @@ pub(super) async fn search(http: &Client, query: &str) -> Result<Vec<Found>> {
         Some(Found {
             media_id,
             title: text(&media["title"]["userPreferred"]),
+            names: names(&media["title"]["userPreferred"], &[&media["title"], &media["synonyms"]]),
             summary: plain(&media["description"]),
             kind: label(&media["format"]),
             year: year(&media["startDate"]["year"]),

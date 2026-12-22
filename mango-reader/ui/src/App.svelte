@@ -34,6 +34,7 @@
     import: lazy(() => import('./routes/Import.svelte')),
     migrate: lazy(() => import('./routes/Migrate.svelte')),
     migrateMany: lazy(() => import('./routes/MigrateMany.svelte')),
+    linkMany: lazy(() => import('./routes/LinkMany.svelte')),
     stats: lazy(() => import('./routes/Stats.svelte')),
     welcome: lazy(() => import('./routes/Welcome.svelte')),
   };
@@ -123,6 +124,7 @@
     stats: 'Stats',
     search: 'Search',
     migrate: 'Move',
+    link: 'Link titles',
     source: 'Source',
     extensions: 'Extensions',
     extension: 'Extension',
@@ -280,6 +282,12 @@
         {#await later.migrate() then { default: Migrate }}
           {#key route.path}
             <Migrate from={Number(parts[1])} to={Number(parts[2])} />
+          {/key}
+        {/await}
+      {:else if area === 'link' && parts[1]}
+        {#await later.linkMany() then { default: LinkMany }}
+          {#key parts[1]}
+            <LinkMany tracker={Number(parts[1])} />
           {/key}
         {/await}
       {:else if area === 'source' && parts[1]}

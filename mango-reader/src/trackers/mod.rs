@@ -13,7 +13,7 @@ mod mangaupdates;
 use crate::{
     db::{self, now, Db},
     error::{AppError, Result},
-    titles::{id_list, members},
+    titles::{cover_url, id_list, members},
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use reqwest::{Client, RequestBuilder, StatusCode};
@@ -177,6 +177,8 @@ pub struct Info {
 pub struct Found {
     media_id: i64,
     title: String,
+    /// What else the tracker calls it, in other languages too.
+    names: Vec<String>,
     summary: String,
     kind: String,
     year: Option<i64>,
@@ -232,6 +234,16 @@ pub struct Track {
     pub status: i32,
     /// Why the last sending failed. Set while Mango is ahead of the tracker.
     pub error: Option<String>,
+}
+
+/// A library title with no link to a tracker.
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Unlinked {
+    id: i64,
+    title: String,
+    cover: Option<String>,
+    author: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -320,6 +332,28 @@ fn text(value: &Value) -> String {
 /// A number that some trackers send as text.
 fn whole(value: &Value) -> i64 {
     value.as_i64().or_else(|| value.as_str()?.parse().ok()).unwrap_or(0)
+}
+
+/// The names in these places, each a text, a list or a set of them; each name once, and not `title`.
+fn names(title: &Value, places: &[&Value]) -> Vec<String> {
+    fn gather<'a>(value: &'a Value, into: &mut Vec<&'a str>) {
+        match value {
+            Value::String(name) => into.push(name.trim()),
+            Value::Array(list) => list.iter().for_each(|one| gather(one, into)),
+            Value::Object(set) => set.values().for_each(|one| gather(one, into)),
+            _ => {}
+        }
+    }
+    let mut all = Vec::new();
+    places.iter().for_each(|place| gather(place, &mut all));
+    let mut out: Vec<String> = Vec::new();
+    for name in all {
+        if !name.is_empty() && Some(name) != title.as_str() && !out.iter().any(|had| had == name) {
+            out.push(name.to_owned());
+        }
+    }
+    out.truncate(30);
+    out
 }
 
 /// "ONE_SHOT" as "one shot".
@@ -415,6 +449,21 @@ fn store(conn: &Connection, manga: i64, track: &Track) -> Result<()> {
         ],
     )?;
     Ok(())
+}
+
+fn unlinked(conn: &Connection, kind: Kind) -> Result<Vec<Unlinked>> {
+    let mut stmt = conn.prepare(
+        "SELECT m.id, m.title, m.thumbnail_url, m.author FROM manga m
+         WHERE m.in_library = 1 AND NOT EXISTS (SELECT 1 FROM tracks t WHERE t.manga_id = m.id AND t.tracker = ?1)
+         ORDER BY m.title COLLATE NOCASE, m.id",
+    )?;
+    let rows = stmt
+        .query_map([kind.id()], |r| {
+            let (id, thumbnail): (i64, Option<String>) = (r.get(0)?, r.get(2)?);
+            Ok(Unlinked { id, title: r.get(1)?, cover: cover_url(id, thumbnail.as_deref()), author: r.get(3)? })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows)
 }
 
 /// The highest number among a title's read chapters, in whole chapters; 0 when none is read or numbered.
@@ -518,6 +567,11 @@ impl Trackers {
     /// The trackers and a title's links to them. From the database alone.
     pub async fn view(&self, manga: i64) -> Result<View> {
         self.db.call(move |conn| Ok(View { trackers: infos(conn)?, tracks: tracks(conn, manga)? })).await
+    }
+
+    /// The library titles not linked to a tracker, by name. Asks no tracker.
+    pub async fn unlinked(&self, kind: Kind) -> Result<Vec<Unlinked>> {
+        self.db.call(move |conn| unlinked(conn, kind)).await
     }
 
     async fn stored(&self, kind: Kind) -> Result<Option<Account>> {
@@ -867,6 +921,18 @@ mod tests {
             status,
             error: None,
         }
+    }
+
+    #[test]
+    fn library_titles_without_a_link() {
+        let conn = database();
+        let names = |kind| unlinked(&conn, kind).unwrap().into_iter().map(|title| title.title).collect::<Vec<_>>();
+        assert!(names(Kind::AniList).is_empty(), "Alpha is not in the library");
+        conn.execute("UPDATE manga SET in_library = 1", []).unwrap();
+        conn.execute("INSERT INTO manga (id, source_id, url, title, in_library) VALUES (2, 7, '/b', 'beta', 1)", []).unwrap();
+        conn.execute("INSERT INTO tracks (manga_id, tracker, library_id, media_id, url, title, last_chapter_read, total_chapters, score, status) VALUES (1, 2, 0, 5, '', '', 0, 0, 0, 1)", []).unwrap();
+        assert_eq!(names(Kind::AniList), ["beta"]);
+        assert_eq!(names(Kind::Kitsu), ["Alpha", "beta"], "a link to one tracker is none to another");
     }
 
     #[test]

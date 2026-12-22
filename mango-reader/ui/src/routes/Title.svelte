@@ -15,6 +15,7 @@
   import { pref, setPref } from '../lib/prefs.svelte';
   import { left, moving, queueOf, waiting, type Waits } from '../lib/queue';
   import { back, go } from '../lib/router.svelte';
+  import Similar from '../lib/Similar.svelte';
   import Tracking from '../lib/Tracking.svelte';
   import { ago, chapterRange, chapterShort, copyText, runs, every, langName, STATUS } from '../lib/util';
   import { markdown } from '../lib/markdown';
@@ -934,6 +935,7 @@
           </div>
         {/if}
         <Tracking {id} title={title.title} />
+        <Similar {title} />
 
         {#if marks.length}
           <section class="panel editor" aria-label="Saved pages">
