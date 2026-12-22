@@ -14,6 +14,7 @@
   import { route } from '../lib/router.svelte';
   import { session, signOut } from '../lib/session.svelte';
   import Storage from '../lib/Storage.svelte';
+  import WaysIn from '../lib/WaysIn.svelte';
   import { savingData, savingForBrowser, setSavingData } from '../lib/saver';
   import { markdown } from '../lib/markdown';
   import { allReleases, changes, worthShowing } from '../lib/releases';
@@ -293,7 +294,7 @@
     try {
       await send('PUT', '/auth/password', { current, password: renewed });
       current = renewed = '';
-      changed = true;
+      changed = session.password = true;
     } catch (e) {
       accountError = message(e);
     }
@@ -438,7 +439,7 @@
 
   // ---------- accounts, for an admin ----------
 
-  type Account = { id: number; name: string; admin: boolean; createdAt: number; hasPassword: boolean; twoStep: boolean };
+  type Account = { id: number; name: string; admin: boolean; createdAt: number; hasPassword: boolean; twoStep: boolean; passkeys: number };
 
   let users = $state<Account[]>([]);
   let usersError = $state<string | null>(null);
@@ -1937,15 +1938,17 @@
             <h3>Password</h3>
             <form class="set" onsubmit={changePassword}>
               <input class="sr" type="text" name="username" autocomplete="username" value="mango" tabindex="-1" aria-hidden="true" readonly />
-              <label class="field grow">
-                <span class="sr">The password in use now</span>
-                <input type="password" bind:value={current} placeholder="Current password" autocomplete="current-password" required />
-              </label>
+              {#if session.password}
+                <label class="field grow">
+                  <span class="sr">The password in use now</span>
+                  <input type="password" bind:value={current} placeholder="Current password" autocomplete="current-password" required />
+                </label>
+              {/if}
               <label class="field grow">
                 <span class="sr">The new password</span>
                 <input type="password" bind:value={renewed} placeholder="New password, 8 characters or more" autocomplete="new-password" minlength="8" required />
               </label>
-              <button class="btn ink">Change password</button>
+              <button class="btn ink">{session.password ? 'Change password' : 'Set a password'}</button>
             </form>
             {#if accountError || changed}
               <div class="set stack">
@@ -1955,71 +1958,76 @@
             {/if}
           </section>
 
-          <section class="card">
-            <h3>Two-factor authentication (2FA)</h3>
-            {#if twoStep?.on}
-              <div class="set stack">
-                <div class="what">
-                  <strong>On</strong>
-                  <span>
-                    Signing in takes a code from your authenticator app as well as the password. {twoStep.codesLeft}
-                    {twoStep.codesLeft === 1 ? 'recovery code is' : 'recovery codes are'} left. Reading apps sign in with an app password.
-                  </span>
+          <WaysIn />
+
+          <!-- It goes with the password: without one there is nothing for a code to follow. -->
+          {#if session.password}
+            <section class="card">
+              <h3>Two-factor authentication (2FA)</h3>
+              {#if twoStep?.on}
+                <div class="set stack">
+                  <div class="what">
+                    <strong>On</strong>
+                    <span>
+                      Signing in takes a code from your authenticator app as well as the password. {twoStep.codesLeft}
+                      {twoStep.codesLeft === 1 ? 'recovery code is' : 'recovery codes are'} left. Reading apps sign in with an app password.
+                    </span>
+                  </div>
                 </div>
-              </div>
-              <form class="set" onsubmit={newRecovery}>
-                <input class="sr" type="text" name="username" autocomplete="username" value={session.name ?? 'mango'} tabindex="-1" aria-hidden="true" readonly />
-                <label class="field grow">
-                  <span class="sr">Your password</span>
-                  <input type="password" bind:value={twoStepPassword} placeholder="Password" autocomplete="current-password" required />
-                </label>
-                <button class="btn">New recovery codes</button>
-                <button class="btn" type="button" onclick={leaveTwoStep}>Turn off</button>
-              </form>
-            {:else if enrolment}
-              <div class="set stack">
-                <div class="what">
-                  <strong>Add Mango to your authenticator app</strong>
-                  <span>Scan the picture with the app, open the link on the phone that has it, or type the key in. Then enter the six digits it shows.</span>
+                <form class="set" onsubmit={newRecovery}>
+                  <input class="sr" type="text" name="username" autocomplete="username" value={session.name ?? 'mango'} tabindex="-1" aria-hidden="true" readonly />
+                  <label class="field grow">
+                    <span class="sr">Your password</span>
+                    <input type="password" bind:value={twoStepPassword} placeholder="Password" autocomplete="current-password" required />
+                  </label>
+                  <button class="btn">New recovery codes</button>
+                  <button class="btn" type="button" onclick={leaveTwoStep}>Turn off</button>
+                </form>
+              {:else if enrolment}
+                <div class="set stack">
+                  <div class="what">
+                    <strong>Add Mango to your authenticator app</strong>
+                    <span>Scan the picture with the app, open the link on the phone that has it, or type the key in. Then enter the six digits it shows.</span>
+                  </div>
+                  <!-- The picture is drawn here from Mango's own link, never from what a page sent. -->
+                  <div class="qr">{@html enrolment.picture}</div>
+                  <a href={enrolment.uri}>Open in the authenticator app</a>
+                  <Secret values={[enrolment.secret]} label="The key, to type into the app" />
                 </div>
-                <!-- The picture is drawn here from Mango's own link, never from what a page sent. -->
-                <div class="qr">{@html enrolment.picture}</div>
-                <a href={enrolment.uri}>Open in the authenticator app</a>
-                <Secret values={[enrolment.secret]} label="The key, to type into the app" />
-              </div>
-              <form class="set" onsubmit={confirmTwoStep}>
-                <label class="field grow">
-                  <span class="sr">The code the app shows</span>
-                  <input type="text" bind:value={twoStepCode} placeholder="Six digits" inputmode="numeric" autocomplete="one-time-code" required />
-                </label>
-                <button class="btn ink">Turn on</button>
-                <button class="btn" type="button" onclick={() => (enrolment = null)}>Cancel</button>
-              </form>
-            {:else}
-              <div class="set">
-                <div class="what">
-                  <strong>Off</strong>
-                  <span>With it on, signing in takes a code from an authenticator app on your phone as well as the password.</span>
+                <form class="set" onsubmit={confirmTwoStep}>
+                  <label class="field grow">
+                    <span class="sr">The code the app shows</span>
+                    <input type="text" bind:value={twoStepCode} placeholder="Six digits" inputmode="numeric" autocomplete="one-time-code" required />
+                  </label>
+                  <button class="btn ink">Turn on</button>
+                  <button class="btn" type="button" onclick={() => (enrolment = null)}>Cancel</button>
+                </form>
+              {:else}
+                <div class="set">
+                  <div class="what">
+                    <strong>Off</strong>
+                    <span>With it on, signing in takes a code from an authenticator app on your phone as well as the password.</span>
+                  </div>
+                  <div class="how"><button class="btn" disabled={!twoStep} onclick={startTwoStep}>Set up</button></div>
                 </div>
-                <div class="how"><button class="btn" disabled={!twoStep} onclick={startTwoStep}>Set up</button></div>
-              </div>
-            {/if}
-            {#if recovery.length}
-              <div class="set stack">
-                <div class="what">
-                  <strong>Recovery codes</strong>
-                  <span>Each one signs you in once without the phone. Keep them somewhere safe: Mango shows them only now.</span>
+              {/if}
+              {#if recovery.length}
+                <div class="set stack">
+                  <div class="what">
+                    <strong>Recovery codes</strong>
+                    <span>Each one signs you in once without the phone. Keep them somewhere safe: Mango shows them only now.</span>
+                  </div>
+                  <Secret
+                    values={recovery}
+                    label="Recovery codes"
+                    file="mango-recovery-codes.txt"
+                    heading="Mango recovery codes for {session.name ?? 'your account'}. Each one signs in once, in place of a code from the authenticator app."
+                  />
                 </div>
-                <Secret
-                  values={recovery}
-                  label="Recovery codes"
-                  file="mango-recovery-codes.txt"
-                  heading="Mango recovery codes for {session.name ?? 'your account'}. Each one signs in once, in place of a code from the authenticator app."
-                />
-              </div>
-            {/if}
-            {#if twoStepError}<div class="set stack"><Notice error={twoStepError} /></div>{/if}
-          </section>
+              {/if}
+              {#if twoStepError}<div class="set stack"><Notice error={twoStepError} /></div>{/if}
+            </section>
+          {/if}
 
           <section class="card">
             <h3>Signed-in devices</h3>
@@ -2098,7 +2106,7 @@
             <div class="set">
               <div class="what">
                 <strong>Sign out</strong>
-                <span>Signed in as {session.name}. Mango asks for the password again here.</span>
+                <span>Signed in as {session.name}. Mango asks who you are again here.</span>
               </div>
               <div class="how"><button class="btn" onclick={() => signOut().catch((e) => (accountError = message(e)))}>Sign out</button></div>
             </div>
@@ -2119,7 +2127,7 @@
                 <div class="set">
                   <div class="what">
                     <strong>{user.name}</strong>
-                    <span>{user.admin ? 'Admin' : 'Reader'}{user.name === session.name ? ' · you' : ''}{user.twoStep ? ' · 2FA' : ''} · added {ago(user.createdAt)}</span>
+                    <span>{user.admin ? 'Admin' : 'Reader'}{user.name === session.name ? ' · you' : ''}{user.twoStep ? ' · 2FA' : ''}{user.passkeys ? ' · passkey' : ''} · added {ago(user.createdAt)}</span>
                   </div>
                   {#if rekeyed === user.id}
                     <form class="how" onsubmit={(event) => setKey(event, user.id)}>

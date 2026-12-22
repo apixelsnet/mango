@@ -1,7 +1,8 @@
 <script lang="ts">
   import { ApiError, message } from '../lib/api';
   import Notice from '../lib/Notice.svelte';
-  import { session, signIn } from '../lib/session.svelte';
+  import { noPasskeys, passkeySignIn, passkeyTrouble } from '../lib/passkey';
+  import { leaveForProvider, session, signIn, whyBack } from '../lib/session.svelte';
 
   const SHORTEST = 8;
 
@@ -15,12 +16,27 @@
   /** The password was right and the account asks for a code from its authenticator too. */
   let second = $state(false);
   let otp = $state('');
-  let error = $state<string | null>(null);
+  let error = $state<string | null>(whyBack());
   let busy = $state(false);
 
   const first = $derived(session.setup);
   // One account signs in with its password alone, as Mango always did.
   const named = $derived(session.named && !first);
+
+  const passkey = $derived(!first && session.passkeys && !noPasskeys());
+  const provider = $derived(first ? null : session.provider);
+
+  /** The other ways in: both leave this page when they work. */
+  async function without(work: () => Promise<unknown>) {
+    error = null;
+    busy = true;
+    try {
+      await work();
+    } catch (e) {
+      error = (passkeyTrouble(e) ?? message(e)) || null;
+    }
+    busy = false;
+  }
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
@@ -108,6 +124,15 @@
 
     <Notice {error} />
     <button class="btn big ink" disabled={busy}>{first ? 'Set it and enter' : 'Sign in'}</button>
+    {#if passkey || provider}
+      <span class="or">or</span>
+      {#if passkey}
+        <button class="btn big" type="button" disabled={busy} onclick={() => without(() => passkeySignIn().then(() => location.reload()))}>Use a passkey</button>
+      {/if}
+      {#if provider}
+        <button class="btn big" type="button" disabled={busy} onclick={() => without(() => leaveForProvider())}>Sign in with {provider}</button>
+      {/if}
+    {/if}
   </form>
 </svelte:element>
 
@@ -148,6 +173,19 @@
   .word {
     font-size: 28px;
     line-height: 1;
+  }
+
+  .or {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .or::before,
+  .or::after {
+    flex: 1;
+    border-top: 3px solid var(--ink);
+    content: '';
   }
 
   .title {

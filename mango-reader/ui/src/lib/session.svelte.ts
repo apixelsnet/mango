@@ -5,7 +5,7 @@ import { forgetAll, noteWho } from './offline';
 import { dropAll } from './unsent';
 import { turnOff } from './push';
 
-type Status = { login: boolean; setup: boolean; setupCode: boolean; signup: boolean; signedIn: boolean; named: boolean; name: string | null; id?: number; admin: boolean; limited?: boolean; account?: string };
+type Status = { login: boolean; setup: boolean; setupCode: boolean; signup: boolean; signedIn: boolean; named: boolean; name: string | null; id?: number; admin: boolean; limited?: boolean; account?: string; password?: boolean; passkeys?: boolean; provider?: string };
 
 export const session = $state({
   /** False until Mango has said who we are. */
@@ -28,6 +28,12 @@ export const session = $state({
   id: null as number | null,
   /** Whether that account may change what all accounts share: the accounts themselves, and the solver. */
   admin: false,
+  /** Whether that account has a password: one made through the provider has none at first. */
+  password: true,
+  /** A passkey opens some account here: signing in offers it. */
+  passkeys: false,
+  /** What the sign-in provider is called, when whoever runs this Mango named one. */
+  provider: null as string | null,
   /** An admin set limits on this account, and looks after its extensions. */
   limited: false,
   /** Where this reader's account is kept, when whoever runs this Mango keeps one: their plan, billing and the like. */
@@ -54,6 +60,29 @@ gate.lost = (code) => {
 export async function signIn(password: string, first: boolean, name = '', code = '') {
   await send('POST', first ? '/auth/setup' : '/auth/login', { password, name, code });
   location.reload();
+}
+
+/** Goes to the sign-in provider, which sends the browser back here signed in; with `join`, joined to this account. */
+export async function leaveForProvider(asked: { join?: boolean; password?: string } = {}) {
+  const { url } = await send<{ url: string }>('POST', '/auth/provider', { ...asked, folder: new URL('.', document.baseURI).pathname });
+  location.assign(url);
+}
+
+/** Why the provider sent the browser back empty-handed: Mango says so in the address. */
+const CAME_BACK: Record<string, string> = {
+  provider_unknown: 'No account here is connected to that sign-in. Sign in with your password, then connect the two under Settings, Account.',
+  provider_expired: 'That sign-in took too long, or began in another browser. Try again.',
+  provider_refused: 'The sign-in was refused or called off there.',
+  provider_failed: "The sign-in provider did not answer as it should. Mango's log says why.",
+  provider_taken: 'Another account here is connected to that sign-in.',
+};
+
+/** The reason in the address, in words, told once; null when there is none. */
+export function whyBack(): string | null {
+  const why = new URLSearchParams(location.search).get('signin');
+  if (!why) return null;
+  history.replaceState(history.state, '', location.pathname + location.hash);
+  return CAME_BACK[why] ?? CAME_BACK.provider_failed;
 }
 
 /** Makes an account with an invitation's code and signs in to it. The page starts over, as after signing in. */
