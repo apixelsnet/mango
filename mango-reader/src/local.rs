@@ -1,6 +1,8 @@
 //! The local source: titles the owner already has on disk, laid out as
-//! `<root>/<title>/<chapter>`. A chapter is a `.cbz`, a `.zip`, an `.epub` or a folder
-//! of images. An EPUB's pages come in the order its book gives them, not by name.
+//! `<root>/<title>/<chapter>`. A chapter is a `.cbz`, a `.cbr`, a `.zip`, a `.rar`, an
+//! `.epub`, a `.pdf` or a folder of images. Whether an archive is a ZIP or a RAR is read off
+//! its first bytes, not its name: comic archives are often named after the wrong one.
+//! An EPUB's pages come in the order its book gives them, not by name.
 //! A title with no chapter level is one chapter: a folder of images, or an archive
 //! straight in the root. Such a chapter goes by `WHOLE` in place of a name on disk.
 //!
@@ -11,6 +13,7 @@
 use crate::{
     db::now,
     error::{AppError, Result},
+    pdf::Pdfs,
     titles::{WireChapter, WireManga},
 };
 use rusqlite::{params, Connection};
@@ -38,6 +41,10 @@ const PAGE: usize = 100;
 const WHOLE: &str = ".";
 /// Cap on one image, against a broken or hostile file.
 const MAX_IMAGE: u64 = 64 << 20;
+/// Limits on a RAR: the memory its unpacking may ask for, its files and its parts.
+const MAX_DICTIONARY: u64 = 256 << 20;
+const MAX_FILES: u64 = 100_000;
+const MAX_PARTS: usize = 1000;
 const IMAGES: [&str; 8] = ["jpg", "jpeg", "png", "webp", "gif", "avif", "jxl", "bmp"];
 
 /// How many archives stay open at once.
@@ -51,6 +58,7 @@ pub struct Local {
     /// Each archive's ComicInfo.xml, or that it has none, with the size and time of change
     /// of the file it was read from.
     infos: Arc<Mutex<HashMap<PathBuf, (Stamp, Option<String>)>>>,
+    pdfs: Pdfs,
 }
 
 /// A file's size and time of change: when either differs, it is read again.
@@ -64,15 +72,104 @@ const KNOWN_INFOS: usize = 20_000;
 struct Opened {
     path: PathBuf,
     stamp: Stamp,
-    archive: zip::ZipArchive<fs::File>,
+    archive: Archive,
     /// Its pages' names, in reading order.
     names: Vec<String>,
+}
+
+/// An archive of either kind, its names listed.
+enum Archive {
+    Zip(zip::ZipArchive<fs::File>),
+    /// The parts it comes in, most often one, and its files' names in the order they are in.
+    Rar(Vec<rars::Archive>, Vec<String>),
+}
+
+impl Archive {
+    fn open(path: &Path) -> Result<Self> {
+        let mut start = Vec::new();
+        fs::File::open(path)?.take(6).read_to_end(&mut start)?;
+        if start != b"Rar!\x1a\x07" {
+            let zip = zip::ZipArchive::new(fs::File::open(path)?).map_err(|_| AppError::new(422, "broken_file", "This archive is damaged"))?;
+            return Ok(Self::Zip(zip));
+        }
+        let options = || rars::ArchiveReadOptions::default().with_max_header_count(MAX_FILES);
+        let mut parts = vec![rars::ArchiveReader::read_path_with_options(path, options()).map_err(rar_error)?];
+        // `Name.part1.rar` goes on in `Name.part2.rar` beside it, the older `Name.rar` in `Name.r00`.
+        while parts[0].is_volume() {
+            let next = match rars::volume_name::part_width(path) {
+                Some(width) => rars::volume_name::part_style(path, parts.len(), width),
+                None => rars::volume_name::old_style(path, parts.len()),
+            };
+            match next.filter(|next| next.is_file() && parts.len() < MAX_PARTS) {
+                Some(next) => parts.push(rars::ArchiveReader::read_path_with_options(next, options()).map_err(rar_error)?),
+                None => break,
+            }
+        }
+        // Told of now, not page by page: the names can be read without the password.
+        if parts.iter().any(|part| part.members().any(|file| file.meta.is_encrypted)) {
+            return Err(AppError::new(422, "locked_file", LOCKED));
+        }
+        // A file split over two parts is listed in both, and counts once.
+        let names = parts.iter().flat_map(|part| part.member_refs().filter(|file| !file.is_split_before()).map(|file| name_in(&file)).collect::<Vec<_>>()).collect();
+        Ok(Self::Rar(parts, names))
+    }
+
+    /// The names of its files. A name that does not decode cannot be asked for by name.
+    fn names(&self) -> Vec<String> {
+        match self {
+            Self::Zip(zip) => zip.file_names().filter_map(|name| name.ok()).map(Cow::into_owned).collect(),
+            Self::Rar(_, names) => names.clone(),
+        }
+    }
+
+    /// One file, or no more than one byte past `limit` of it.
+    fn read(&mut self, name: &str, limit: u64) -> Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        match self {
+            Self::Zip(zip) => {
+                zip.by_name(name)?.take(limit + 1).read_to_end(&mut bytes)?;
+            }
+            Self::Rar(parts, names) => {
+                let missing = || AppError::not_found("No such page");
+                let at = names.iter().position(|known| known == name).ok_or_else(missing)?;
+                let options = rars::ArchiveReadOptions::default().with_max_member_output_bytes(MAX_IMAGE).with_max_rar50_dictionary_bytes(MAX_DICTIONARY);
+                bytes = rars::read_volume_member_at_with_options(parts, at, options).map_err(rar_error)?.ok_or_else(missing)?;
+            }
+        }
+        Ok(bytes)
+    }
+
+    /// The text of a small file in it.
+    fn text(&mut self, name: &str, limit: u64) -> Option<String> {
+        String::from_utf8(self.read(name, limit).ok().filter(|bytes| bytes.len() as u64 <= limit)?).ok()
+    }
+}
+
+/// A file's name in a RAR, with `/` between folders whichever way the archive writes it.
+fn name_in(file: &rars::ArchiveMemberRef) -> String {
+    String::from_utf8_lossy(file.name_bytes()).replace('\\', "/")
+}
+
+const LOCKED: &str = "This archive is locked with a password";
+
+fn rar_error(e: rars::Error) -> AppError {
+    use rars::ErrorKind;
+    let locked = matches!(e.root_cause(), rars::Error::FeatureDisabled { feature: "encryption" });
+    let (code, message) = match e.kind() {
+        _ if locked => ("locked_file", LOCKED),
+        ErrorKind::Io => return AppError::internal(format!("archive: {e}")),
+        ErrorKind::UnsupportedFormat | ErrorKind::UnsupportedFeature => ("unsupported_file", "This kind of RAR archive is not read. Pack it again as a ZIP or CBZ."),
+        ErrorKind::ResourceLimit => ("too_large", "This page, or the memory its archive needs, is larger than Mango allows"),
+        _ => ("broken_file", "This archive is damaged"),
+    };
+    AppError::new(422, code, message)
 }
 
 /// A chapter's pages: where they are and their names, in reading order.
 enum Pages {
     Folder(PathBuf, Vec<String>),
     Archive(PathBuf, Vec<String>),
+    Pdf(PathBuf),
 }
 
 /// Runs file work off the async threads.
@@ -82,7 +179,7 @@ pub async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send
 
 impl Local {
     pub fn new(root: PathBuf) -> Self {
-        Self { root, open: Arc::default(), infos: Arc::default() }
+        Self { root, open: Arc::default(), infos: Arc::default(), pdfs: Pdfs::default() }
     }
 
     /// Runs `work` on the archive at `path`, opening it unless it is open already as it is now.
@@ -101,13 +198,11 @@ impl Local {
                     found
                 }
                 None => {
-                    let mut archive = zip::ZipArchive::new(fs::File::open(path)?)?;
+                    let mut archive = Archive::open(path)?;
                     let mut names: Vec<String> = archive
-                        .file_names()
-                        // A name that does not decode cannot be asked for by name, so it is no page.
-                        .filter_map(|name| name.ok())
+                        .names()
+                        .into_iter()
                         .filter(|name| is_image(name) && !name.starts_with("__MACOSX/") && !name.rsplit('/').next().is_some_and(|file| file.starts_with('.')))
-                        .map(Cow::into_owned)
                         .collect();
                     names.sort_by(|a, b| natural_cmp(a, b));
                     if is_epub(path) {
@@ -132,6 +227,9 @@ impl Local {
         if chapter.is_dir() {
             return fs::read_to_string(chapter.join("ComicInfo.xml")).ok();
         }
+        if is_pdf(chapter) {
+            return None;
+        }
         // Every refresh asks again about every chapter: what an archive held is remembered
         // until its file changes, without keeping the archive open.
         let meta = fs::metadata(chapter).ok()?;
@@ -141,9 +239,7 @@ impl Local {
                 return info.clone();
             }
         }
-        let mut archive = zip::ZipArchive::new(fs::File::open(chapter).ok()?).ok()?;
-        let mut xml = String::new();
-        let info = archive.by_name("ComicInfo.xml").ok().and_then(|entry| entry.take(1 << 20).read_to_string(&mut xml).ok()).map(|_| xml);
+        let info = Archive::open(chapter).ok()?.text("ComicInfo.xml", 1 << 20);
         let mut infos = self.infos.lock().unwrap_or_else(|e| e.into_inner());
         if infos.len() >= KNOWN_INFOS {
             infos.clear();
@@ -247,6 +343,7 @@ impl Local {
     pub fn page_count(&self, title: &str, chapter: &str) -> Result<i64> {
         Ok(match self.pages(title, chapter)? {
             Pages::Folder(_, names) | Pages::Archive(_, names) => names.len() as i64,
+            Pages::Pdf(file) => self.pdfs.count(&file)? as i64,
         })
     }
 
@@ -255,13 +352,13 @@ impl Local {
         match self.pages(title, chapter)? {
             Pages::Folder(dir, names) => read_image(&dir.join(names.get(index).ok_or_else(missing)?)),
             Pages::Archive(file, names) => self.archive(&file, |opened| {
-                let mut bytes = Vec::new();
-                opened.archive.by_name(names.get(index).ok_or_else(missing)?)?.take(MAX_IMAGE + 1).read_to_end(&mut bytes)?;
+                let bytes = opened.archive.read(names.get(index).ok_or_else(missing)?, MAX_IMAGE)?;
                 if bytes.len() as u64 > MAX_IMAGE {
                     return Err(AppError::new(422, "too_large", "This page is larger than Mango reads"));
                 }
                 Ok(bytes)
             }),
+            Pages::Pdf(file) => self.pdfs.page(&file, index),
         }
     }
 
@@ -278,6 +375,9 @@ impl Local {
                 .collect();
             names.sort_by(|a, b| natural_cmp(a, b));
             return Ok(Pages::Folder(path, names));
+        }
+        if is_pdf(&path) {
+            return Ok(Pages::Pdf(path));
         }
         // Pages are read out of the archive by name. Nothing is ever unpacked to disk,
         // so an entry's path cannot reach outside it.
@@ -365,7 +465,22 @@ fn chapters(dir: &Path) -> Vec<(String, String, i64)> {
 
 fn archive_stem(name: &str) -> Option<&str> {
     let (stem, extension) = name.rsplit_once('.')?;
-    ["cbz", "zip", "epub"].iter().any(|known| extension.eq_ignore_ascii_case(known)).then_some(stem)
+    if !["cbz", "cbr", "zip", "rar", "epub", "pdf"].iter().any(|known| extension.eq_ignore_ascii_case(known)) {
+        return None;
+    }
+    // An archive in parts goes by its first one, and is named without the number.
+    match stem.rsplit_once('.').map(|(whole, part)| (whole, part.to_ascii_lowercase())) {
+        Some((whole, part)) if extension.eq_ignore_ascii_case("rar") => match part.strip_prefix("part").and_then(|n| n.parse::<u32>().ok()) {
+            Some(1) => Some(whole),
+            Some(_) => None,
+            None => Some(stem),
+        },
+        _ => Some(stem),
+    }
+}
+
+fn is_pdf(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
 }
 
 fn is_epub(path: &Path) -> bool {
@@ -375,11 +490,9 @@ fn is_epub(path: &Path) -> bool {
 /// An EPUB's images in reading order: the book's spine, page by page, and in each page
 /// its images as they appear. `None` when the book cannot be read that way; its images
 /// are then taken by name, as in any archive.
-fn epub_pages(archive: &mut zip::ZipArchive<fs::File>, images: &[String]) -> Option<Vec<String>> {
-    fn text(archive: &mut zip::ZipArchive<fs::File>, name: &str) -> Option<String> {
-        let mut out = String::new();
-        archive.by_name(name).ok()?.take(4 << 20).read_to_string(&mut out).ok()?;
-        Some(out)
+fn epub_pages(archive: &mut Archive, images: &[String]) -> Option<Vec<String>> {
+    fn text(archive: &mut Archive, name: &str) -> Option<String> {
+        archive.text(name, 4 << 20)
     }
     let container = text(archive, "META-INF/container.xml")?;
     let opf_path = tags(&container, &["rootfile"]).into_iter().find_map(|tag| attr(tag, "full-path"))?;
@@ -650,6 +763,82 @@ mod tests {
         assert_eq!(chapters.iter().map(|c| (c.url.as_str(), c.name.as_str())).collect::<Vec<_>>(), [(WHOLE, "Loose")]);
         assert_eq!(local.page("Loose.cbz", WHOLE, 0).unwrap(), b"\x89PNG loose");
         assert_eq!(local.cover("Loose.cbz").unwrap(), b"\x89PNG loose");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A RAR 5 archive with its files stored as they are.
+    fn rar(files: &[(&str, &[u8])]) -> Vec<u8> {
+        fn number(mut n: usize, out: &mut Vec<u8>) {
+            while n > 0x7f {
+                out.push(n as u8 | 0x80);
+                n >>= 7;
+            }
+            out.push(n as u8);
+        }
+        fn crc(bytes: &[u8]) -> u32 {
+            let mut crc = flate2::Crc::new();
+            crc.update(bytes);
+            crc.sum()
+        }
+        fn header(fields: &[u8], out: &mut Vec<u8>) {
+            let mut sized = Vec::new();
+            number(fields.len(), &mut sized);
+            sized.extend(fields);
+            out.extend(crc(&sized).to_le_bytes());
+            out.extend(sized);
+        }
+        let mut out = b"Rar!\x1a\x07\x01\x00".to_vec();
+        header(&[1, 0, 0], &mut out);
+        for (name, data) in files {
+            let mut fields = vec![2, 2];
+            number(data.len(), &mut fields);
+            fields.push(4);
+            number(data.len(), &mut fields);
+            fields.push(0);
+            fields.extend(crc(data).to_le_bytes());
+            fields.extend([0, 1]);
+            number(name.len(), &mut fields);
+            fields.extend(name.as_bytes());
+            header(&fields, &mut out);
+            out.extend(*data);
+        }
+        header(&[5, 0, 0], &mut out);
+        out
+    }
+
+    #[test]
+    fn rar_and_pdf_chapters_read_like_any() {
+        let root = std::env::temp_dir().join(format!("mango-local-rar-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("Salt Wind")).unwrap();
+        let info: &[u8] = b"<ComicInfo><Title>Low Tide</Title><Number>2</Number></ComicInfo>";
+        let packed = rar(&[("10.png", b"ten"), ("2.png", b"two"), ("ComicInfo.xml", info), ("notes.txt", b"no page")]);
+        fs::write(root.join("Salt Wind/Chapter 2.cbr"), &packed).unwrap();
+        // Named after the other kind, both ways round.
+        fs::write(root.join("Salt Wind/Chapter 3.cbz"), &packed).unwrap();
+        archive(&root.join("Salt Wind/Chapter 4.cbr"), &[("1.png", PNG)]);
+        fs::write(root.join("Salt Wind/Chapter 5.pdf"), crate::pdf::tests::book(b"\xff\xd8\xff a picture", "200 0 0 300 0 0 cm /Im0 Do")).unwrap();
+        fs::write(root.join("Salt Wind/Chapter 6.cbr"), &packed[..packed.len() / 2]).unwrap();
+        fs::write(root.join("Loose.part1.rar"), &packed).unwrap();
+        fs::write(root.join("Loose.part2.rar"), b"").unwrap();
+        let local = Local::new(root.clone());
+
+        let (titles, _) = local.browse(false, "", 1).unwrap();
+        assert_eq!(titles.iter().map(|m| m.title.as_str()).collect::<Vec<_>>(), ["Loose", "Salt Wind"], "a second part is no title");
+        let (_, chapters) = local.details("Salt Wind").unwrap();
+        assert_eq!(chapters.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Chapter 6", "Chapter 5", "Chapter 4", "Low Tide", "Low Tide"]);
+        assert_eq!(chapters[4].chapter_number, 2.0);
+
+        for name in ["Chapter 2.cbr", "Chapter 3.cbz"] {
+            assert_eq!(local.page_count("Salt Wind", name).unwrap(), 2);
+            assert_eq!(local.page("Salt Wind", name, 0).unwrap(), b"two");
+            assert_eq!(local.page("Salt Wind", name, 1).unwrap(), b"ten");
+        }
+        assert_eq!(local.page("Salt Wind", "Chapter 4.cbr", 0).unwrap(), PNG);
+        assert_eq!(local.page_count("Salt Wind", "Chapter 5.pdf").unwrap(), 2);
+        assert_eq!(local.page("Salt Wind", "Chapter 5.pdf", 0).unwrap(), b"\xff\xd8\xff a picture");
+        assert_eq!(local.page_count("Salt Wind", "Chapter 6.cbr").unwrap_err().status, 422, "a damaged archive is told of");
+        assert_eq!(local.page("Loose.part1.rar", WHOLE, 0).unwrap(), b"two");
         fs::remove_dir_all(root).unwrap();
     }
 

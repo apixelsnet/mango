@@ -161,6 +161,8 @@ RUN --mount=type=cache,id=mango-notices-registry,target=/usr/local/cargo/registr
         && cargo about generate --locked -m "${part#*:}/Cargo.toml" -c mango-reader/about.toml mango-reader/about.hbs \
         || exit 1; \
       done \
+   && printf '\n\n%s\n%s\n%s\n\n' "$rule" "The fonts a PDF without its own is drawn with, in the server" "$rule" \
+   && cat /usr/local/cargo/registry/src/*/hayro-font-*/assets/LICENSE_FOXIT \
    && for part in "Svelte:svelte" "Dela Gothic One:dela-gothic-one" "Zen Kaku Gothic New:zen-kaku-gothic-new"; do \
         printf '\n\n%s\n%s, in the web UI\n%s\n\n' "$rule" "${part%%:*}" "$rule" && cat "ui/${part#*:}" || exit 1; \
       done; } > /THIRD-PARTY-LICENSES.txt \

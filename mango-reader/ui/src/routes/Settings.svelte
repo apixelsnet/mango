@@ -1499,7 +1499,7 @@
             <div class="set stack">
               <div class="what">
                 <strong>Local folder</strong>
-                <span>One folder per title; inside it a .cbz, a .zip or a folder of images per chapter. They show up under Browse, in “Local”.</span>
+                <span>One folder per title; inside it a .cbz, .cbr, .zip, .rar, .epub or .pdf file, or a folder of images, per chapter. They show up under Browse, in “Local”.</span>
               </div>
               <code>{localDir}</code>
             </div>

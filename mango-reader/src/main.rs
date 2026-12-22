@@ -26,6 +26,7 @@ mod net;
 mod notify;
 mod offsite;
 mod opds;
+mod pdf;
 mod problems;
 mod push;
 mod settings;

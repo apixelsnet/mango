@@ -4,7 +4,7 @@ Read files the user already has. Pure Rust; the JVM is never involved.
 
 ## MVP
 
-- A library folder laid out as `<root>/<title>/<chapter>`, where a chapter is a `.cbz`, a `.zip`, an `.epub`, or a folder of images.
+- A library folder laid out as `<root>/<title>/<chapter>`, where a chapter is a `.cbz`, a `.cbr`, a `.zip`, a `.rar`, an `.epub`, a `.pdf`, or a folder of images.
 - Metadata from `ComicInfo.xml` when present; otherwise from folder and file names.
 - Cover from `cover.jpg` / `cover.png`, else the first page.
 - Natural sort for chapters and pages (`2` before `10`).
@@ -47,7 +47,20 @@ A chapter in a CBZ or ZIP was opened, and its page names listed and sorted, for 
 
 ## EPUB (2026-11-15)
 
-An `.epub` is read like a CBZ, as a chapter or as a title of its own. Its pages come in the book's order: the spine from `META-INF/container.xml` and the package file, and in each page its `img` and `image` tags as they appear. A book whose spine cannot be read is taken by image names, as any archive. Not read: CBR/RAR (the free libraries do not unpack RAR 5, and the full one is under a license that does not fit), 7z (pages cannot be read one at a time without unpacking the archive from its start) and PDF (it needs a renderer). An EPUB that is a novel rather than a comic has few or no images, so it lists as a chapter with few or no pages. Checked by a unit test with a book whose spine and names disagree, and on Linux and Windows with an EPUB in the local folder.
+An `.epub` is read like a CBZ, as a chapter or as a title of its own. Its pages come in the book's order: the spine from `META-INF/container.xml` and the package file, and in each page its `img` and `image` tags as they appear. A book whose spine cannot be read is taken by image names, as any archive. Not read: 7z (pages cannot be read one at a time without unpacking the archive from its start). An EPUB that is a novel rather than a comic has few or no images, so it lists as a chapter with few or no pages. Checked by a unit test with a book whose spine and names disagree, and on Linux and Windows with an EPUB in the local folder.
+
+## CBR, RAR and PDF (2026-12-23)
+
+Both were left out before for want of a library with a fitting license. There are two now, in safe Rust: `rars` (Apache) for RAR and `hayro` (Apache/MIT) for PDF.
+
+- **Archives go by their first bytes, not their name**: a `.cbr` that is a ZIP, or a `.cbz` that is a RAR, is common and reads either way.
+- RAR 1.5 to 7 is read, `ComicInfo.xml` included. An archive in parts (`.part1.rar`, `.part2.rar`) is one title or chapter, read through its first part. One with a password is not, and says so when opened.
+- A RAR packed solid is unpacked from its start up to the page asked for, each time: its last pages take longer.
+- **A PDF page that is one JPEG from edge to edge is handed out as that JPEG**: scans and most comics. Any other page is drawn on white, 1600 pixels on its short side (less for long strips: 16,000 pixels long, 30 million in all), and sent as a JPEG of quality 90. Text without a font of its own gets a stand-in.
+- A PDF is held in memory whole while it is read: one at a time, up to 512 MB, let go of after two minutes without a page. Pages are drawn one at a time.
+- A file that is damaged, locked or of a kind not read answers 422 with the reason. A PDF has no `ComicInfo.xml`; its name is the chapter's.
+
+Checked by unit tests, and on the Linux server: archives of RAR 4, 5 and 7, packed solid and in three parts, and two scanned comics of 52 pages in RAR 4, every page the same bytes as `unrar` gives; PDFs of JPEG scans, of palette, gray and CMYK pictures, of text with figures, and of JPEG 2000 scans in layers, looked at in a browser beside the originals. A page that is a JPEG takes 1 to 5 ms, a drawn one 50 to 125 ms. The binary grew from 17 to 25 MB, for the most part fonts and character maps.
 
 ## One folder for every account
 
