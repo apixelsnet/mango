@@ -9,6 +9,7 @@
   import Notice from '../lib/Notice.svelte';
   import { says } from '../lib/problems';
   import { pref, prefs, setPref } from '../lib/prefs.svelte';
+  import { shortOf } from '../lib/queue';
   import { go, ownScroll, route } from '../lib/router.svelte';
   import TitleCard from '../lib/TitleCard.svelte';
   import { startTour, tour } from '../lib/guide.svelte';
@@ -288,9 +289,9 @@
     error = null;
     const count = chosen.length;
     try {
-      await send('POST', '/library/bulk', { ids: chosen, ...body });
+      const answer = await send<{ waiting?: number; fits?: number | null }>('POST', '/library/bulk', { ids: chosen, ...body });
       stopPicking();
-      if (body.action === 'download') tell(`Unread chapters of ${many(count, 'title')} queued for download.`);
+      if (body.action === 'download') tell(`Unread chapters of ${many(count, 'title')} queued for download. ${shortOf(answer.waiting ?? 0, answer.fits)}`.trim());
       else if (body.action === 'categories') tell(`${many(count, 'title')} put in the category.`);
       await load();
     } catch (e) {

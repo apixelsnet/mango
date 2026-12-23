@@ -6,7 +6,7 @@
   import { keep, recall } from '../lib/keep';
   import Notice from '../lib/Notice.svelte';
   import { dayOf, wrong } from '../lib/problems';
-  import { left, moving, queueOf, waiting, type Waits } from '../lib/queue';
+  import { left, moving, queueOf, waiting, WHY, type Waits } from '../lib/queue';
   import { ago, dayKey, dayLabel, every } from '../lib/util';
 
   // What was here last time shows at once; the list is then asked for again.
@@ -62,6 +62,8 @@
   // The chapters listed here that are in the download queue, by chapter, and why the queue waits, if it does.
   let queued = $state<Record<number, Queued>>({});
   let waits = $state<Waits>('');
+  // Said when there is no room for every chapter waiting.
+  let short = $state('');
   const inQueue = $derived(Object.keys(queued).length);
   $effect(() => {
     if (moving(queued)) return every(2000, loadQueue);
@@ -74,6 +76,7 @@
     const gone = left(queued, found.entries);
     queued = found.entries;
     waits = found.waits;
+    short = found.short;
     if (gone) await load();
   }
 
@@ -158,7 +161,7 @@
   <Notice {loading} {error} retry={load} />
   {#if inQueue || note}
     <p role="status">
-      <strong>{inQueue ? `${inQueue} ${inQueue === 1 ? 'chapter' : 'chapters'} from here in the download queue${waits === 'held' ? ', on hold while storage is full' : waits === 'paused' ? ', paused' : ''}.` : note}</strong>
+      <strong>{inQueue ? `${inQueue} ${inQueue === 1 ? 'chapter' : 'chapters'} from here in the download queue${WHY[waits]}.${short ? ` ${short}` : ''}` : note}</strong>
       <a class="link" href="#/downloads">See downloads</a>
     </p>
   {/if}

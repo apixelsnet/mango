@@ -305,8 +305,12 @@ export type Queued = {
   sourceDown?: boolean;
 };
 
-/** `held`: whoever runs this Mango holds the queue, since the reader's storage is full. */
-export type Queue = { paused: boolean; held?: boolean; queue: Queued[] };
+/**
+ * `held`: the queue waits for room, since the reader's storage is full or too full for the next
+ * chapter. `asks`: there is room again, and it waits to be told to go on. `fits`: about how many
+ * of the chapters waiting there is room for, when not for all of them.
+ */
+export type Queue = { paused: boolean; held?: boolean; asks?: boolean; fits?: number | null; queue: Queued[] };
 
 export type ReaderInfo = {
   chapter: Chapter;

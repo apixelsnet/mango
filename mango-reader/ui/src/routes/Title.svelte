@@ -13,7 +13,7 @@
   import { savingData } from '../lib/saver';
   import { session } from '../lib/session.svelte';
   import { pref, setPref } from '../lib/prefs.svelte';
-  import { left, moving, queueOf, waiting, type Waits } from '../lib/queue';
+  import { left, moving, queueOf, waiting, WHY, type Waits } from '../lib/queue';
   import { back, go } from '../lib/router.svelte';
   import Similar from '../lib/Similar.svelte';
   import Tracking from '../lib/Tracking.svelte';
@@ -254,6 +254,8 @@
   // This title's chapters in the download queue, by chapter, and why the queue waits, if it does.
   let queued = $state<Record<number, Queued>>({});
   let waits = $state<Waits>('');
+  // Said when there is no room for every chapter waiting.
+  let short = $state('');
   const inQueue = $derived(Object.values(queued));
   // The queue is looked at again only while one of them can still change by itself.
   $effect(() => {
@@ -262,8 +264,7 @@
 
   const queueLine = $derived.by(() => {
     const failed = inQueue.filter((q) => q.state === 'failed').length;
-    const why = waits === 'held' ? ', on hold while storage is full' : waits === 'paused' ? ', paused' : '';
-    return `${inQueue.length} ${inQueue.length === 1 ? 'chapter' : 'chapters'} in the download queue${why}${failed ? `, ${failed} failed` : ''}.`;
+    return `${inQueue.length} ${inQueue.length === 1 ? 'chapter' : 'chapters'} in the download queue${WHY[waits]}${failed ? `, ${failed} failed` : ''}.${short ? ` ${short}` : ''}`;
   });
 
   /** Reads which of this title's chapters are in the queue. One that has left it since was saved, so the title is read again. */
@@ -274,6 +275,7 @@
     const gone = left(queued, found.entries);
     queued = found.entries;
     waits = found.waits;
+    short = found.short;
     if (gone) title = await get<Title>(`/manga/${id}`).catch(() => title);
   }
 

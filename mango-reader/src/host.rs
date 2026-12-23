@@ -28,6 +28,8 @@ use tokio::{
     sync::{oneshot, watch, Mutex, OwnedSemaphorePermit, Semaphore},
 };
 
+/// The archive of classes the host writes as it stops, and starts from the next time.
+pub const CLASSES: &str = "host.jsa";
 const PROTOCOL: u32 = 7;
 /// Cap on one image from a source.
 const MAX_IMAGE: usize = 64 << 20;
@@ -544,7 +546,7 @@ impl Host {
             // Java checks the archive against the jars and makes it anew when they changed.
             .arg("-XX:+IgnoreUnrecognizedVMOptions")
             .arg("-XX:+AutoCreateSharedArchive")
-            .arg(format!("-XX:SharedArchiveFile={}", self.data.join("host.jsa").display()))
+            .arg(format!("-XX:SharedArchiveFile={}", self.data.join(CLASSES).display()))
             // It says at length which classes it leaves out, such as an extension's, which are signed.
             .arg("-Xlog:cds=off")
             .arg("-Xlog:cds+dynamic=off")
