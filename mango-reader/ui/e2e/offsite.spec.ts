@@ -11,13 +11,13 @@ test.beforeEach(async ({ page }) => {
 
 test('a bucket is set, the secret is kept but not shown, and copying can stop', async ({ page }) => {
   await page.goto('/#/settings/sources');
-  const card = page.locator('section', { has: page.getByRole('heading', { name: 'Copy backups elsewhere' }) });
-  await card.getByRole('combobox', { name: 'Where to copy backups' }).selectOption('s3');
-  await card.getByRole('textbox', { name: 'The service’s address' }).fill('https://s3.example.org');
-  await card.getByRole('textbox', { name: 'The bucket’s name' }).fill('mango');
-  await card.getByRole('textbox', { name: 'The bucket’s region' }).fill('auto');
-  await card.getByRole('textbox', { name: 'The access key' }).fill('key-id');
-  await card.getByLabel('The secret key').fill('very-secret');
+  const card = page.locator('section', { has: page.getByRole('heading', { name: 'Remote backups' }) });
+  await card.getByRole('combobox', { name: 'Backup destination' }).selectOption('s3');
+  await card.getByRole('textbox', { name: 'Endpoint URL' }).fill('https://s3.example.org');
+  await card.getByRole('textbox', { name: 'Bucket name' }).fill('mango');
+  await card.getByRole('textbox', { name: 'Bucket region' }).fill('auto');
+  await card.getByRole('textbox', { name: 'Access key' }).fill('key-id');
+  await card.getByLabel('Secret key').fill('very-secret');
   await card.getByRole('button', { name: 'Save' }).click();
   await expect(card.getByRole('status')).toContainText('Last copied');
 
@@ -34,26 +34,26 @@ test('a bucket is set, the secret is kept but not shown, and copying can stop', 
 
   // Coming back: the place shows, the secret field is empty and says it is kept.
   await page.reload();
-  await expect(card.getByRole('combobox', { name: 'Where to copy backups' })).toHaveValue('s3');
-  await expect(card.getByRole('textbox', { name: 'The bucket’s name' })).toHaveValue('mango');
-  await expect(card.getByLabel('The secret key')).toHaveValue('');
-  await expect(card.getByLabel('The secret key')).toHaveAttribute('placeholder', 'Kept');
+  await expect(card.getByRole('combobox', { name: 'Backup destination' })).toHaveValue('s3');
+  await expect(card.getByRole('textbox', { name: 'Bucket name' })).toHaveValue('mango');
+  await expect(card.getByLabel('Secret key')).toHaveValue('');
+  await expect(card.getByLabel('Secret key')).toHaveAttribute('placeholder', 'Saved');
 
-  await card.getByRole('button', { name: 'Stop copying' }).click();
-  await expect(card.getByRole('combobox', { name: 'Where to copy backups' })).toHaveValue('');
-  await expect(card.getByRole('button', { name: 'Stop copying' })).toHaveCount(0);
+  await card.getByRole('button', { name: 'Disable', exact: true }).click();
+  await expect(card.getByRole('combobox', { name: 'Backup destination' })).toHaveValue('');
+  await expect(card.getByRole('button', { name: 'Disable', exact: true })).toHaveCount(0);
 });
 
 test('a WebDAV folder that turns the check away says why and keeps nothing', async ({ page }) => {
   await page.goto('/#/settings/sources');
-  const card = page.locator('section', { has: page.getByRole('heading', { name: 'Copy backups elsewhere' }) });
-  await card.getByRole('combobox', { name: 'Where to copy backups' }).selectOption('webdav');
-  await expect(card.getByRole('textbox', { name: 'The bucket’s name' })).toHaveCount(0);
-  await card.getByRole('textbox', { name: 'The folder’s address' }).fill('https://refused.example.org/dav/Mango');
-  await card.getByRole('textbox', { name: 'The user name' }).fill('me');
-  await card.getByLabel('The password').fill('wrong');
+  const card = page.locator('section', { has: page.getByRole('heading', { name: 'Remote backups' }) });
+  await card.getByRole('combobox', { name: 'Backup destination' }).selectOption('webdav');
+  await expect(card.getByRole('textbox', { name: 'Bucket name' })).toHaveCount(0);
+  await card.getByRole('textbox', { name: 'Folder URL' }).fill('https://refused.example.org/dav/Mango');
+  await card.getByRole('textbox', { name: 'User name' }).fill('me');
+  await card.getByLabel('Password').fill('wrong');
   await card.getByRole('button', { name: 'Save' }).click();
   await expect(card.getByText('it did not take the user name and password')).toBeVisible();
   await page.reload();
-  await expect(card.getByRole('combobox', { name: 'Where to copy backups' })).toHaveValue('');
+  await expect(card.getByRole('combobox', { name: 'Backup destination' })).toHaveValue('');
 });

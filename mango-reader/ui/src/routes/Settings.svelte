@@ -2,6 +2,7 @@
   import AccountLimits from '../lib/AccountLimits.svelte';
   import { get, message, send, type Backup, type Category, type Orphan, type ReadFiles, type Tracker } from '../lib/api';
   import { COVERS, detectDevice, DEVICES, display, MENUS, PAGES, setDisplay, SIZES, thisDevice, type Device } from '../lib/display.svelte';
+  import CardHead from '../lib/CardHead.svelte';
   import Icon, { type IconName } from '../lib/Icon.svelte';
   import Locked from '../lib/Locked.svelte';
   import Notice from '../lib/Notice.svelte';
@@ -15,6 +16,7 @@
   import { session, signOut } from '../lib/session.svelte';
   import Storage from '../lib/Storage.svelte';
   import WaysIn from '../lib/WaysIn.svelte';
+  import What from '../lib/What.svelte';
   import { savingData, savingForBrowser, setSavingData } from '../lib/saver';
   import { markdown } from '../lib/markdown';
   import { allReleases, changes, worthShowing } from '../lib/releases';
@@ -24,15 +26,15 @@
   import { activeName, contrast, isHex, palette, PRESETS, saveTheme, sound, SPOTS, theme, type Theme } from '../lib/theme.svelte';
 
   // One group is on screen at a time. Which one is in the address: #/settings/<id>.
-  const TABS: { id: string; label: string; icon: IconName; about: string }[] = [
-    { id: 'appearance', label: 'Appearance', icon: 'eye', about: 'Themes, colors and print effects.' },
-    { id: 'reader', label: 'Reader', icon: 'book', about: 'How each kind of series is read.' },
-    { id: 'library', label: 'Library', icon: 'bookmark', about: 'Categories, and the check for new chapters.' },
-    { id: 'downloads', label: 'Downloads', icon: 'download', about: 'Chapters kept on this server.' },
-    { id: 'sources', label: 'Sources', icon: 'puzzle', about: 'Where titles come from, and backups in and out.' },
-    { id: 'trackers', label: 'Trackers', icon: 'link', about: 'Keep reading progress in step with a tracking site.' },
-    { id: 'account', label: 'Account', icon: 'user', about: 'The password, signing out, and who else may use this Mango.' },
-    { id: 'about', label: 'About', icon: 'info', about: 'The tour, this version, and newer ones.' },
+  const TABS: { id: string; label: string; icon: IconName }[] = [
+    { id: 'appearance', label: 'Appearance', icon: 'eye' },
+    { id: 'reader', label: 'Reader', icon: 'book' },
+    { id: 'library', label: 'Library', icon: 'bookmark' },
+    { id: 'downloads', label: 'Downloads', icon: 'download' },
+    { id: 'sources', label: 'Sources', icon: 'puzzle' },
+    { id: 'trackers', label: 'Trackers', icon: 'link' },
+    { id: 'account', label: 'Account', icon: 'user' },
+    { id: 'about', label: 'About', icon: 'info' },
   ];
   const tab = $derived(TABS.find((entry) => entry.id === route.path.split('/')[2]) ?? TABS[0]);
 
@@ -55,8 +57,8 @@
   const deviceName = (device: Device) => DEVICES.find(([each]) => each === device)?.[1] ?? device;
   const FOLLOWS: [Theme['follow'], string][] = [
     ['system', 'System'],
-    ['light', 'Day'],
-    ['dark', 'Night'],
+    ['light', 'Light'],
+    ['dark', 'Dark'],
   ];
 
   let error = $state<string | null>(null);
@@ -101,7 +103,7 @@
   async function copy() {
     // The browser's clipboard is offered over HTTPS only; copyText also copies the old way.
     if (!(await copyText(exported))) {
-      error = 'The theme could not be copied from here. Select the text and copy it by hand.';
+      error = 'Could not copy the theme. Select the text and copy it manually.';
       return;
     }
     copied = true;
@@ -114,14 +116,14 @@
     try {
       raw = JSON.parse(pasted);
     } catch {
-      error = 'That is not a theme: it does not read as JSON.';
+      error = 'Invalid theme: the text is not valid JSON.';
       return;
     }
     const next = sound(raw);
     const worst = Math.min(...[next.light, next.dark].map((name) => contrast(palette(next, name).paper, palette(next, name).ink)));
     if (worst < ENOUGH && !agreed) {
       agreed = true;
-      error = `This theme's ink on paper has a contrast of ${worst.toFixed(1)} to 1, under the ${ENOUGH} that reads well. Press Import again to use it anyway.`;
+      error = `This theme has a contrast ratio of ${worst.toFixed(1)}:1, below the recommended ${ENOUGH}:1. Select Import again to use it anyway.`;
       return;
     }
     agreed = false;
@@ -392,7 +394,7 @@
 
   function leaveTwoStep() {
     if (!twoStepPassword) {
-      twoStepError = 'Type your password first.';
+      twoStepError = 'Enter your password first.';
       return;
     }
     withTwoStep(async () => {
@@ -492,10 +494,10 @@
     plan.is
       ? [
           !plan.is.trackers && 'Trackers',
-          !plan.is.autoDownload && 'Downloading new chapters by themselves',
-          !plan.is.opds && 'Reading apps over OPDS',
-          !plan.is.proxy && 'A proxy for sites that turn the server away',
-          tooOften(6) && `Checking the library by itself more often than every ${plan.is.updatesEvery} hours`,
+          !plan.is.autoDownload && 'Automatic downloads',
+          !plan.is.opds && 'OPDS reading apps',
+          !plan.is.proxy && 'Proxy',
+          tooOften(6) && `Library updates more often than every ${plan.is.updatesEvery} hours`,
         ].filter((what): what is string => typeof what === 'string')
       : [],
   );
@@ -552,13 +554,13 @@
 
   async function copyInvite() {
     if (await copyText(inviteLink)) linkCopied = true;
-    else invitesError = 'The link could not be copied from here. Select it and copy it by hand.';
+    else invitesError = 'Could not copy the link. Select it and copy it manually.';
   }
 
   function inviteState(invite: Invite): string {
     if (invite.usedAt) return `Used ${ago(invite.usedAt)}${invite.usedBy ? ` by ${invite.usedBy}` : ''}`;
-    if (invite.expiresAt * 1000 < Date.now()) return 'Ran out unused';
-    return `Open until ${new Date(invite.expiresAt * 1000).toLocaleDateString()}`;
+    if (invite.expiresAt * 1000 < Date.now()) return 'Expired';
+    return `Valid until ${new Date(invite.expiresAt * 1000).toLocaleDateString()}`;
   }
 
   // ---------- the solver ----------
@@ -652,7 +654,7 @@
     .then((health) => ((version = health.version), (localDir = health.localDir), (proxySetting = health.proxySetting ?? 'admin')))
     .catch(() => {});
 
-  // What "Export my files" would hold, asked for when the Downloads group opens.
+  // What "Export downloads" would hold, asked for when the Downloads group opens.
   type FilesSize = { titles: number; chapters: number; bytes: number };
   let files = $state<FilesSize | null>(null);
   $effect(() => {
@@ -692,10 +694,10 @@
 
   // How often the library may be checked by itself, in hours; 0 is only when asked.
   const CHECKS = [
-    [0, 'Only when asked'],
+    [0, 'Manual only'],
     [6, 'Every 6 hours'],
     [12, 'Every 12 hours'],
-    [24, 'Once a day'],
+    [24, 'Daily'],
     [48, 'Every 2 days'],
   ] as const;
 
@@ -777,7 +779,7 @@
     notifyNote = 'Sending…';
     try {
       await send('POST', '/notify/test');
-      notifyNote = 'Sent. If nothing arrived, check the address.';
+      notifyNote = 'Test sent. If it did not arrive, check the address.';
     } catch (e) {
       notifyNote = message(e);
     }
@@ -821,7 +823,7 @@
     pushNote = 'Sending…';
     try {
       const sent = await push.test();
-      pushNote = sent ? `Sent to ${sent} ${sent === 1 ? 'device' : 'devices'}.` : 'No device took it. Turn notifications off and on again here.';
+      pushNote = sent ? `Sent to ${sent} ${sent === 1 ? 'device' : 'devices'}.` : 'No device received it. Turn notifications off and on again on this device.';
       await loadPush();
     } catch (e) {
       pushNote = message(e);
@@ -850,7 +852,7 @@
     error = null;
     try {
       const made = await send<{ unchanged?: boolean }>('POST', '/backups');
-      backupNote = made.unchanged ? 'Nothing changed since the last backup, so it was kept and no new one was made.' : null;
+      backupNote = made.unchanged ? 'No changes since the last backup.' : null;
       await loadBackups();
     } catch (e) {
       error = message(e);
@@ -947,9 +949,9 @@
   </button>
 {/snippet}
 
-{#snippet swatches(slot: 'light' | 'dark', label: string, hint: string)}
-  <div class="set stack" role="group" aria-label={label}>
-    <div class="what"><strong>{label}</strong><span>{hint}</span></div>
+{#snippet swatches(slot: 'light' | 'dark', label: string)}
+  <div class="set stack" data-tips role="group" aria-label={label}>
+    <What {label} />
     <div class="how">
       {#each names as name (name)}
         {@const colors = palette(t, name)}
@@ -987,28 +989,27 @@
     <div class="pane">
       <div class="section-head">
         <h2 class="display">{tab.label.toUpperCase()}</h2>
-        <span class="muted">{tab.about}</span>
       </div>
 
       <Notice {error} />
 
       {#if tab.id === 'appearance'}
         <section class="card">
-          <h3>Theme</h3>
-          <div class="set">
-            <div class="what"><strong>Show</strong><span>System follows the device between the day and the night theme.</span></div>
+          <CardHead title="Theme" />
+          <div class="set" data-tips>
+            <What label="Mode" tip="System follows your device’s light or dark setting." />
             <div class="how">
-              <div class="seg" role="group" aria-label="Which theme shows">
+              <div class="seg" role="group" aria-label="Mode">
                 {#each FOLLOWS as [value, label] (value)}
                   <button aria-pressed={t.follow === value} onclick={() => change({ follow: value })}>{label}</button>
                 {/each}
               </div>
             </div>
           </div>
-          {@render swatches('light', 'Day theme', 'Used when the device is in light mode.')}
-          {@render swatches('dark', 'Night theme', 'Used when the device is in dark mode.')}
-          <div class="set stack" role="group" aria-label="Spot color">
-            <div class="what"><strong>Spot color</strong><span>The one accent: main buttons, badges, highlights.</span></div>
+          {@render swatches('light', 'Light theme')}
+          {@render swatches('dark', 'Dark theme')}
+          <div class="set stack" data-tips role="group" aria-label="Accent color">
+            <What label="Accent color" tip="Used for primary buttons, badges and highlights." />
             <div class="how">
               {#each Object.entries(SPOTS) as [name, color] (name)}
                 <button class="btn swatch" aria-pressed={t.spot.toUpperCase() === color} style:background={color} style:color="#111111" style:border-color="var(--ink)" onclick={() => change({ spot: color })}>
@@ -1016,7 +1017,7 @@
                 </button>
               {/each}
               <label class="btn picker">
-                Your own
+                Custom
                 <input type="color" value={t.spot} onchange={(e) => change({ spot: e.currentTarget.value })} />
               </label>
             </div>
@@ -1024,110 +1025,104 @@
         </section>
 
         <section class="card">
-          <h3>Custom colors</h3>
-          <div class="set stack" role="group" aria-label="Custom colors">
-            <div class="what"><strong>Paper and ink</strong><span>They go into whichever of the two themes is showing now.</span></div>
+          <CardHead title="Custom colors" />
+          <div class="set stack" data-tips role="group" aria-label="Custom colors">
+            <What label="Background and text" tip="Applied to the theme currently in use." />
             <div class="how">
-              <label class="btn picker">Paper <input type="color" bind:value={paper} oninput={() => (agreed = false)} /></label>
-              <label class="btn picker">Ink <input type="color" bind:value={ink} oninput={() => (agreed = false)} /></label>
-              <span class="sample" style:background={paper} style:color={ink} style:border-color={ink}>Ink on paper, {ratio.toFixed(1)} to 1</span>
+              <label class="btn picker">Background <input type="color" bind:value={paper} oninput={() => (agreed = false)} /></label>
+              <label class="btn picker">Text <input type="color" bind:value={ink} oninput={() => (agreed = false)} /></label>
+              <span class="sample" style:background={paper} style:color={ink} style:border-color={ink}>Contrast {ratio.toFixed(1)}:1</span>
               <button class="btn ink" onclick={useCustom}>
-                {weak && agreed ? 'Use them anyway' : 'Use these colors'}
+                {weak && agreed ? 'Apply anyway' : 'Apply'}
               </button>
             </div>
             {#if weak}
               <p class="warn" role="status">
-                <strong>Hard to read.</strong> Text wants a contrast of at least {ENOUGH} to 1 between ink and paper; these give {ratio.toFixed(1)}.
-                {agreed ? 'Press again to use them anyway.' : ''}
+                <strong>Low contrast.</strong> A ratio of at least {ENOUGH}:1 is recommended.
+                {agreed ? 'Select Apply anyway to continue.' : ''}
               </p>
             {/if}
           </div>
         </section>
 
         <section class="card">
-          <h3>Print effects</h3>
-          <div class="set">
-            <div class="what"><strong>Hard shadows</strong><span>The offset ink shadow under covers, panels and buttons.</span></div>
-            <div class="how">{@render toggle(t.shadows, 'Hard shadows', () => change({ shadows: !t.shadows }))}</div>
+          <CardHead title="Effects" />
+          <div class="set" data-tips>
+            <What label="Shadows" tip="Solid offset shadows under covers, panels and buttons." />
+            <div class="how">{@render toggle(t.shadows, 'Shadows', () => change({ shadows: !t.shadows }))}</div>
           </div>
-          <div class="set">
-            <div class="what"><strong>Halftone dots</strong><span>The dotted screen behind covers and empty spaces.</span></div>
-            <div class="how">{@render toggle(t.dots, 'Halftone dots', () => change({ dots: !t.dots }))}</div>
+          <div class="set" data-tips>
+            <What label="Halftone pattern" tip="Dotted texture behind covers and empty areas." />
+            <div class="how">{@render toggle(t.dots, 'Halftone pattern', () => change({ dots: !t.dots }))}</div>
           </div>
         </section>
 
         <section class="card">
-          <h3>This device</h3>
-          <div class="set">
-            <div class="what"><strong>Size</strong><span>Text and controls together. Like the two below, kept on this device alone: a phone and a desk want different answers.</span></div>
+          <CardHead title="Display" tip="These settings apply to this device only." />
+          <div class="set" data-tips>
+            <What label="Interface scale" tip="Scales text and controls together." />
             <div class="how">
-              <div class="seg" role="group" aria-label="Size of text and controls">
+              <div class="seg" role="group" aria-label="Interface scale">
                 {#each SIZES as [value, label] (value)}
                   <button aria-pressed={d.size === value} onclick={() => setDisplay({ size: value })}>{label}</button>
                 {/each}
               </div>
             </div>
           </div>
-          <div class="set">
-            <div class="what"><strong>Covers</strong><span>Small puts three across a phone's screen, the others two.</span></div>
+          <div class="set" data-tips>
+            <What label="Cover size" tip="On phones, Small shows three covers per row and the other sizes show two." />
             <div class="how">
-              <div class="seg" role="group" aria-label="Size of covers">
+              <div class="seg" role="group" aria-label="Cover size">
                 {#each COVERS as [value, label] (value)}
                   <button aria-pressed={d.covers === value} onclick={() => setDisplay({ covers: value })}>{label}</button>
                 {/each}
               </div>
             </div>
           </div>
-          <div class="set">
-            <div class="what"><strong>Menu</strong><span>Along the bottom it is under the thumb. Automatic puts it there on a narrow screen.</span></div>
+          <div class="set" data-tips>
+            <What label="Navigation bar" tip="Automatic places it at the bottom on narrow screens." />
             <div class="how">
-              <div class="seg" role="group" aria-label="Where the menu sits">
+              <div class="seg" role="group" aria-label="Navigation bar">
                 {#each MENUS as [value, label] (value)}
                   <button aria-pressed={d.tabs === value} onclick={() => setDisplay({ tabs: value })}>{label}</button>
                 {/each}
               </div>
             </div>
           </div>
-          <div class="set">
-            <div class="what"><strong>Still screen</strong><span>Nothing moves or fades, and there are no shadows: for an e-ink reader, which shows every frame of a movement.</span></div>
-            <div class="how">{@render toggle(d.still, 'Still screen', () => setDisplay({ still: !d.still }))}</div>
+          <div class="set" data-tips>
+            <What label="Reduce motion" tip="Turns off all animations and shadows. Recommended for e-ink screens." />
+            <div class="how">{@render toggle(d.still, 'Reduce motion', () => setDisplay({ still: !d.still }))}</div>
           </div>
-          <div class="set">
-            <div class="what"><strong>Library in pages</strong><span>A page of titles at a time, turned with buttons, instead of one long list.</span></div>
+          <div class="set" data-tips>
+            <What label="Library pagination" tip="Splits the library into pages instead of one continuous list." />
             <div class="how">
-              <select class="btn" aria-label="Library in pages" value={String(d.pages)} onchange={(e) => setDisplay({ pages: Number(e.currentTarget.value) })}>
+              <select class="btn" aria-label="Library pagination" value={String(d.pages)} onchange={(e) => setDisplay({ pages: Number(e.currentTarget.value) })}>
                 {#each PAGES as [value, label] (value)}<option value={String(value)}>{label}</option>{/each}
               </select>
             </div>
           </div>
-          <div class="set">
-            <div class="what">
-              <strong>Incognito</strong>
-              <span>Reading on this device leaves no trace: no place kept, no history, nothing sent to trackers, nothing downloaded ahead.</span>
-            </div>
-            <div class="how">{@render toggle(d.incognito, 'Incognito', () => setDisplay({ incognito: !d.incognito }))}</div>
+          <div class="set" data-tips>
+            <What label="Incognito mode" tip="Reading on this device is not recorded: no progress, history, tracker updates or automatic downloads." />
+            <div class="how">{@render toggle(d.incognito, 'Incognito mode', () => setDisplay({ incognito: !d.incognito }))}</div>
           </div>
-          <div class="set">
-            <div class="what">
-              <strong>On a phone's home screen</strong>
-              <span>Add Mango to it from the browser's share menu, and it opens as an app of its own, without the address bar.</span>
-            </div>
+          <div class="set" data-tips>
+            <What label="Install as an app" tip="On a phone or tablet, choose Add to Home Screen in the browser’s share menu. Mango then opens like an app." />
           </div>
         </section>
 
         <section class="card">
-          <h3>Move a theme between devices</h3>
-          <div class="set stack">
+          <CardHead title="Import and export theme" />
+          <div class="set stack" data-tips>
             <label class="swap">
-              <span>This theme</span>
+              <span>Current theme</span>
               <textarea readonly rows="6" value={exported}></textarea>
             </label>
             <button class="btn" onclick={copy}>{copied ? 'Copied' : 'Copy'}</button>
           </div>
-          <div class="set stack">
+          <div class="set stack" data-tips>
             <label class="swap">
-              <span>A theme to bring in</span>
-              <textarea rows="6" bind:value={pasted} oninput={() => (agreed = false)} placeholder="Paste a theme here"></textarea>
+              <span>Import theme</span>
+              <textarea rows="6" bind:value={pasted} oninput={() => (agreed = false)} placeholder="Paste theme JSON"></textarea>
             </label>
             <button class="btn ink" disabled={!pasted.trim()} onclick={importTheme}>Import</button>
           </div>
@@ -1136,36 +1131,27 @@
         {@const name = KINDS.find((entry) => entry.id === kind)?.name.toLowerCase()}
         {@const apart = byDevice()}
         <section class="card">
-          <h3>Devices</h3>
-          <div class="set">
-            <div class="what">
-              <strong>Each device its own</strong>
-              <span>Page size, two pages, strip width, tap zones, scrolling and pages loaded ahead are kept apart for phones, tablets and computers: fit height on a desk, fit width on a phone. Every phone shares one set, so a new phone reads like the last. Off, every device reads the same.</span>
-            </div>
-            <div class="how">{@render toggle(apart, 'Each device its own', () => setPref('reader.byDevice', !apart).catch((e) => (error = message(e))))}</div>
+          <CardHead title="Devices" />
+          <div class="set" data-tips>
+            <What label="Separate settings per device" tip="Keeps page fit, tap zones, scrolling and preloading separate for phones, tablets and computers. When off, all devices share the same settings." />
+            <div class="how">{@render toggle(apart, 'Separate settings per device', () => setPref('reader.byDevice', !apart).catch((e) => (error = message(e))))}</div>
           </div>
-          <div class="set">
-            <div class="what">
-              <strong>This device is</strong>
-              <span>Told by its screen: a small touch screen is a phone, a large one a tablet, one with a mouse a computer. Kept on this device alone.</span>
-            </div>
+          <div class="set" data-tips>
+            <What label="Device type" tip="Detected from the screen. Change it if the detection is wrong." />
             <div class="how">
-              <select class="btn" aria-label="This device is" value={display.value.device} onchange={(e) => ((picked = null), setDisplay({ device: e.currentTarget.value as 'auto' | Device }))}>
+              <select class="btn" aria-label="Device type" value={display.value.device} onchange={(e) => ((picked = null), setDisplay({ device: e.currentTarget.value as 'auto' | Device }))}>
                 <option value="auto">Automatic ({deviceName(detectDevice())})</option>
                 {#each DEVICES as [value, label] (value)}<option {value}>{label}</option>{/each}
               </select>
             </div>
           </div>
           {#if apart}
-            <div class="set">
-              <div class="what">
-                <strong>Settings for</strong>
-                <span>The marked settings below are for this kind of device. Pick another to set it up from here.</span>
-              </div>
+            <div class="set" data-tips>
+              <What label="Configure for" tip="Settings marked with a device name apply to this type of device." />
               <div class="how">
-                <div class="seg" role="group" aria-label="Kind of device">
+                <div class="seg" role="group" aria-label="Configure for">
                   {#each DEVICES as [value, label] (value)}
-                    <button aria-pressed={forDevice === value} onclick={() => (picked = value)}>{label}{value === here ? ' (this one)' : ''}</button>
+                    <button aria-pressed={forDevice === value} onclick={() => (picked = value)}>{label}{value === here ? ' (current)' : ''}</button>
                   {/each}
                 </div>
               </div>
@@ -1173,73 +1159,68 @@
           {/if}
         </section>
         <section class="card">
-          <h3>Kind of series</h3>
-          <div class="set">
-            <div class="what">
-              <strong>Settings for</strong>
-              <span>Mango tells the kinds apart by a title's tags and its source. From inside the reader a title can be told what it is, and keep settings of its own.</span>
-            </div>
+          <CardHead title="Reading profile" />
+          <div class="set" data-tips>
+            <What label="Series type" tip="Detected from a title’s tags and source. You can override it for a title in the reader." />
             <div class="how">
-              <div class="seg" role="group" aria-label="Kind of series">
+              <div class="seg" role="group" aria-label="Series type">
                 {#each KINDS as entry (entry.id)}
                   <button aria-pressed={kind === entry.id} onclick={() => (kind = entry.id)}>{entry.name}</button>
                 {/each}
               </div>
             </div>
           </div>
-          <div class="set">
-            <div class="what"><strong>Start over</strong><span>Puts every {name} setting below back to how Mango ships it.</span></div>
+          <div class="set" data-tips>
+            <What label="Restore defaults" />
             <div class="how"><button class="btn" onclick={() => setProfile(kind, null)}>Reset {name}</button></div>
           </div>
         </section>
         <ReaderPrefs value={profile(kind, forDevice)} onchange={(patch) => setProfile(kind, patch, forDevice)} device={apart ? deviceName(forDevice) : undefined} />
 
         <section class="card">
-          <h3>While reading</h3>
-          <div class="set">
-            <div class="what">
-              <strong>Data saver on this device</strong>
-              <span>Pages come smaller, no wider than a phone shows them, for reading on mobile data. Only this browser asks for them so; Mango makes each one the first time.</span>
-              {#if saverByBrowser}<span class="by-browser">On because this browser asks sites to save data.</span>{/if}
-            </div>
-            <div class="how">{@render toggle(saver, 'Data saver on this device', () => { setSavingData((saver = !saver)); saverByBrowser = false; })}</div>
+          <CardHead title="Reading" />
+          <div class="set" data-tips>
+            <What label="Data saver" tip="Loads smaller pages to reduce data usage. Applies to this device only.">
+              {#if saverByBrowser}<span class="by-browser">On because your browser requests reduced data usage.</span>{/if}
+            </What>
+            <div class="how">{@render toggle(saver, 'Data saver', () => { setSavingData((saver = !saver)); saverByBrowser = false; })}</div>
           </div>
-          <div class="set">
-            <div class="what"><strong>Download ahead</strong><span>Opening a chapter of a library title queues the next few for download, so they read with no wait or no connection.</span></div>
+          <div class="set" data-tips>
+            <What label="Download ahead" tip="Downloads the next chapters when you open a chapter of a library title." />
             <div class="how">
               <select class="btn" aria-label="Chapters downloaded ahead" value={String(pref('reader.downloadAhead', 0))} onchange={(e) => setPref('reader.downloadAhead', Number(e.currentTarget.value))}>
-                <option value="0">None</option>
-                {#each [1, 2, 3, 5, 10] as n (n)}<option value={String(n)}>The next {n}</option>{/each}
+                <option value="0">Off</option>
+                {#each [1, 2, 3, 5, 10] as n (n)}<option value={String(n)}>Next {n}</option>{/each}
               </select>
             </div>
           </div>
-          <div class="set">
-            <div class="what"><strong>Mark other uploads read</strong><span>Reading a chapter to its end marks its uploads by other groups, or from other sources of the title, read too.</span></div>
-            <div class="how">{@render toggle(pref('chapters.markDuplicates', false), 'Mark other uploads read', () => flip('chapters.markDuplicates'))}</div>
+          <div class="set" data-tips>
+            <What label="Mark duplicate chapters as read" tip="Also marks the same chapter from other groups or sources as read." />
+            <div class="how">{@render toggle(pref('chapters.markDuplicates', false), 'Mark duplicate chapters as read', () => flip('chapters.markDuplicates'))}</div>
           </div>
         </section>
 
         <section class="card">
-          <h3>Keys</h3>
-          <p class="muted">What each key does in the reader. Arrows, Space, Home, End and Escape keep their own work.</p>
+          <CardHead title="Keyboard shortcuts" tip="Arrow keys, Space, Home, End and Escape cannot be reassigned." />
           <ul class="rows">
             {#each ACTIONS as action (action.id)}
               <li>
-                <span class="main"><strong>{action.label}</strong><span>{keysOf(action).map(shownKey).join(', ') || 'No key'}</span></span>
-                <button class="btn" aria-pressed={listening === action.id} onclick={() => (listening = listening === action.id ? null : action.id)}>
+                <span class="main"><strong>{action.label}</strong></span>
+                <span class="tools"><span class="keys">{#each keysOf(action) as key (key)}<kbd>{shownKey(key)}</kbd>{:else}<span class="muted">Not assigned</span>{/each}</span>
+                <button class="btn" aria-label="{listening === action.id ? 'Press a key for' : 'Change'} {action.label}" aria-pressed={listening === action.id} onclick={() => (listening = listening === action.id ? null : action.id)}>
                   {listening === action.id ? 'Press a key…' : 'Change'}
-                </button>
+                </button></span>
               </li>
             {/each}
           </ul>
-          <div class="set">
-            <div class="what"><strong>Start over</strong><span>Every key back to what Mango ships.</span></div>
-            <div class="how"><button class="btn" onclick={() => setPref('reader.keys', null)}>Reset keys</button></div>
+          <div class="set" data-tips>
+            <What label="Restore defaults" />
+            <div class="how"><button class="btn" onclick={() => setPref('reader.keys', null)}>Reset shortcuts</button></div>
           </div>
         </section>
       {:else if tab.id === 'library'}
         <section class="card">
-          <h3>Categories</h3>
+          <CardHead title="Categories" />
           <ul class="rows">
             {#each categories as c, index (c.id)}
               <li>
@@ -1254,145 +1235,69 @@
                   <span class="tools">
                     <select
                       class="btn"
-                      aria-label="Where {c.name} sits"
+                      aria-label="Parent of {c.name}"
                       value={String(c.parent ?? 0)}
                       onchange={(e) => attempt(() => send('PUT', `/categories/${c.id}`, { parent: Number(e.currentTarget.value) }))}
                     >
-                      <option value="0">At the top</option>
+                      <option value="0">Top level</option>
                       {#each categories.filter((other) => other.id !== c.id) as other (other.id)}<option value={String(other.id)}>Inside {other.name}</option>{/each}
                     </select>
                     <button class="btn icon" aria-label="Move {c.name} up" disabled={index === 0} onclick={() => move(index, -1)}><Icon name="up" /></button>
                     <button class="btn icon" aria-label="Move {c.name} down" disabled={index === categories.length - 1} onclick={() => move(index, 1)}><Icon name="down" /></button>
                     <button class="btn" onclick={() => ((editing = c.id), (renamed = c.name))}>Rename</button>
-                    <button class="btn" onclick={() => remove(c.id)}><Icon name="trash" size={18} />{doomed === c.id ? 'Really remove?' : 'Remove'}</button>
+                    <button class="btn" onclick={() => remove(c.id)}><Icon name="trash" size={18} />{doomed === c.id ? 'Confirm removal' : 'Remove'}</button>
                   </span>
                 {/if}
               </li>
             {/each}
           </ul>
-          <form class="set" onsubmit={add}>
+          <form class="set" data-tips onsubmit={add}>
             <label class="field grow"><span class="sr">Name of a new category</span><Icon name="plus" size={18} stroke={3} /><input bind:value={fresh} placeholder="New category" required maxlength="60" /></label>
             <button class="btn ink">Add category</button>
           </form>
         </section>
 
         <section class="card">
-          <h3>Title page</h3>
-          <div class="set">
-            <div class="what"><strong>Show the whole summary</strong><span>Off: a long summary shows its first lines, with More for the rest.</span></div>
-            <div class="how">{@render toggle(pref('title.wholeSummary', false), 'Show the whole summary', () => flip('title.wholeSummary'))}</div>
+          <CardHead title="Title page" />
+          <div class="set" data-tips>
+            <What label="Expand summaries" tip="Shows the full summary instead of the first few lines." />
+            <div class="how">{@render toggle(pref('title.wholeSummary', false), 'Expand summaries', () => flip('title.wholeSummary'))}</div>
           </div>
         </section>
 
         <section class="card">
-          <h3>New chapters</h3>
-          <div class="set">
-            <div class="what"><strong>Check the library</strong><span>How often Mango looks for new chapters by itself.</span></div>
+          <CardHead title="Library updates" />
+          <div class="set" data-tips>
+            <What label="Update frequency" tip="How often Mango checks for new chapters." />
             <div class="how">
-              {#if plan.is?.updatesEvery && tooOften(6)}<Locked label="Every {plan.is.updatesEvery} h at most" />{/if}
-              <select class="btn" aria-label="Check the library for new chapters" value={String(pref('updates.hours', 12))} onchange={(e) => setPref('updates.hours', Number(e.currentTarget.value))}>
+              {#if plan.is?.updatesEvery && tooOften(6)}<Locked label="Minimum {plan.is.updatesEvery} h" />{/if}
+              <select class="btn" aria-label="Update frequency" value={String(pref('updates.hours', 12))} onchange={(e) => setPref('updates.hours', Number(e.currentTarget.value))}>
                 {#each CHECKS as [hours, label] (hours)}
                   <option value={String(hours)} disabled={tooOften(hours)}>{label}{tooOften(hours) ? ' (not in your plan)' : ''}</option>
                 {/each}
               </select>
             </div>
           </div>
-          <div class="set">
-            <div class="what"><strong>Skip completed titles</strong><span>A finished series gets no more chapters.</span></div>
+          <div class="set" data-tips>
+            <What label="Skip completed titles" />
             <div class="how">{@render toggle(pref('updates.skipCompleted', false), 'Skip completed titles', () => flip('updates.skipCompleted'))}</div>
           </div>
-          <div class="set">
-            <div class="what"><strong>Skip titles with unread chapters</strong><span>Catch up first, then look for more.</span></div>
+          <div class="set" data-tips>
+            <What label="Skip titles with unread chapters" />
             <div class="how">{@render toggle(pref('updates.skipUnread', false), 'Skip titles with unread chapters', () => flip('updates.skipUnread'))}</div>
           </div>
-          <div class="set">
-            <div class="what"><strong>Skip titles not started</strong><span>A title none of whose chapters was opened yet waits until one is.</span></div>
-            <div class="how">{@render toggle(pref('updates.skipUnstarted', false), 'Skip titles not started', () => flip('updates.skipUnstarted'))}</div>
+          <div class="set" data-tips>
+            <What label="Skip unstarted titles" tip="Titles you have not opened a chapter of are not checked." />
+            <div class="how">{@render toggle(pref('updates.skipUnstarted', false), 'Skip unstarted titles', () => flip('updates.skipUnstarted'))}</div>
           </div>
-          <div class="set">
-            <div class="what">
-              <strong>Wait for the day a chapter is expected</strong>
-              <span>A weekly series is asked around its day, going by the dates of its chapters. A title without dates is asked every time.</span>
-            </div>
-            <div class="how">{@render toggle(pref('updates.smart', false), 'Wait for the day a chapter is expected', () => flip('updates.smart'))}</div>
-          </div>
-          <div class="set stack">
-            <div class="what">
-              <strong>Tell me of new chapters</strong>
-              <span>
-                After each check that finds new chapters, Mango sends word to this address: an ntfy topic, a Discord channel's webhook, or any address that takes a JSON
-                post. It has to be on the internet and HTTPS, unless whoever runs this Mango allowed otherwise.
-              </span>
-            </div>
-            <div class="how">
-              <label class="field grow">
-                <span class="sr">Address for notifications</span>
-                <input type="url" value={pref('notify.url', '')} placeholder="https://ntfy.sh/your-topic" autocomplete="off" onchange={(e) => setPref('notify.url', e.currentTarget.value.trim() || null)} />
-              </label>
-              <select class="btn" aria-label="Kind of address" value={pref('notify.kind', 'ntfy')} onchange={(e) => setPref('notify.kind', e.currentTarget.value)}>
-                <option value="ntfy">ntfy</option>
-                <option value="discord">Discord</option>
-                <option value="webhook">Webhook (JSON)</option>
-              </select>
-              <button class="btn" disabled={!pref('notify.url', '')} onclick={testNotify}>Send a test</button>
-            </div>
-            {#if notifyNote}<p class="muted" role="status">{notifyNote}</p>{/if}
-          </div>
-          <div class="set stack">
-            <div class="what">
-              <strong>Sign-in for the address</strong>
-              <span>
-                For an address that asks for a key, such as an ntfy topic behind an access token: a header sent with each message, written as
-                <code>Name: value</code>. Mango keeps it and never shows it again.
-              </span>
-            </div>
-            {#if notifyHeader}
-              <div class="how">
-                <span>Sent with each message: <strong>{notifyHeader}</strong></span>
-                <button class="btn" onclick={() => saveHeader(null, '')}>Remove</button>
-              </div>
-            {:else}
-              <form class="how" onsubmit={(e) => saveHeader(e, headerText)}>
-                <label class="field grow">
-                  <span class="sr">Header sent with notifications</span>
-                  <input type="password" bind:value={headerText} placeholder="Authorization: Bearer tk_..." autocomplete="off" required />
-                </label>
-                <button class="btn">Save</button>
-              </form>
-            {/if}
-          </div>
-          <div class="set stack">
-            <div class="what">
-              <strong>Notify this device</strong>
-              <span>
-                After each check that finds new chapters, this browser shows a notification, with Mango closed too. Each device turns it on or off for itself{#if pushDevices > 0}; {pushDevices}
-                  {pushDevices === 1 ? 'device has' : 'devices have'} it on now{/if}.
-              </span>
-            </div>
-            {#if pushUnable}
-              <p class="muted">{pushUnable}</p>
-            {:else}
-              <div class="how">
-                {@render toggle(pushOn, 'Notify this device', flipPush)}
-                <button class="btn" disabled={!pushDevices || pushBusy} onclick={testPush}>Send a test</button>
-              </div>
-            {/if}
-            {#if pushNote}<p class="muted" role="status">{pushNote}</p>{/if}
-          </div>
-          <div class="set">
-            <div class="what">
-              <strong>Tell me of problems too</strong>
-              <span>
-                Word goes to the address and the devices above when a source has failed for 3 days, a backup could not be made or copied, or downloads stopped because the
-                disk is full. Once for each problem.
-              </span>
-            </div>
-            <div class="how">{@render toggle(pref('notify.problems', false), 'Tell me of problems too', () => flip('notify.problems'))}</div>
+          <div class="set" data-tips>
+            <What label="Smart schedule" tip="Checks each title around its expected release day, based on past chapters." />
+            <div class="how">{@render toggle(pref('updates.smart', false), 'Smart schedule', () => flip('updates.smart'))}</div>
           </div>
           {#if categories.length}
-            {#each [['updates.categories', 'Only these categories', 'None picked: all of them.'], ['updates.excluded', 'Never these categories', 'Left out even when picked above.']] as [key, label, hint] (key)}
-              <div class="set stack" role="group" aria-label={label}>
-                <div class="what"><strong>{label}</strong><span>{hint}</span></div>
+            {#each [['updates.categories', 'Included categories', 'If none are selected, all categories are checked.'], ['updates.excluded', 'Excluded categories', 'Always skipped, even if included above.']] as [key, label, hint] (key)}
+              <div class="set stack" data-tips role="group" aria-label={label}>
+                <What {label} tip={hint} />
                 <div class="how">
                   {#each categories as c (c.id)}
                     <button class="btn pill" aria-pressed={pref<number[]>(key, []).includes(c.id)} onclick={() => toggleIn(key, c.id)}>{c.name}</button>
@@ -1402,144 +1307,168 @@
             {/each}
           {/if}
         </section>
+
+        <section class="card">
+          <CardHead title="Notifications" />
+          <div class="set stack" data-tips>
+            <What label="Notification address" tip="Notified after new chapters are found. Supports an ntfy topic, a Discord webhook or any endpoint that accepts JSON. It must be a public HTTPS address unless the server allows others." />
+            <div class="how wide">
+              <label class="field grow">
+                <span class="sr">Notification address</span>
+                <input type="url" value={pref('notify.url', '')} placeholder="https://ntfy.sh/your-topic" autocomplete="off" onchange={(e) => setPref('notify.url', e.currentTarget.value.trim() || null)} />
+              </label>
+              <select class="btn" aria-label="Address type" value={pref('notify.kind', 'ntfy')} onchange={(e) => setPref('notify.kind', e.currentTarget.value)}>
+                <option value="ntfy">ntfy</option>
+                <option value="discord">Discord</option>
+                <option value="webhook">Webhook (JSON)</option>
+              </select>
+              <button class="btn" disabled={!pref('notify.url', '')} onclick={testNotify}>Send test</button>
+            </div>
+            {#if notifyNote}<p class="muted" role="status">{notifyNote}</p>{/if}
+          </div>
+          <div class="set stack" data-tips>
+            <What label="Authentication header" tip="For addresses that require a key, such as a protected ntfy topic. Use the format “Name: value”. It is hidden after saving." />
+            {#if notifyHeader}
+              <div class="how">
+                <span>Saved: <strong>{notifyHeader}</strong></span>
+                <button class="btn" onclick={() => saveHeader(null, '')}>Remove</button>
+              </div>
+            {:else}
+              <form class="how wide" onsubmit={(e) => saveHeader(e, headerText)}>
+                <label class="field grow">
+                  <span class="sr">Authentication header</span>
+                  <input type="password" bind:value={headerText} placeholder="Authorization: Bearer tk_..." autocomplete="off" required />
+                </label>
+                <button class="btn">Save</button>
+              </form>
+            {/if}
+          </div>
+          <div class="set stack" data-tips>
+            <What label="Push notifications" tip="Shows notifications for new chapters on this device, even when Mango is closed.">
+              {#if pushDevices > 0}<span>Active on {counted(pushDevices, 'device')}</span>{/if}
+            </What>
+            {#if pushUnable}
+              <p class="muted">{pushUnable}</p>
+            {:else}
+              <div class="how">
+                {@render toggle(pushOn, 'Push notifications', flipPush)}
+                <button class="btn" disabled={!pushDevices || pushBusy} onclick={testPush}>Send test</button>
+              </div>
+            {/if}
+            {#if pushNote}<p class="muted" role="status">{pushNote}</p>{/if}
+          </div>
+          <div class="set" data-tips>
+            <What label="Problem alerts" tip="Alerts you once when a source fails for 3 days, a backup fails or the disk is full. Sent to the address and devices above." />
+            <div class="how">{@render toggle(pref('notify.problems', false), 'Problem alerts', () => flip('notify.problems'))}</div>
+          </div>
+        </section>
       {:else if tab.id === 'downloads'}
         <section class="card">
-          <h3>Files</h3>
-          <div class="set">
-            <div class="what"><strong>Save chapters as</strong><span>A CBZ file each, or a folder of its pages. Chapters saved already stay as they are.</span></div>
+          <CardHead title="Downloads" />
+          <div class="set" data-tips>
+            <What label="File format" tip="Applies to new downloads only." />
             <div class="how">
-              <select class="btn" aria-label="Save chapters as" value={pref('downloads.format', 'cbz')} onchange={(e) => setPref('downloads.format', e.currentTarget.value).catch((er) => (error = message(er)))}>
-                <option value="cbz">CBZ file</option>
-                <option value="folder">Folder of pages</option>
+              <select class="btn" aria-label="File format" value={pref('downloads.format', 'cbz')} onchange={(e) => setPref('downloads.format', e.currentTarget.value).catch((er) => (error = message(er)))}>
+                <option value="cbz">CBZ</option>
+                <option value="folder">Image folder</option>
               </select>
             </div>
           </div>
-          <div class="set">
-            <div class="what"><strong>Delete after reading</strong><span>A chapter's file goes once the chapter is read.</span></div>
-            <div class="how">{@render toggle(pref('downloads.deleteAfterReading', false), "Delete a chapter's file once it is read", () => flip('downloads.deleteAfterReading'))}</div>
+          <div class="set" data-tips>
+            <What label="Delete after reading" />
+            <div class="how">{@render toggle(pref('downloads.deleteAfterReading', false), 'Delete after reading', () => flip('downloads.deleteAfterReading'))}</div>
           </div>
-          <div class="set">
-            <div class="what"><strong>Pages at a time</strong><span>How many pages of a chapter are fetched side by side. Fewer for a source that turns away quick readers, more for a fast one.</span></div>
+          <div class="set" data-tips>
+            <What label="Parallel page downloads" tip="Use fewer for sources that limit requests, more for fast ones." />
             <div class="how">
-              <select class="btn" aria-label="Pages fetched at a time" value={String(pref('downloads.pagesAtOnce', 2))} onchange={(e) => setPref('downloads.pagesAtOnce', Number(e.currentTarget.value)).catch((er) => (error = message(er)))}>
+              <select class="btn" aria-label="Parallel page downloads" value={String(pref('downloads.pagesAtOnce', 2))} onchange={(e) => setPref('downloads.pagesAtOnce', Number(e.currentTarget.value)).catch((er) => (error = message(er)))}>
                 {#each [1, 2, 3, 4, 6] as n (n)}<option value={String(n)}>{n}</option>{/each}
               </select>
             </div>
           </div>
-          <div class="set">
-            <div class="what"><strong>Download queue</strong><span>What is being saved now, and what waits.</span></div>
-            <div class="how"><a class="btn" href="#/downloads"><Icon name="download" size={18} />Open the queue</a></div>
+          <div class="set" data-tips>
+            <What label="Download queue" />
+            <div class="how"><a class="btn" href="#/downloads"><Icon name="download" size={18} />Open queue</a></div>
           </div>
-          <div class="set">
-            <div class="what">
-              <strong>Export my files</strong>
-              <span>
-                Every downloaded chapter in one .zip, a folder for each title. Unzip it into the local folder of Mango or another Mihon-compatible app to read them
-                there.
-                {#if files?.chapters}{counted(files.chapters, 'chapter')} of {counted(files.titles, 'title')}, {sized(files.bytes)}.{:else if files}Nothing
-                  is downloaded yet.{/if}
-              </span>
-            </div>
+          <div class="set" data-tips>
+            <What label="Export downloads" tip="Saves all downloaded chapters as one .zip, organized by title. Works with the local folder of Mango and other Mihon-compatible apps.">
+              <span>{files?.chapters ? `${counted(files.chapters, 'chapter')} from ${counted(files.titles, 'title')}, ${sized(files.bytes)}` : files ? 'No downloads yet' : ''}</span>
+            </What>
             <div class="how">
               {#if files?.chapters}
-                <a class="btn" href="api/export/files" download><Icon name="upload" size={18} />Export files</a>
+                <a class="btn" href="api/export/files" download><Icon name="upload" size={18} />Export</a>
               {:else}
-                <button class="btn" disabled><Icon name="upload" size={18} />Export files</button>
+                <button class="btn" disabled><Icon name="upload" size={18} />Export</button>
               {/if}
             </div>
           </div>
-          <div class="set">
-            <div class="what">
-              <strong>Cached pages</strong>
-              <span>
-                Pages kept from reading online and browsing{cachedBytes ? `, ${sized(cachedBytes)}` : ''}. Mango keeps this under its own cap and fetches
-                them again when needed.{#if session.account} It does not count toward your storage.{/if}
-              </span>
-            </div>
+        </section>
+
+        <section class="card">
+          <CardHead title="Storage" />
+          <div class="set" data-tips>
+            <What label="Page cache" tip={`Pages kept from online reading. They are downloaded again when needed.${session.account ? ' Not counted toward your storage.' : ''}`}>
+              <span>{cachedBytes ? sized(cachedBytes) : 'Empty'}</span>
+            </What>
             <div class="how">
               <button class="btn" disabled={!cachedBytes} onclick={clearCache}><Icon name="refresh" size={18} />Clear cache</button>
             </div>
           </div>
-          <div class="set">
-            <div class="what">
-              <strong>Chapters already read</strong>
-              <span>
-                {#if readFiles?.chapters}
-                  {counted(readFiles.chapters, 'saved chapter')} read already, {sized(readFiles.bytes)}. Deleting their files keeps them in the library, read, and
-                  they can be read online or downloaded again.
-                {:else}
-                  None: every saved chapter is still unread.
-                {/if}
-              </span>
-            </div>
+          <div class="set" data-tips>
+            <What label="Read chapters" tip="Deletes only the files. The chapters stay in your library, marked as read.">
+              <span>{readFiles?.chapters ? `${counted(readFiles.chapters, 'downloaded chapter')}, ${sized(readFiles.bytes)}` : 'None'}</span>
+            </What>
             <div class="how">
-              <button class="btn" disabled={!readFiles?.chapters} onclick={clearRead}><Icon name="trash" size={18} />{clearingRead ? 'Really delete them?' : 'Delete those files'}</button>
+              <button class="btn" disabled={!readFiles?.chapters} onclick={clearRead}><Icon name="trash" size={18} />{clearingRead ? 'Confirm deletion' : 'Delete files'}</button>
             </div>
           </div>
-          <div class="set">
-            <div class="what">
-              <strong>Files of titles you left</strong>
-              <span>
-                {#if orphans.length}
-                  {counted(orphans.length, 'title')} no longer in the library still {orphans.length === 1 ? 'has' : 'have'} chapters saved:
-                  {orphans.map((o) => `${o.title} (${counted(o.chapters, 'chapter')}, ${sized(o.bytes)})`).join(', ')}. Their reading progress stays.
-                {:else}
-                  None: every saved chapter belongs to a title in the library.
-                {/if}
-              </span>
-            </div>
+          <div class="set" data-tips>
+            <What label="Removed titles" tip="Downloads of titles that are no longer in your library. Reading progress is kept.">
+              <span>{orphans.length ? orphans.map((o) => `${o.title} (${counted(o.chapters, 'chapter')}, ${sized(o.bytes)})`).join(', ') : 'None'}</span>
+            </What>
             <div class="how">
-              <button class="btn" disabled={!orphans.length} onclick={clearOrphans}><Icon name="trash" size={18} />{clearing ? 'Really delete them?' : 'Delete those files'}</button>
+              <button class="btn" disabled={!orphans.length} onclick={clearOrphans}><Icon name="trash" size={18} />{clearing ? 'Confirm deletion' : 'Delete files'}</button>
             </div>
           </div>
         </section>
       {:else if tab.id === 'sources'}
         <section class="card">
-          <h3>Sources</h3>
+          <CardHead title="Sources" />
           {#if localDir}
-            <div class="set stack">
-              <div class="what">
-                <strong>Local folder</strong>
-                <span>One folder per title; inside it a .cbz, .cbr, .zip, .rar, .epub or .pdf file, or a folder of images, per chapter. They show up under Browse, in “Local”.</span>
-              </div>
+            <div class="set stack" data-tips>
+              <What label="Local folder" tip="Use one folder per title. Each chapter is a .cbz, .cbr, .zip, .rar, .epub or .pdf file, or a folder of images. Titles appear under Browse, in Local." />
               <code>{localDir}</code>
             </div>
           {/if}
-          <div class="set">
+          <div class="set" data-tips>
             {#if session.limited}
-              <div class="what"><strong>Extensions and repositories</strong><span>An admin of this Mango looks after these for your account.</span></div>
+              <What label="Extensions and repositories"><span>Managed by an administrator</span></What>
             {:else}
-              <div class="what"><strong>Extensions and repositories</strong><span>Install, update and remove the extensions that fetch titles.</span></div>
-              <div class="how"><a class="btn" href="#/extensions"><Icon name="puzzle" size={18} />Open extensions</a></div>
+              <What label="Extensions and repositories" />
+              <div class="how"><a class="btn" href="#/extensions"><Icon name="puzzle" size={18} />Manage extensions</a></div>
             {/if}
           </div>
         </section>
 
         {#if session.admin}
           <section class="card">
-            <h3>Cloudflare</h3>
-            <form class="set" onsubmit={saveSolver}>
-              <div class="what">
-                <strong>Solver</strong>
-                <span>
-                  Some sources sit behind a Cloudflare check that only a browser passes. Mango hands the check to a FlareSolverr, or anything
-                  that answers like one, at this address. Empty: no solver.
-                </span>
-              </div>
+            <CardHead title="Cloudflare" />
+            <form class="set" data-tips onsubmit={saveSolver}>
+              <What label="FlareSolverr address" tip="Used to pass Cloudflare checks on protected sources. Any compatible service works. Leave empty to disable." />
               <label class="field grow">
-                <span class="sr">The solver's address</span>
+                <span class="sr">FlareSolverr address</span>
                 <input type="url" bind:value={solver.url} placeholder="http://localhost:8191" autocomplete="off" />
               </label>
               <label class="field seconds">
-                <span class="sr">Seconds a check may take</span>
-                <input type="number" bind:value={solver.timeoutSecs} min="5" max="300" title="Seconds a check may take" />
+                <span class="sr">Timeout in seconds</span>
+                <input type="number" bind:value={solver.timeoutSecs} min="5" max="300" title="Timeout in seconds" />
               </label>
               <button class="btn ink">Save</button>
             </form>
             {#if solverError || solverSaved}
-              <div class="set stack">
+              <div class="set stack" data-tips>
                 <Notice error={solverError} />
-                {#if solverSaved}<p class="muted" role="status">Saved. The sources use it from their next call.</p>{/if}
+                {#if solverSaved}<p class="muted" role="status">Saved</p>{/if}
               </div>
             {/if}
           </section>
@@ -1547,137 +1476,101 @@
 
         {#if lacks('proxy')}
           <section class="card">
-            <h3>Proxy</h3>
-            <div class="set">
-              <div class="what">
-                <strong>Proxy</strong>
-                <span>Some sites turn away the address this server goes out from. Their sources can reach them through a proxy of yours. Your plan leaves it out.</span>
-              </div>
+            <CardHead title="Proxy" />
+            <div class="set" data-tips>
+              <What label="Proxy" tip="Lets sources reach sites that block this server’s address." />
               <div class="how"><Locked /></div>
             </div>
           </section>
         {:else if proxyOpen}
           <section class="card">
-            <h3>Proxy</h3>
-            <form class="set" onsubmit={saveProxy}>
-              <div class="what">
-                <strong>Address</strong>
-                <span>
-                  Some sites turn away the address this server goes out from. Their sources reach them through this proxy instead, an HTTP or
-                  SOCKS5 one. Empty: no proxy.
-                </span>
-              </div>
+            <CardHead title="Proxy" />
+            <form class="set" data-tips onsubmit={saveProxy}>
+              <What label="Proxy address" tip="HTTP or SOCKS5 proxy for sources that block this server’s address. Leave empty to disable." />
               <label class="field grow">
-                <span class="sr">The proxy's address</span>
+                <span class="sr">Proxy address</span>
                 <input type="text" bind:value={proxy.url} placeholder="http://proxy:8888 or socks5://proxy:1080" autocomplete="off" spellcheck="false" />
               </label>
             </form>
-            <form class="set" onsubmit={saveProxy}>
-              <div class="what">
-                <strong>Sites</strong>
-                <span>Only these go through it, with their subdomains. Empty: every site.</span>
-              </div>
+            <form class="set" data-tips onsubmit={saveProxy}>
+              <What label="Sites" tip="Only these domains and their subdomains use the proxy. Leave empty to include all sites." />
               <label class="field grow">
-                <span class="sr">Sites sent through the proxy</span>
+                <span class="sr">Sites</span>
                 <input type="text" bind:value={proxy.sites} placeholder="example.org, example.net" autocomplete="off" spellcheck="false" />
               </label>
               {#if !signsIn}<button class="btn ink">Save</button>{/if}
             </form>
             {#if signsIn}
-              <form class="set" onsubmit={saveProxy}>
-                <div class="what">
-                  <strong>Name and password</strong>
-                  <span>
-                    The SOCKS5 proxy's, when it asks for them. Empty: it asks for none.
-                    {#if proxy.hasPassword}The password is kept; type a new one to change it.{/if}
-                  </span>
-                </div>
+              <form class="set" data-tips onsubmit={saveProxy}>
+                <What label="Credentials" tip="Only if the SOCKS5 proxy requires authentication." />
                 <label class="field grow">
-                  <span class="sr">The proxy's user name</span>
-                  <input type="text" bind:value={proxy.username} placeholder="Name" autocomplete="off" spellcheck="false" />
+                  <span class="sr">Proxy user name</span>
+                  <input type="text" bind:value={proxy.username} placeholder="User name" autocomplete="off" spellcheck="false" />
                 </label>
                 <label class="field grow">
-                  <span class="sr">The proxy's password</span>
-                  <input type="password" bind:value={proxy.password} placeholder={proxy.hasPassword ? 'Kept' : 'Password'} autocomplete="new-password" />
+                  <span class="sr">Proxy password</span>
+                  <input type="password" bind:value={proxy.password} placeholder={proxy.hasPassword ? 'Saved' : 'Password'} autocomplete="new-password" />
                 </label>
                 <button class="btn ink">Save</button>
               </form>
             {/if}
             {#if proxyError || proxySaved}
-              <div class="set stack">
+              <div class="set stack" data-tips>
                 <Notice error={proxyError} />
-                {#if proxySaved}<p class="muted" role="status">Saved. The sources use it from their next call.</p>{/if}
+                {#if proxySaved}<p class="muted" role="status">Saved</p>{/if}
               </div>
             {/if}
           </section>
         {/if}
 
         <section class="card">
-          <h3>Reading apps</h3>
+          <CardHead title="Reading apps" />
           {#if lacks('opds')}
-            <div class="set">
-              <div class="what">
-                <strong>OPDS catalog</strong>
-                <span>An app that reads OPDS catalogs can browse this library and fetch its chapters. Your plan leaves it out.</span>
-              </div>
+            <div class="set" data-tips>
+              <What label="OPDS catalog" tip="Lets OPDS-compatible apps browse and download your library." />
               <div class="how"><Locked /></div>
             </div>
           {:else}
-            <div class="set stack">
-              <div class="what">
-                <strong>OPDS catalog</strong>
-                <span>
-                  An app that reads OPDS catalogs can browse this library and fetch its chapters. Give it this
-                  address{#if session.login}, with your name and your password or an app password{/if}.
-                </span>
-              </div>
+            <div class="set stack" data-tips>
+              <What label="OPDS catalog" tip={`Lets OPDS-compatible apps browse and download your library.${session.login ? ' Sign in with your user name and an app password.' : ''}`} />
               <code>{home}opds</code>
             </div>
             {#if session.login}
-              <div class="set stack">
-                <div class="what">
-                  <strong>KOReader progress sync</strong>
-                  <span>
-                    KOReader keeps the place in chapters it fetched from the catalog in step with Mango, both ways. In KOReader, open Progress sync, choose
-                    Custom sync server and give it this address, then sign in with your name and an app password from Settings › Account.
-                  </span>
-                </div>
+              <div class="set stack" data-tips>
+                <What label="KOReader progress sync" tip="In KOReader, open Progress sync, choose Custom sync server and enter this address. Sign in with your user name and an app password." />
                 <code>{home}opds/kosync</code>
               </div>
             {/if}
-            <div class="set">
-              <div class="what">
-                <strong>Keep the place from reading apps</strong>
-                <span>A page an app shows moves the chapter on, and its last page marks it read. Apps that fetch pages ahead may mark a chapter read a little early.</span>
-              </div>
-              <div class="how">{@render toggle(pref('opds.progress', true), 'Keep the place from reading apps', () => setPref('opds.progress', !pref('opds.progress', true)).catch((e) => (error = message(e))))}</div>
+            <div class="set" data-tips>
+              <What label="Track progress from reading apps" tip="Updates progress as pages are opened. Apps that preload pages may mark chapters as read early." />
+              <div class="how">{@render toggle(pref('opds.progress', true), 'Track progress from reading apps', () => setPref('opds.progress', !pref('opds.progress', true)).catch((e) => (error = message(e))))}</div>
             </div>
           {/if}
         </section>
 
         <section class="card">
-          <h3>Backup</h3>
-          <div class="set">
-            <div class="what"><strong>From a Mihon-compatible app</strong><span>Bring a library, its categories and reading progress in from a backup file.</span></div>
-            <div class="how"><a class="btn" href="#/import"><Icon name="download" size={18} />Import a backup</a></div>
+          <CardHead title="Backups" />
+          <div class="set" data-tips>
+            <What label="Import backup" tip="Restores a library, categories and reading progress from a Mihon-compatible backup file." />
+            <div class="how"><a class="btn" href="#/import"><Icon name="download" size={18} />Choose file</a></div>
           </div>
-          <div class="set">
-            <div class="what">
-              <strong>Export the library</strong>
-              <span>A .tachibk file with the library, its categories, reading progress, history and tracker links. Mihon-compatible apps read it too.</span>
-            </div>
-            <div class="how"><a class="btn" href="api/export" download><Icon name="upload" size={18} />Export a backup</a></div>
+          <div class="set" data-tips>
+            <What label="Export backup" tip="Creates a .tachibk file with your library, categories, progress, history and tracker links. Mihon-compatible apps can read it." />
+            <div class="how"><a class="btn" href="api/export" download><Icon name="upload" size={18} />Download</a></div>
           </div>
-          <div class="set">
-            <div class="what"><strong>Back up by itself</strong><span>The same file, made on a schedule and kept on this server. The oldest go as new ones come. When nothing changed since the last one, no new one is made, so they take little room.</span>{#if backupFailed}<span role="status" class="bad">The last backup could not be made, {ago(backupFailed.at)}: {backupFailed.error}{pref('backup.hours', 0) ? ' It is tried again by itself.' : ''}</span>{/if}{#if backupNote}<span role="status">{backupNote}</span>{/if}</div>
+          <div class="set" data-tips>
+            <What label="Automatic backups" tip="Stored on this server. The oldest are deleted once the limit is reached. No backup is made if nothing has changed.">
+              {#if backupFailed}<span role="status" class="bad">Last backup failed {ago(backupFailed.at)}: {backupFailed.error}{pref('backup.hours', 0) ? ' Retrying automatically.' : ''}</span>{/if}
+              {#if backupNote}<span role="status">{backupNote}</span>{/if}
+            </What>
             <div class="how">
-              <select class="btn" aria-label="How often to back up" value={String(pref('backup.hours', 0))} onchange={(e) => setPref('backup.hours', Number(e.currentTarget.value))}>
-                <option value="0">Never</option>
-                <option value="24">Once a day</option>
+              <select class="btn" aria-label="Backup frequency" value={String(pref('backup.hours', 0))} onchange={(e) => setPref('backup.hours', Number(e.currentTarget.value))}>
+                <option value="0">Off</option>
+                <option value="24">Daily</option>
                 <option value="72">Every 3 days</option>
-                <option value="168">Once a week</option>
+                <option value="168">Weekly</option>
               </select>
-              <select class="btn" aria-label="How many backups to keep" value={String(pref('backup.keep', 3))} onchange={(e) => setPref('backup.keep', Number(e.currentTarget.value))}>
+              <select class="btn" aria-label="Backups to keep" value={String(pref('backup.keep', 3))} onchange={(e) => setPref('backup.keep', Number(e.currentTarget.value))}>
                 {#each [1, 3, 7, 14, 30] as n (n)}<option value={String(n)}>Keep {n}</option>{/each}
               </select>
               <button class="btn" disabled={backingUp} onclick={backUpNow}>{backingUp ? 'Backing up…' : 'Back up now'}</button>
@@ -1698,160 +1591,129 @@
           {/if}
         </section>
         <section class="card">
-          <h3>Copy backups elsewhere</h3>
-          <form class="set" onsubmit={saveRemote}>
-            <div class="what">
-              <strong>Where</strong>
-              <span>Each new backup also goes to a WebDAV folder (Nextcloud, a NAS) or an S3-compatible bucket, so a lost server does not take the library with it. Backups let go of here are deleted there too.</span>
+          <CardHead title="Remote backups" />
+          <form class="set" data-tips onsubmit={saveRemote}>
+            <What label="Destination" tip="Copies each new backup to a WebDAV folder, such as Nextcloud or a NAS, or to S3-compatible storage. Backups deleted here are also deleted there.">
               {#if remoteKept && remoteLast}
                 <span role="status" class:bad={!remoteLast.ok}>
-                  {remoteLast.ok ? `Last copied ${new Date(remoteLast.at * 1000).toLocaleString()}.` : `The last copy failed: ${remoteLast.error ?? 'no answer'}`}
+                  {remoteLast.ok ? `Last copied ${new Date(remoteLast.at * 1000).toLocaleString()}` : `Last copy failed: ${remoteLast.error ?? 'no response'}`}
                 </span>
               {:else if remoteKept}
-                <span role="status">Set. The next backup goes there.</span>
+                <span role="status">Saved. The next backup will be copied.</span>
               {/if}
-            </div>
+            </What>
             <div class="how">
-              <select class="btn" aria-label="Where to copy backups" bind:value={remote.kind}>
-                <option value="">Nowhere</option>
-                <option value="webdav">A WebDAV folder</option>
-                <option value="s3">An S3-compatible bucket</option>
+              <select class="btn" aria-label="Backup destination" bind:value={remote.kind}>
+                <option value="">None</option>
+                <option value="webdav">WebDAV</option>
+                <option value="s3">S3-compatible storage</option>
               </select>
             </div>
           </form>
           {#if remote.kind}
-            <form class="set" onsubmit={saveRemote}>
-              <div class="what">
-                <strong>{remote.kind === 'webdav' ? 'Folder' : 'Bucket'}</strong>
-                <span>
-                  {remote.kind === 'webdav'
-                    ? 'The folder’s address; it is made if it is not there.'
-                    : 'The service’s address, the bucket’s name, its region (us-east-1 or auto where it has none) and a folder in it, if wanted.'}
-                </span>
-              </div>
+            <form class="set" data-tips onsubmit={saveRemote}>
+              <What label={remote.kind === 'webdav' ? 'Folder' : 'Bucket'} tip={remote.kind === 'webdav' ? 'Created automatically if it does not exist.' : 'If your provider has no region, use us-east-1 or auto. The folder is optional.'} />
               <label class="field grow">
-                <span class="sr">{remote.kind === 'webdav' ? 'The folder’s address' : 'The service’s address'}</span>
+                <span class="sr">{remote.kind === 'webdav' ? 'Folder URL' : 'Endpoint URL'}</span>
                 <input type="url" bind:value={remote.url} placeholder={remote.kind === 'webdav' ? 'https://cloud.example.org/remote.php/dav/files/me/Mango' : 'https://s3.example.org'} autocomplete="off" spellcheck="false" required />
               </label>
               {#if remote.kind === 's3'}
                 <label class="field grow">
-                  <span class="sr">The bucket’s name</span>
+                  <span class="sr">Bucket name</span>
                   <input type="text" bind:value={remote.bucket} placeholder="Bucket" autocomplete="off" spellcheck="false" required />
                 </label>
                 <label class="field">
-                  <span class="sr">The bucket’s region</span>
+                  <span class="sr">Bucket region</span>
                   <input type="text" bind:value={remote.region} placeholder="Region" autocomplete="off" spellcheck="false" />
                 </label>
                 <label class="field">
-                  <span class="sr">A folder in the bucket</span>
+                  <span class="sr">Bucket folder</span>
                   <input type="text" bind:value={remote.prefix} placeholder="Folder (optional)" autocomplete="off" spellcheck="false" />
                 </label>
               {/if}
             </form>
-            <form class="set" onsubmit={saveRemote}>
-              <div class="what">
-                <strong>{remote.kind === 'webdav' ? 'Name and password' : 'Keys'}</strong>
-                <span>
-                  {remote.kind === 'webdav' ? 'An app password works best where the service offers one.' : 'An access key that may write to the bucket, and its secret.'}
-                  {#if remote.secretSet}The {remote.kind === 'webdav' ? 'password' : 'secret'} is kept; type a new one to change it.{/if}
-                  Saving writes a small file there and deletes it, to check.
-                </span>
-              </div>
+            <form class="set" data-tips onsubmit={saveRemote}>
+              <What label="Credentials" tip={`${remote.kind === 'webdav' ? 'Use an app password if your provider supports it.' : 'Use an access key with write permission to the bucket.'} Saving tests the connection with a temporary file.`} />
               <label class="field grow">
-                <span class="sr">{remote.kind === 'webdav' ? 'The user name' : 'The access key'}</span>
-                <input type="text" bind:value={remote.user} placeholder={remote.kind === 'webdav' ? 'Name' : 'Access key'} autocomplete="off" spellcheck="false" />
+                <span class="sr">{remote.kind === 'webdav' ? 'User name' : 'Access key'}</span>
+                <input type="text" bind:value={remote.user} placeholder={remote.kind === 'webdav' ? 'User name' : 'Access key'} autocomplete="off" spellcheck="false" />
               </label>
               <label class="field grow">
-                <span class="sr">{remote.kind === 'webdav' ? 'The password' : 'The secret key'}</span>
-                <input type="password" bind:value={remote.secret} placeholder={remote.secretSet ? 'Kept' : remote.kind === 'webdav' ? 'Password' : 'Secret key'} autocomplete="new-password" />
+                <span class="sr">{remote.kind === 'webdav' ? 'Password' : 'Secret key'}</span>
+                <input type="password" bind:value={remote.secret} placeholder={remote.secretSet ? 'Saved' : remote.kind === 'webdav' ? 'Password' : 'Secret key'} autocomplete="new-password" />
               </label>
               <button class="btn ink" disabled={remoteBusy}>{remoteBusy ? 'Checking…' : 'Save'}</button>
             </form>
           {/if}
           {#if remoteKept && !remote.kind}
-            <div class="set">
-              <div class="what"><span>Backups are still copied to the place set before.</span></div>
-              <div class="how"><button class="btn" onclick={stopRemote}>Stop copying</button></div>
+            <div class="set" data-tips>
+              <What label="Still copying to the previous destination" />
+              <div class="how"><button class="btn" onclick={stopRemote}>Disable</button></div>
             </div>
           {:else if remoteKept}
-            <div class="set">
-              <div class="what"><span>What was copied stays there when copying stops.</span></div>
-              <div class="how"><button class="btn" onclick={stopRemote}>Stop copying</button></div>
+            <div class="set" data-tips>
+              <What label="Disable remote backups" tip="Existing copies are not deleted." />
+              <div class="how"><button class="btn" onclick={stopRemote}>Disable</button></div>
             </div>
           {/if}
           {#if remoteError}
-            <div class="set stack"><Notice error={remoteError} /></div>
+            <div class="set stack" data-tips><Notice error={remoteError} /></div>
           {/if}
         </section>
       {:else if tab.id === 'trackers'}
         {#if lacks('trackers')}
           <section class="card">
-            <h3>Your plan</h3>
-            <div class="set">
-              <div class="what">
-                <strong>Trackers are not part of your plan</strong>
-                <span>Signing in to a tracker and linking titles open with a plan that has them. A tracker signed in to already can still be left.</span>
-              </div>
+            <CardHead title="Your plan" />
+            <div class="set" data-tips>
+              <What label="Trackers are not included in your plan" tip="You can still sign out of connected trackers." />
               <div class="how"><Locked /></div>
             </div>
           </section>
         {/if}
         <section class="card">
-          <h3>Both ways</h3>
-          <div class="set">
-            <div class="what">
-              <strong>Take in what was read elsewhere</strong>
-              <span>
-                After each check for new chapters, every linked title asks its trackers how far it was read, and marks those chapters read here too. Refreshing a link
-                does the same at once.
-              </span>
-            </div>
-            <div class="how">{@render toggle(pref('trackers.pull', false), 'Take in what was read elsewhere', () => flip('trackers.pull'))}</div>
+          <CardHead title="Sync" />
+          <div class="set" data-tips>
+            <What label="Import progress from trackers" tip="After each library update, marks chapters as read if a tracker is ahead of Mango." />
+            <div class="how">{@render toggle(pref('trackers.pull', false), 'Import progress from trackers', () => flip('trackers.pull'))}</div>
           </div>
         </section>
         {#each trackers as t (t.id)}
           <section class="card">
-            <h3>{t.name}</h3>
+            <CardHead title={t.name} />
             {#if t.signedIn}
-              <div class="set">
-                <div class="what">
-                  <strong>Signed in{t.userName ? ` as ${t.userName}` : ''}</strong>
-                  <span>Link a title from its own page, or look for the whole library at once. Reading a chapter then moves it along on {t.name}.</span>
-                </div>
+              <div class="set" data-tips>
+                <What label={t.userName ? `Signed in as ${t.userName}` : 'Signed in'} tip={`Link titles from their own page, or the whole library at once. Reading then updates ${t.name}.`} />
                 <div class="how">
-                  {#if !lacks('trackers')}<a class="btn" href="#/link/{t.id}"><Icon name="link" size={18} />Link my library</a>{/if}
+                  {#if !lacks('trackers')}<a class="btn" href="#/link/{t.id}"><Icon name="link" size={18} />Link library</a>{/if}
                   <button class="btn" disabled={working === t.id} onclick={() => tracking(t, () => send('DELETE', `/trackers/${t.id}/login`))}>Sign out</button>
                 </div>
               </div>
             {:else if lacks('trackers')}
-              <div class="set">
-                <div class="what"><strong>Not signed in</strong><span>Signing in to {t.name} is not part of your plan.</span></div>
+              <div class="set" data-tips>
+                <What label="Not signed in" />
                 <div class="how"><Locked /></div>
               </div>
             {:else if t.login === 'password'}
-              <form class="set" onsubmit={(e) => signIn(e, t)}>
+              <form class="set" data-tips onsubmit={(e) => signIn(e, t)}>
                 <label class="field grow">
-                  <span class="sr">Your name on {t.name}</span>
-                  <input bind:value={typed[t.id].name} placeholder={t.name === 'Kitsu' ? 'E-mail' : 'User name'} autocomplete="off" required />
+                  <span class="sr">{t.name} user name</span>
+                  <input bind:value={typed[t.id].name} placeholder={t.name === 'Kitsu' ? 'Email' : 'User name'} autocomplete="off" required />
                 </label>
                 <label class="field grow">
-                  <span class="sr">Your password on {t.name}</span>
+                  <span class="sr">{t.name} password</span>
                   <input type="password" bind:value={typed[t.id].secret} placeholder="Password" autocomplete="off" required />
                 </label>
                 <button class="btn ink" disabled={working === t.id}>Sign in</button>
               </form>
-              <div class="set stack"><p class="muted">The password goes to {t.name} once and is not kept. Mango keeps the token it gets back.</p></div>
+              <div class="set stack" data-tips><p class="muted">Your password is sent to {t.name} once and is not stored.</p></div>
             {:else if t.login === 'token'}
-              <div class="set stack">
-                <div class="what">
-                  <strong>1. Make an API client</strong>
-                  <span>On {t.name}, under Settings, Developer, make a client with the redirect URL below, and put the id it gets here.</span>
-                </div>
+              <div class="set stack" data-tips>
+                <What label="1. Create an API client"><span>In {t.name}, open Settings › Developer, create a client with this redirect URL and enter its ID.</span></What>
                 <code>{ANILIST_PIN}</code>
                 <div class="how">
                   <label class="field">
-                    <span class="sr">The client's id</span>
-                    <input value={clientOf(t)} inputmode="numeric" placeholder="Client id" autocomplete="off" onchange={(e) => setClient(t, e.currentTarget.value)} />
+                    <span class="sr">Client ID</span>
+                    <input value={clientOf(t)} inputmode="numeric" placeholder="Client ID" autocomplete="off" onchange={(e) => setClient(t, e.currentTarget.value)} />
                   </label>
                   {#if clientOf(t)}
                     <a class="btn" href="https://anilist.co/api/v2/oauth/authorize?client_id={encodeURIComponent(clientOf(t))}&response_type=token" target="_blank" rel="noreferrer">
@@ -1860,32 +1722,29 @@
                   {/if}
                 </div>
               </div>
-              <form class="set" onsubmit={(e) => signIn(e, t)}>
+              <form class="set" data-tips onsubmit={(e) => signIn(e, t)}>
                 <label class="field grow">
-                  <span class="sr">The token {t.name} shows</span>
-                  <input bind:value={typed[t.id].secret} placeholder="2. Paste the token {t.name} shows" autocomplete="off" required />
+                  <span class="sr">{t.name} token</span>
+                  <input bind:value={typed[t.id].secret} placeholder="2. Paste the token from {t.name}" autocomplete="off" required />
                 </label>
                 <button class="btn ink" disabled={working === t.id}>Sign in</button>
               </form>
             {:else}
-              <div class="set stack">
-                <div class="what">
-                  <strong>1. Register Mango</strong>
-                  <span>On {t.name}, under Account Settings, API, make a client of the type “other” with the redirect URL below, and put its client id here.</span>
-                </div>
+              <div class="set stack" data-tips>
+                <What label="1. Create an API client"><span>In {t.name}, open Account Settings › API, create a client of type “other” with this redirect URL and enter its ID.</span></What>
                 <code>{home}</code>
                 <div class="how">
                   <label class="field">
-                    <span class="sr">The client's id</span>
-                    <input value={clientOf(t)} placeholder="Client id" autocomplete="off" onchange={(e) => setClient(t, e.currentTarget.value)} />
+                    <span class="sr">Client ID</span>
+                    <input value={clientOf(t)} placeholder="Client ID" autocomplete="off" onchange={(e) => setClient(t, e.currentTarget.value)} />
                   </label>
-                  <button class="btn ink" disabled={!clientOf(t) || working === t.id} onclick={() => leaveFor(t)}><Icon name="globe" size={18} />2. Sign in at {t.name}</button>
+                  <button class="btn ink" disabled={!clientOf(t) || working === t.id} onclick={() => leaveFor(t)}><Icon name="globe" size={18} />2. Sign in to {t.name}</button>
                 </div>
               </div>
-              <form class="set" onsubmit={(e) => finish(e, t)}>
-                <div class="what"><strong>Did not come back here?</strong><span>Paste the address {t.name} sent the browser to.</span></div>
+              <form class="set" data-tips onsubmit={(e) => finish(e, t)}>
+                <What label="Not redirected back?" tip={`After signing in to ${t.name}, copy the address from the browser’s address bar and paste it here.`} />
                 <label class="field grow">
-                  <span class="sr">The address {t.name} sent the browser to</span>
+                  <span class="sr">Redirect address</span>
                   <input bind:value={typed[t.id].secret} placeholder="https://…?code=…" autocomplete="off" required />
                 </label>
                 <button class="btn" disabled={working === t.id}>Finish</button>
@@ -1896,64 +1755,54 @@
       {:else if tab.id === 'account'}
         {#if session.account}
           <section class="card">
-            <h3>Plan and billing</h3>
-            <div class="set">
-              <div class="what">
-                <strong>{plan.is ? `${plan.is.name} plan` : 'Your account'}</strong>
-                <span>Your plan, billing and your email are kept on your account page.</span>
-              </div>
-              <div class="how"><a class="btn spot" href={session.account}>Manage your account</a></div>
+            <CardHead title="Plan and billing" />
+            <div class="set" data-tips>
+              <What label={plan.is ? `${plan.is.name} plan` : 'Your account'} />
+              <div class="how"><a class="btn spot" href={session.account}>Manage account</a></div>
             </div>
             {#if plan.is?.storage}
-              <div class="set stack">
-                <div class="what">
-                  <strong>Storage</strong>
-                  <span>
-                    What your downloads and imports take. Cached pages do not count.
-                    {#if plan.is.full}It is full: new downloads wait until some files go, or the plan grows.{/if}
-                  </span>
-                </div>
+              <div class="set stack" data-tips>
+                <What label="Storage" tip="Includes downloads and imports. Cached pages are not counted.">
+                  {#if plan.is.full}<span class="bad">Storage is full. New downloads are paused.</span>{/if}
+                </What>
                 <Storage storage={plan.is.storage} full={plan.is.full} />
                 {#if plan.is.full}
                   <div class="how">
-                    <a class="btn ink" href={session.account}><Icon name="up" size={18} stroke={3} />Get more room</a>
+                    <a class="btn ink" href={session.account}><Icon name="up" size={18} stroke={3} />Upgrade storage</a>
                     <a class="btn" href="#/settings/downloads"><Icon name="trash" size={18} />Free up space</a>
                   </div>
                 {/if}
               </div>
             {/if}
             {#if leftOut.length}
-              <div class="set">
-                <div class="what">
-                  <strong>Left out of this plan</strong>
-                  <span>{leftOut.join(', ')}.</span>
-                </div>
-                <div class="how"><Locked label="See the plans" /></div>
+              <div class="set" data-tips>
+                <What label="Not included in your plan"><span>{leftOut.join(', ')}</span></What>
+                <div class="how"><Locked label="Compare plans" /></div>
               </div>
             {/if}
           </section>
         {/if}
         {#if session.login}
           <section class="card">
-            <h3>Password</h3>
-            <form class="set" onsubmit={changePassword}>
+            <CardHead title="Password" />
+            <form class="set" data-tips onsubmit={changePassword}>
               <input class="sr" type="text" name="username" autocomplete="username" value="mango" tabindex="-1" aria-hidden="true" readonly />
               {#if session.password}
                 <label class="field grow">
-                  <span class="sr">The password in use now</span>
+                  <span class="sr">Current password</span>
                   <input type="password" bind:value={current} placeholder="Current password" autocomplete="current-password" required />
                 </label>
               {/if}
               <label class="field grow">
-                <span class="sr">The new password</span>
-                <input type="password" bind:value={renewed} placeholder="New password, 8 characters or more" autocomplete="new-password" minlength="8" required />
+                <span class="sr">New password</span>
+                <input type="password" bind:value={renewed} placeholder="New password (8+ characters)" autocomplete="new-password" minlength="8" required />
               </label>
-              <button class="btn ink">{session.password ? 'Change password' : 'Set a password'}</button>
+              <button class="btn ink">{session.password ? 'Change password' : 'Set password'}</button>
             </form>
             {#if accountError || changed}
-              <div class="set stack">
+              <div class="set stack" data-tips>
                 <Notice error={accountError} />
-                {#if changed}<p class="muted" role="status">The password is changed. Every other browser was signed out.</p>{/if}
+                {#if changed}<p class="muted" role="status">Password changed. All other browsers were signed out.</p>{/if}
               </div>
             {/if}
           </section>
@@ -1963,18 +1812,14 @@
           <!-- It goes with the password: without one there is nothing for a code to follow. -->
           {#if session.password}
             <section class="card">
-              <h3>Two-factor authentication (2FA)</h3>
+              <CardHead title="Two-factor authentication (2FA)" />
               {#if twoStep?.on}
-                <div class="set stack">
-                  <div class="what">
-                    <strong>On</strong>
-                    <span>
-                      Signing in takes a code from your authenticator app as well as the password. {twoStep.codesLeft}
-                      {twoStep.codesLeft === 1 ? 'recovery code is' : 'recovery codes are'} left. Reading apps sign in with an app password.
-                    </span>
-                  </div>
+                <div class="set stack" data-tips>
+                  <What label="Enabled" tip="Signing in requires your password and a code from your authenticator app. Reading apps use an app password instead.">
+                    <span>{counted(twoStep.codesLeft, 'recovery code')} left</span>
+                  </What>
                 </div>
-                <form class="set" onsubmit={newRecovery}>
+                <form class="set" data-tips onsubmit={newRecovery}>
                   <input class="sr" type="text" name="username" autocomplete="username" value={session.name ?? 'mango'} tabindex="-1" aria-hidden="true" readonly />
                   <label class="field grow">
                     <span class="sr">Your password</span>
@@ -1984,39 +1829,30 @@
                   <button class="btn" type="button" onclick={leaveTwoStep}>Turn off</button>
                 </form>
               {:else if enrolment}
-                <div class="set stack">
-                  <div class="what">
-                    <strong>Add Mango to your authenticator app</strong>
-                    <span>Scan the picture with the app, open the link on the phone that has it, or type the key in. Then enter the six digits it shows.</span>
-                  </div>
+                <div class="set stack" data-tips>
+                  <What label="Add Mango to your authenticator app"><span>Scan the QR code, open the link on your phone or enter the key manually. Then enter the 6-digit code.</span></What>
                   <!-- The picture is drawn here from Mango's own link, never from what a page sent. -->
                   <div class="qr">{@html enrolment.picture}</div>
-                  <a href={enrolment.uri}>Open in the authenticator app</a>
-                  <Secret values={[enrolment.secret]} label="The key, to type into the app" />
+                  <a href={enrolment.uri}>Open in authenticator app</a>
+                  <Secret values={[enrolment.secret]} label="Setup key" />
                 </div>
-                <form class="set" onsubmit={confirmTwoStep}>
+                <form class="set" data-tips onsubmit={confirmTwoStep}>
                   <label class="field grow">
-                    <span class="sr">The code the app shows</span>
-                    <input type="text" bind:value={twoStepCode} placeholder="Six digits" inputmode="numeric" autocomplete="one-time-code" required />
+                    <span class="sr">Authentication code</span>
+                    <input type="text" bind:value={twoStepCode} placeholder="6-digit code" inputmode="numeric" autocomplete="one-time-code" required />
                   </label>
                   <button class="btn ink">Turn on</button>
                   <button class="btn" type="button" onclick={() => (enrolment = null)}>Cancel</button>
                 </form>
               {:else}
-                <div class="set">
-                  <div class="what">
-                    <strong>Off</strong>
-                    <span>With it on, signing in takes a code from an authenticator app on your phone as well as the password.</span>
-                  </div>
+                <div class="set" data-tips>
+                  <What label="Disabled" tip="Requires a code from an authenticator app in addition to your password." />
                   <div class="how"><button class="btn" disabled={!twoStep} onclick={startTwoStep}>Set up</button></div>
                 </div>
               {/if}
               {#if recovery.length}
-                <div class="set stack">
-                  <div class="what">
-                    <strong>Recovery codes</strong>
-                    <span>Each one signs you in once without the phone. Keep them somewhere safe: Mango shows them only now.</span>
-                  </div>
+                <div class="set stack" data-tips>
+                  <What label="Recovery codes"><span>Each code works once if you lose your phone. Store them safely. They are shown only now.</span></What>
                   <Secret
                     values={recovery}
                     label="Recovery codes"
@@ -2025,21 +1861,18 @@
                   />
                 </div>
               {/if}
-              {#if twoStepError}<div class="set stack"><Notice error={twoStepError} /></div>{/if}
+              {#if twoStepError}<div class="set stack" data-tips><Notice error={twoStepError} /></div>{/if}
             </section>
           {/if}
 
           <section class="card">
-            <h3>Signed-in devices</h3>
-            <div class="set stack">
-              <div class="what"><span>Every browser signed in to your account. Signing one out sends it back to the sign-in page.</span></div>
-            </div>
+            <CardHead title="Signed-in devices" />
             {#if devices.length}
               <ul class="rows">
                 {#each devices as device (device.id)}
                   <li>
                     <span class="main">
-                      <strong>{browserName(device.agent)}{device.this ? ' · this one' : ''}</strong>
+                      <strong>{browserName(device.agent)}{device.this ? ' · current' : ''}</strong>
                       <span>Signed in {ago(device.createdAt)} · last used {ago(device.seenAt)}</span>
                     </span>
                     {#if !device.this}
@@ -2049,98 +1882,73 @@
                 {/each}
               </ul>
             {/if}
-            {#if devicesError}<div class="set stack"><Notice error={devicesError} /></div>{/if}
+            {#if devicesError}<div class="set stack" data-tips><Notice error={devicesError} /></div>{/if}
           </section>
 
           <section class="card">
-            <h3>App passwords</h3>
-            <div class="set stack">
-              <div class="what">
-                <span>
-                  A reading app signs in with your name and one of these in place of your password: over OPDS, and for KOReader's progress sync. Revoking one
-                  signs out only the app that uses it.
-                </span>
-              </div>
-            </div>
+            <CardHead title="App passwords" tip="Reading apps sign in with one of these instead of your password. Revoking one signs out only that app. API tokens are for scripts and have full access to your account unless made read only." />
             {#if madeApp?.password}
-              <div class="set stack">
-                <div class="what">
-                  <strong>The {madeApp.api ? 'token' : 'password'} for {madeApp.name}</strong>
-                  <span>
-                    {madeApp.api ? 'Send it as Authorization: Bearer with each call to /api.' : 'Type it into the app now.'} Mango shows it only this once.
-                  </span>
-                </div>
-                <Secret values={[madeApp.password]} label="The password for {madeApp.name}" />
+              <div class="set stack" data-tips>
+                <What label={`${madeApp.api ? 'Token' : 'Password'} for ${madeApp.name}`}><span>Copy it now. It is shown only once.{madeApp.api ? ' Send it as Authorization: Bearer with each request.' : ''}</span></What>
+                <Secret values={[madeApp.password]} label="{madeApp.api ? 'Token' : 'Password'} for {madeApp.name}" />
               </div>
             {/if}
             {#if apps.length}
               <ul class="rows">
                 {#each apps as app (app.id)}
                   <li>
-                    <span class="main"><strong>{app.name}{app.readOnly ? ' · API token, read only' : app.api ? ' · API token' : ''}</strong><span>Made {ago(app.createdAt)} · {app.usedAt ? `last used ${ago(app.usedAt)}` : 'not used yet'}</span></span>
-                    <span class="tools"><button class="btn" onclick={() => removeApp(app.id)} title="The app that uses this password can no longer sign in">Revoke</button></span>
+                    <span class="main"><strong>{app.name}{app.readOnly ? ' · API token, read only' : app.api ? ' · API token' : ''}</strong><span>Created {ago(app.createdAt)} · {app.usedAt ? `last used ${ago(app.usedAt)}` : 'never used'}</span></span>
+                    <span class="tools"><button class="btn" onclick={() => removeApp(app.id)}>Revoke</button></span>
                   </li>
                 {/each}
               </ul>
             {/if}
-            <form class="set" onsubmit={addApp}>
+            <form class="set" data-tips onsubmit={addApp}>
               <label class="field grow">
-                <span class="sr">What the password is for</span>
-                <input type="text" bind:value={appName} placeholder="What it is for, such as KOReader" autocomplete="off" maxlength="80" required />
+                <span class="sr">Name</span>
+                <input type="text" bind:value={appName} placeholder="Name (e.g. KOReader)" autocomplete="off" maxlength="80" required />
               </label>
-              <button class="btn" type="button" aria-pressed={appApi} onclick={() => (appApi = !appApi)} title="A script sends it as Authorization: Bearer, and may do all this account can">
+              <button class="btn" type="button" aria-pressed={appApi} onclick={() => (appApi = !appApi)}>
                 {#if appApi}<Icon name="check" size={18} stroke={3} />{/if}For scripts (API)
               </button>
               {#if appApi}
-                <button class="btn" type="button" aria-pressed={appReads} onclick={() => (appReads = !appReads)} title="It sees the library, chapters and their pages, history and updates, and changes nothing">
+                <button class="btn" type="button" aria-pressed={appReads} onclick={() => (appReads = !appReads)}>
                   {#if appReads}<Icon name="check" size={18} stroke={3} />{/if}Read only
                 </button>
               {/if}
-              <button class="btn ink">{appApi ? 'Make a token' : 'Make a password'}</button>
+              <button class="btn ink">{appApi ? 'Create token' : 'Create password'}</button>
             </form>
-            {#if appsError}<div class="set stack"><Notice error={appsError} /></div>{/if}
+            {#if appsError}<div class="set stack" data-tips><Notice error={appsError} /></div>{/if}
           </section>
 
           <section class="card">
-            <h3>This browser</h3>
-            <div class="set">
-              <div class="what">
-                <strong>Sign out</strong>
-                <span>Signed in as {session.name}. Mango asks who you are again here.</span>
-              </div>
+            <CardHead title="Current session" />
+            <div class="set" data-tips>
+              <What label={`Signed in as ${session.name}`} />
               <div class="how"><button class="btn" onclick={() => signOut().catch((e) => (accountError = message(e)))}>Sign out</button></div>
             </div>
           </section>
 
           {#if session.admin}
             <section class="card">
-              <h3>Accounts</h3>
-              <div class="set stack">
-                <div class="what">
-                  <span>
-                    Each account has its own repositories and extensions, library, reading progress, downloads and settings. An admin is one who
-                    may change this list.
-                  </span>
-                </div>
-              </div>
+              <CardHead title="Accounts" tip="Each account has its own library, extensions, progress, downloads and settings. Admins can manage accounts." />
               {#each users as user (user.id)}
-                <div class="set">
-                  <div class="what">
-                    <strong>{user.name}</strong>
+                <div class="set" data-tips>
+                  <What label={user.name}>
                     <span>{user.admin ? 'Admin' : 'Reader'}{user.name === session.name ? ' · you' : ''}{user.twoStep ? ' · 2FA' : ''}{user.passkeys ? ' · passkey' : ''} · added {ago(user.createdAt)}</span>
-                  </div>
+                  </What>
                   {#if rekeyed === user.id}
                     <form class="how" onsubmit={(event) => setKey(event, user.id)}>
                       <label class="field grow">
-                        <span class="sr">A new password for {user.name}</span>
+                        <span class="sr">New password for {user.name}</span>
                         <input type="password" bind:value={rekey} placeholder="New password" autocomplete="new-password" minlength="8" required />
                       </label>
-                      <button class="btn ink">Set</button>
+                      <button class="btn ink">Save</button>
                       <button class="btn" type="button" onclick={() => (rekeyed = null)}>Cancel</button>
                     </form>
                   {:else if user.name !== session.name}
                     <div class="how">
-                      <button class="btn" onclick={() => ((rekeyed = user.id), (rekey = ''))}>New password</button>
+                      <button class="btn" onclick={() => ((rekeyed = user.id), (rekey = ''))}>Reset password</button>
                       {#if user.twoStep}
                         <!-- For a holder who lost both the phone and the recovery codes. -->
                         <button class="btn" onclick={() => withUsers(() => send('PUT', `/users/${user.id}`, { twoStep: false }))}>Turn off 2FA</button>
@@ -2153,7 +1961,7 @@
                           {user.admin ? 'Make reader' : 'Make admin'}
                         </button>
                         <button class="btn" class:ink={leaving === user.id} onclick={() => removeUser(user.id)}>
-                          {leaving === user.id ? 'Remove with its library?' : 'Remove'}
+                          {leaving === user.id ? 'Delete account and library?' : 'Delete'}
                         </button>
                       {/if}
                     </div>
@@ -2161,17 +1969,17 @@
                 </div>
                 {#if limiting === user.id && !user.admin}<AccountLimits id={user.id} name={user.name} close={() => (limiting = null)} />{/if}
               {/each}
-              <form class="set" onsubmit={addUser}>
+              <form class="set" data-tips onsubmit={addUser}>
                 <label class="field grow">
-                  <span class="sr">The new account's name</span>
+                  <span class="sr">Name</span>
                   <input type="text" bind:value={newcomer.name} placeholder="Name" autocomplete="off" maxlength="32" required />
                 </label>
                 <label class="field grow">
-                  <span class="sr">The new account's password</span>
+                  <span class="sr">Password</span>
                   <input
                     type="password"
                     bind:value={newcomer.password}
-                    placeholder="Password, 8 characters or more"
+                    placeholder="Password (8+ characters)"
                     autocomplete="new-password"
                     minlength="8"
                     required
@@ -2181,30 +1989,19 @@
                 <button class="btn ink">Add account</button>
               </form>
               {#if usersError}
-                <div class="set stack"><Notice error={usersError} /></div>
+                <div class="set stack" data-tips><Notice error={usersError} /></div>
               {/if}
             </section>
 
             {#if session.signup}
               <section class="card">
-                <h3>Invitations</h3>
-                <div class="set stack">
-                  <div class="what">
-                    <span>
-                      Whoever holds an invitation makes their own account on the main page, as a reader. Each one opens once and holds a
-                      week.
-                    </span>
-                  </div>
-                </div>
+                <CardHead title="Invitations" tip="Each invitation creates one reader account on the main page and expires after a week." />
                 {#if made?.code}
-                  <div class="set stack">
-                    <div class="what">
-                      <strong>Send this link. It is shown this once.</strong>
-                      <span>Or the code alone, to type in: {made.code}</span>
-                    </div>
+                  <div class="set stack" data-tips>
+                    <What label="Send this link. It is shown only once."><span>Or enter this code manually: {made.code}</span></What>
                     <div class="how wide">
                       <label class="field grow">
-                        <span class="sr">The invitation's link</span>
+                        <span class="sr">Invitation link</span>
                         <input type="text" value={inviteLink} readonly onfocus={(event) => event.currentTarget.select()} />
                       </label>
                       <button class="btn ink" onclick={copyInvite}>{linkCopied ? 'Copied' : 'Copy link'}</button>
@@ -2212,91 +2009,85 @@
                   </div>
                 {/if}
                 {#each invites as invite (invite.id)}
-                  <div class="set">
-                    <div class="what">
-                      <strong>{invite.note || 'No note'}</strong>
+                  <div class="set" data-tips>
+                    <What label={invite.note || 'No note'}>
                       <span>{inviteState(invite)}</span>
-                    </div>
+                    </What>
                     <div class="how">
-                      <button class="btn" onclick={() => removeInvite(invite.id)}>{invite.usedAt ? 'Forget' : 'Revoke'}</button>
+                      <button class="btn" onclick={() => removeInvite(invite.id)}>{invite.usedAt ? 'Remove' : 'Revoke'}</button>
                     </div>
                   </div>
                 {/each}
-                <form class="set" onsubmit={addInvite}>
+                <form class="set" data-tips onsubmit={addInvite}>
                   <label class="field grow">
-                    <span class="sr">Who the invitation is for</span>
-                    <input type="text" bind:value={invitee} placeholder="Who it is for: only admins see this" autocomplete="off" maxlength="80" />
+                    <span class="sr">Note</span>
+                    <input type="text" bind:value={invitee} placeholder="Note (visible to admins only)" autocomplete="off" maxlength="80" />
                   </label>
-                  <button class="btn ink">Make an invitation</button>
+                  <button class="btn ink">Create invitation</button>
                 </form>
                 {#if invitesError}
-                  <div class="set stack"><Notice error={invitesError} /></div>
+                  <div class="set stack" data-tips><Notice error={invitesError} /></div>
                 {/if}
               </section>
             {/if}
           {/if}
         {:else}
-          <p class="warn"><strong>Login is switched off.</strong> Anyone who can reach this address can use Mango. Take <code>MANGO_LOGIN=off</code> away to ask for a password.</p>
+          <p class="warn"><strong>Sign-in is disabled.</strong> Anyone who can reach this address can use Mango. Remove <code>MANGO_LOGIN=off</code> to require a password.</p>
         {/if}
       {:else if v}
         <section class="card">
-          <h3>Tour</h3>
-          <div class="set">
-            <div class="what">
-              <strong>Show the tour again</strong>
-              <span>The cards a new account sees first, and where the reader's tap zones are the next time a chapter opens.</span>
-            </div>
-            <div class="how"><button class="btn" onclick={againTour}>Show the tour</button></div>
+          <CardHead title="Tour" />
+          <div class="set" data-tips>
+            <What label="Guided tour" tip="Shows the introduction again, and the tap zones when you next open a chapter." />
+            <div class="how"><button class="btn" onclick={againTour}>Start tour</button></div>
           </div>
         </section>
 
         <section class="card">
-          <h3>This version</h3>
-          <div class="set">
-            <div class="what">
-              <strong>Mango {v.current}</strong>
+          <CardHead title="Version" />
+          <div class="set" data-tips>
+            <What label={`Mango ${v.current}`} tip={v.checkHours ? `Checks for updates every ${v.checkHours} hours.` : 'Automatic update checks are off.'}>
               <span>{[v.commit, v.platform, v.docker ? 'Docker' : ''].filter(Boolean).join(' · ')}</span>
-            </div>
+            </What>
             <div class="how">
-              <button class="btn" disabled={checking || !v.canCheck} onclick={check}><Icon name="refresh" size={18} />{checking ? 'Checking' : 'Check now'}</button>
+              <button class="btn" disabled={checking || !v.canCheck} onclick={check}><Icon name="refresh" size={18} />{checking ? 'Checking…' : 'Check for updates'}</button>
             </div>
           </div>
-          <div class="set stack">
+          <div class="set stack" data-tips>
             {#if v.updateAvailable && v.latest}
               <div class="warn" role="status">
-                <p><strong>Mango {v.latest.version} is out.</strong></p>
+                <p><strong>Mango {v.latest.version} is available.</strong></p>
                 {#if v.docker}
-                  <p>Pull the new image and start the container again: <code>docker compose pull && docker compose up -d</code></p>
+                  <p>Pull the new image and restart the container: <code>docker compose pull && docker compose up -d</code></p>
                 {:else if v.latest.download}
-                  <p>Stop Mango, unpack the download over the old files, and start it again. The data folder stays as it is.</p>
+                  <p>Stop Mango, extract the download over the existing files and start it again. Your data is kept.</p>
                   <p><a class="btn spot" href={v.latest.download.url} rel="noreferrer"><Icon name="download" size={18} />{v.latest.download.name}</a></p>
                 {:else}
-                  <p>There is no ready-made download for {v.platform}. <a href={v.latest.url} target="_blank" rel="noreferrer">Open the release</a>.</p>
+                  <p>No download is available for {v.platform}. <a href={v.latest.url} target="_blank" rel="noreferrer">Open the release</a>.</p>
                 {/if}
               </div>
             {:else if v.checkedAt && !v.error}
-              <p class="muted" role="status">This is the newest release. Checked {ago(v.checkedAt)}.</p>
+              <p class="muted" role="status">Up to date. Checked {ago(v.checkedAt)}.</p>
             {/if}
             {#if v.error}<p class="muted" role="status">{v.error}</p>{/if}
             {#if !v.canCheck}
-              <p class="muted">This build was made by hand and does not know where releases are listed. Set <code>MANGO_RELEASES_REPO</code> to <code>owner/name</code> to look for new ones.</p>
+              <p class="muted">Update checks are not available in this build. Set <code>MANGO_RELEASES_REPO</code> to <code>owner/name</code> to enable them.</p>
             {/if}
             <Notice error={versionError} />
-            <p class="muted">{v.checkHours ? `Looked for every ${v.checkHours} hours.` : 'Looked for only when asked.'}</p>
           </div>
         </section>
 
         {#if v.releases.length}
           {@const shown = worthShowing(v.releases, v.current)}
           <section class="card">
-            <h3>What's new</h3>
+            <CardHead title="What’s new" />
             <ul class="rows releases">
               {#each shown as release, i (release.version)}
                 {@const text = changes(release.notes)}
                 <li>
                   <span class="main">
                     <strong>{release.name}</strong>
-                    <span>{[day(release.publishedAt), release.prerelease ? 'pre-release' : '', release.version === v.current ? 'this one' : ''].filter(Boolean).join(' · ')}</span>
+                    <span>{[day(release.publishedAt), release.prerelease ? 'pre-release' : '', release.version === v.current ? 'current' : ''].filter(Boolean).join(' · ')}</span>
                     {#if text}
                       <!-- Open by itself only for an update, not for notes of the Mango already running. -->
                       <details open={i === 0 && release.version !== v.current}>
@@ -2306,12 +2097,12 @@
                       </details>
                     {/if}
                   </span>
-                  <a class="btn" href={release.url} target="_blank" rel="noreferrer">Full notes</a>
+                  <a class="btn" href={release.url} target="_blank" rel="noreferrer">Release notes</a>
                 </li>
               {/each}
             </ul>
             <div class="set all">
-              <a class="btn" href={allReleases(shown[0])} target="_blank" rel="noreferrer">Every release and its full notes</a>
+              <a class="btn" href={allReleases(shown[0])} target="_blank" rel="noreferrer">All releases</a>
             </div>
           </section>
         {/if}
@@ -2389,14 +2180,23 @@
     box-shadow: var(--sh-5);
   }
 
-  h3 {
-    padding: 9px 16px;
-    background: var(--ink);
-    color: var(--paper);
-    font-size: 12px;
-    font-weight: 900;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
+  @media (prefers-reduced-motion: no-preference) {
+    .pane > :global(.card),
+    .pane > :global(.group) {
+      animation: rise 0.24s cubic-bezier(0.2, 0.8, 0.3, 1) backwards;
+    }
+
+    .pane > :global(:nth-child(3)) {
+      animation-delay: 0.03s;
+    }
+
+    .pane > :global(:nth-child(4)) {
+      animation-delay: 0.06s;
+    }
+
+    .pane > :global(:nth-child(n + 5)) {
+      animation-delay: 0.09s;
+    }
   }
 
   .set {
@@ -2415,34 +2215,8 @@
 
   .set.stack {
     flex-direction: column;
+    flex-wrap: nowrap;
     align-items: flex-start;
-  }
-
-  .what {
-    display: flex;
-    flex: 1 1 240px;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-  }
-
-  .stack .what {
-    flex: none;
-  }
-
-  .what strong {
-    font-weight: 900;
-  }
-
-  .what span {
-    color: var(--muted);
-    font-size: 13px;
-  }
-
-  /* Something that went wrong reads in full ink, not faded. */
-  .what span.bad {
-    color: var(--ink);
-    font-weight: 800;
   }
 
   .how {
@@ -2641,6 +2415,23 @@
 
   .releases li:last-child {
     border-bottom: 0;
+  }
+
+  .keys {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  kbd {
+    min-width: 30px;
+    padding: 3px 8px;
+    border: 2px solid var(--ink);
+    background: var(--paper);
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 700;
+    text-align: center;
   }
 
   .rename {

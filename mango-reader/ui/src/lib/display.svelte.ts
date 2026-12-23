@@ -44,10 +44,10 @@ export const MENUS: [Display['tabs'], string][] = [
 ];
 
 export const PAGES: [number, string][] = [
-  [0, 'All at once'],
-  [24, '24 a page'],
-  [48, '48 a page'],
-  [96, '96 a page'],
+  [0, 'Off'],
+  [24, '24 per page'],
+  [48, '48 per page'],
+  [96, '96 per page'],
 ];
 
 export const DEFAULT_DISPLAY: Display = { size: 1, covers: 'medium', tabs: 'auto', still: false, pages: 0, incognito: false, device: 'auto' };

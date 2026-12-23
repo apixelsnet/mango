@@ -1052,7 +1052,7 @@
               {#if isNew(chapter)}
                 <span class="tag spot">New</span>
               {:else if !chapter.read && chapter.lastPageRead > 0 && chapter.pageCount}
-                <span class="meter" aria-hidden="true"><span style:width="{Math.round(((chapter.lastPageRead + 1) / chapter.pageCount) * 100)}%"></span></span>
+                <span class="meter" aria-hidden="true"><span style:transform="scaleX({(chapter.lastPageRead + 1) / chapter.pageCount})"></span></span>
               {/if}
               <DownloadTag saved={chapter.downloaded} entry={fetch} {waits} />
               {#if picking}

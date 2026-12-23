@@ -106,7 +106,7 @@ Verification: unit tests and `smoke.py` on Linux.
 
 ## Backups copied elsewhere (2026-12-09)
 
-Code: `offsite.rs`, `backups.rs`; Settings › Sources › Copy backups elsewhere.
+Code: `offsite.rs`, `backups.rs`; Settings › Sources › Remote backups.
 
 - Each new backup also goes to a WebDAV folder (a NAS, a file-sync server) or an S3-compatible bucket, so a lost server does not take the library with it. A backup let go of here (`backup.keep`) is deleted there too. What was sent stays there when copying stops.
 - WebDAV: an address, a user name and a password; the folder is made (`MKCOL`) if it is not there. S3: an address, a bucket, a region (`us-east-1` unless given), a folder in the bucket, and keys; requests are signed with SigV4 in path style, which the S3 services that matter all take.

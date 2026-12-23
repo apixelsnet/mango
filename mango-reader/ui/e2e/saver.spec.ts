@@ -5,8 +5,8 @@ import { expect, test, type Page } from '@playwright/test';
 // wins over it either way.
 
 const MOCK = 'http://127.0.0.1:8787';
-const SWITCH = 'Data saver on this device';
-const WHY = 'On because this browser asks sites to save data.';
+const SWITCH = 'Data saver';
+const WHY = 'On because your browser requests reduced data usage.';
 
 test.beforeEach(async ({ page }) => {
   await page.request.post(`${MOCK}/__reset`);

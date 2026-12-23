@@ -35,7 +35,7 @@ test('a passkey is added in Settings and signs in', async ({ page, browserName }
     return route.fulfill({ json: { challenge: 'AAECAwQFBgc', host: 'localhost', user: { id: 'b3duZXI', name: 'me' }, algorithms: [-7, -257], known: [] } });
   });
   await page.goto(`${HOST}/#/settings/account`);
-  await page.getByPlaceholder('Name, such as Phone').fill('This device');
+  await page.getByPlaceholder('Name (e.g. Phone)').fill('This device');
   await page.getByLabel('Your password, to add a passkey').fill('secret words');
   await page.getByRole('button', { name: 'Add a passkey' }).click();
   await expect(page.getByText('This device', { exact: true })).toBeVisible();
@@ -109,7 +109,7 @@ test('an account made through the provider sets its first password', async ({ pa
   await expect(page.getByPlaceholder('Current password')).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Two-factor' })).toHaveCount(0);
   await page.getByPlaceholder('New password').fill('a new password');
-  await page.getByRole('button', { name: 'Set a password' }).click();
+  await page.getByRole('button', { name: 'Set password' }).click();
   await expect(page.getByPlaceholder('Current password')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Two-factor' })).toBeVisible();
 });

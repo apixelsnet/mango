@@ -24,6 +24,8 @@ What changed for people who read with Mango, in plain words. Changes to how Mang
 - **The API has a version** (`GET /api/version` says `"api": 1`): within one, nothing is renamed or removed. `GET /api/updates` can be read in pages, and unread only.
 
 ### Changed
+- **Settings are easier to scan**: each one shows its name and its control, and what it does pops up when you rest the mouse on it, or tap its name on a phone or tablet. Names and texts are shorter and clearer, so some settings are called something else now: **Still screen** is **Reduce motion**, for one. Notifications have a card of their own under **Library**.
+- **Mango moves**: screens, covers, panels and messages come in smoothly, at whatever rate your screen refreshes. **Reduce motion** under **Settings › Appearance** turns it off, as does your system's own setting.
 - **Titles that failed are tried again sooner**: after 30 minutes, then 2 hours, rather than at the next update.
 - **Downloads wait for a source that is down** and go on by themselves when it is back, rather than giving up after 45 minutes. Other sources' chapters go on meanwhile.
 

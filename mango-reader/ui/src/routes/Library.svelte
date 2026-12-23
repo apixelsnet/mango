@@ -369,7 +369,7 @@
           <p>{r.chapterName}</p>
           {#if r.pageCount}
             <div class="progress">
-              <span class="meter"><span style:width="{Math.round(((r.page + 1) / r.pageCount) * 100)}%"></span></span>
+              <span class="meter"><span style:transform="scaleX({(r.page + 1) / r.pageCount})"></span></span>
               <strong>{r.page + 1} / {r.pageCount}</strong>
             </div>
           {/if}

@@ -1,6 +1,8 @@
 <script lang="ts">
   // The reader's settings as rows of controls. Settings shows them for a kind of
   // series, the reader for the chapter that is open: which, the caller decides.
+  import CardHead from './CardHead.svelte';
+  import What from './What.svelte';
   import { BY_DEVICE, GROUPS, type Field, type Prefs } from './reader';
 
   /** `device` names the kind of device the screen settings are kept for, when they are kept apart. */
@@ -15,16 +17,12 @@
   {@const fields = group.fields.filter((field) => !field.when || field.when(value))}
   {#if fields.length}
     <section class="group">
-      <h3>
-        {group.title}
-        <button aria-label="Reset {group.title}" onclick={() => reset(group.fields)}>Reset</button>
-      </h3>
+      <CardHead title={group.title}>
+        <button class="reset" aria-label="Reset {group.title}" onclick={() => reset(group.fields)}>Reset</button>
+      </CardHead>
       {#each fields as field (field.key)}
-        <div class="row">
-          <div class="what">
-            <strong>{field.label}{#if device && BY_DEVICE.includes(field.key)}<em class="tag">{device}</em>{/if}</strong>
-            {#if field.hint}<span>{field.hint}</span>{/if}
-          </div>
+        <div class="row" data-tips>
+          <What label={field.label} tip={field.hint} tag={device && BY_DEVICE.includes(field.key) ? device : ''} />
           {#if field.type === 'choice'}
             <select class="btn" aria-label={field.label} value={value[field.key]} onchange={(e) => set(field.key, e.currentTarget.value)}>
               {#each field.options as [option, label] (option)}<option value={option}>{label}</option>{/each}
@@ -62,21 +60,9 @@
     box-shadow: var(--sh-5);
   }
 
-  h3 {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0 6px 0 16px;
-    background: var(--ink);
-    color: var(--paper);
-    font-size: 12px;
-    font-weight: 900;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-  }
-
-  h3 button {
+  .reset {
     min-height: 36px;
+    margin: 0 -10px 0 auto;
     padding: 0 10px;
     border: 0;
     background: none;
@@ -87,7 +73,7 @@
     text-decoration: underline;
   }
 
-  h3 button:focus-visible {
+  .reset:focus-visible {
     outline-color: var(--paper);
     outline-offset: -4px;
   }
@@ -104,35 +90,6 @@
 
   .row:last-child {
     border-bottom: 0;
-  }
-
-  .what {
-    display: flex;
-    flex: 1 1 180px;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-  }
-
-  .what strong {
-    font-weight: 900;
-  }
-
-  .what span {
-    color: var(--muted);
-    font-size: 13px;
-  }
-
-  .tag {
-    margin-left: 8px;
-    padding: 1px 6px;
-    border: 2px solid var(--ink);
-    font-size: 10px;
-    font-style: normal;
-    font-weight: 900;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    vertical-align: 2px;
   }
 
   .dial {

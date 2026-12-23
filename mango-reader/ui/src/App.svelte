@@ -330,7 +330,7 @@
 {/if}
 
 {#if word && session.signedIn && area !== 'read'}
-  <div class="heard" class:above={tabbed} role="status">
+  <div class="heard rises" class:above={tabbed} role="status">
     <strong class="display">{word.title}</strong>
     <span>{word.body}</span>
     <div class="acts">

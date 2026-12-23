@@ -19,11 +19,20 @@
   let failedSrc = $state<string | null>(null);
   const print = $derived(PRINTS[hash(title) % PRINTS.length]);
   const glyph = $derived([...title.trim()][0]?.toUpperCase() ?? '?');
+
+  /** Fades the picture in when it comes from the network; one the browser has is there at once. */
+  function arrives(img: HTMLImageElement) {
+    if (img.complete && img.naturalWidth) return;
+    const done = () => img.classList.remove('waiting');
+    img.classList.add('waiting');
+    img.addEventListener('load', done, { once: true });
+    img.addEventListener('error', done, { once: true });
+  }
 </script>
 
 <span class="cover" class:tilt style:background-color={print[0]} style:color={print[1]}>
   <span class="glyph display" aria-hidden="true">{glyph}</span>
   {#if src && failedSrc !== src}
-    <img {src} alt="" loading="lazy" decoding="async" onerror={() => (failedSrc = src)} />
+    <img use:arrives {src} alt="" loading="lazy" decoding="async" onerror={() => (failedSrc = src)} />
   {/if}
 </span>

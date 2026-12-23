@@ -1549,7 +1549,7 @@
       </a>
       <div class="what">
         <strong>{info.title}</strong>
-        <span>{info.chapter.name}{incognito ? ' · Incognito: nothing is kept' : ''}</span>
+        <span>{info.chapter.name}{incognito ? ' · Incognito' : ''}</span>
       </div>
       <button
         class="btn icon"
@@ -1563,7 +1563,7 @@
         <button class="btn icon" aria-label="Full screen" aria-pressed={full} onclick={fullscreen}><Icon name="expand" /></button>
       {/if}
       {#if thisDevice() === 'computer'}
-        <button class="btn icon" aria-label="Show the keys" onclick={() => ((help = true), (overlay = false))}><Icon name="info" /></button>
+        <button class="btn icon" aria-label="Show keyboard shortcuts" onclick={() => ((help = true), (overlay = false))}><Icon name="info" /></button>
       {/if}
       {#if p.zones !== 'off'}
         <button class="btn icon" aria-label="Show the tap zones" onclick={() => ((zones = true), (overlay = false))}><Icon name="grid" /></button>
@@ -1644,22 +1644,22 @@
       <div class="scroll">
         <div class="pick">
           <label>
-            <span>Read as</span>
+            <span>Series type</span>
             <select class="btn" value={kind} onchange={(e) => setKind(e.currentTarget.value as Kind)}>
-              {#each KINDS as each (each.id)}<option value={each.id}>{each.name}{each.id === info.kind ? ' (as found)' : ''}</option>{/each}
+              {#each KINDS as each (each.id)}<option value={each.id}>{each.name}{each.id === info.kind ? ' (detected)' : ''}</option>{/each}
             </select>
           </label>
-          <div class="seg" role="group" aria-label="Where a change is kept">
+          <div class="seg" role="group" aria-label="Apply changes to">
             <button aria-pressed={scope === 'title'} onclick={() => (scope = 'title')}>This title</button>
             <button aria-pressed={scope === 'kind'} onclick={() => (scope = 'kind')}>{entry.all}</button>
           </div>
           <p>
-            {scope === 'title' ? 'A change is kept for this title alone.' : `A change is kept for ${entry.all.toLowerCase()}, this title included.`}
-            {#if device}Settings marked {device} are kept for every {device.toLowerCase()} and no other device.{/if}
+            {scope === 'title' ? 'Changes apply to this title only.' : `Changes apply to ${entry.all.toLowerCase()}.`}
+            {#if device}Settings marked {device} apply to {device.toLowerCase()}s only.{/if}
           </p>
         </div>
         <ReaderPrefs value={p} onchange={change} {device} />
-        <button class="btn" disabled={!Object.keys(own).length} onclick={forget}>Forget what this title keeps for itself</button>
+        <button class="btn" disabled={!Object.keys(own).length} onclick={forget}>Reset settings for this title</button>
       </div>
     </div>
   {/if}
@@ -1667,20 +1667,20 @@
   {#if help}
     <div class="keys" role="dialog" aria-modal="true" aria-labelledby="keys-title" tabindex="-1" use:focusIn>
       <header>
-        <strong id="keys-title" class="display">KEYS</strong>
-        <button class="btn icon" aria-label="Close the keys" onclick={() => (help = false)}><Icon name="close" /></button>
+        <strong id="keys-title" class="display caps">Shortcuts</strong>
+        <button class="btn icon" aria-label="Close shortcuts" onclick={() => (help = false)}><Icon name="close" /></button>
       </header>
       <dl>
         <dt><kbd>←</kbd> <kbd>→</kbd></dt>
-        <dd>Turn the page, the way the book reads</dd>
+        <dd>Turn the page in the reading direction</dd>
         <dt><kbd>↑</kbd> <kbd>↓</kbd></dt>
         <dd>Scroll</dd>
         <dt><kbd>Space</kbd> <kbd>Shift</kbd>+<kbd>Space</kbd></dt>
-        <dd>Scroll on or back, then turn the page</dd>
+        <dd>Scroll forward or back, then turn the page</dd>
         <dt><kbd>Home</kbd> <kbd>End</kbd></dt>
         <dd>First or last page</dd>
         <dt><kbd>Esc</kbd></dt>
-        <dd>Close what is open, then leave the reader</dd>
+        <dd>Close the open panel, then leave the reader</dd>
         {#each keyList as action (action.label)}
           <dt>{#each action.keys as name, n (name)}{n ? ' ' : ''}<kbd>{name}</kbd>{/each}</dt>
           <dd>{action.label}</dd>
@@ -2151,6 +2151,48 @@
     color: var(--ink);
   }
 
+  @media (prefers-reduced-motion: no-preference) {
+    .bar.top {
+      animation: from-top 0.18s ease-out;
+    }
+
+    .bar.bottom {
+      animation: from-bottom 0.18s ease-out;
+    }
+
+    .sheet {
+      animation: from-right 0.2s cubic-bezier(0.2, 0.8, 0.3, 1);
+    }
+
+    .keys {
+      animation: fade 0.16s ease-out;
+    }
+  }
+
+  @keyframes from-top {
+    from {
+      transform: translateY(-100%);
+    }
+  }
+
+  @keyframes from-bottom {
+    from {
+      transform: translateY(100%);
+    }
+  }
+
+  @keyframes from-right {
+    from {
+      transform: translateX(100%);
+    }
+  }
+
+  @keyframes fade {
+    from {
+      opacity: 0;
+    }
+  }
+
   .top {
     top: 0;
     align-items: center;
@@ -2404,6 +2446,7 @@
       left: 0;
       width: auto;
       max-height: 62dvh;
+      animation-name: from-bottom;
       border-top: 3px solid var(--ink);
       border-left: 0;
     }

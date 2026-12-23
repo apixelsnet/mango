@@ -15,7 +15,7 @@ test('a token for scripts can be made to only read', async ({ page }) => {
     await route.fulfill({ json: { ...app, password: 'abcdefghijkmnpqr' } });
   });
   await page.goto('/#/settings/account');
-  const name = page.getByPlaceholder('What it is for, such as KOReader');
+  const name = page.getByPlaceholder('Name (e.g. KOReader)');
   const reads = page.getByRole('button', { name: 'Read only' });
   await expect(name).toBeVisible();
   await expect(reads).toHaveCount(0);
@@ -23,13 +23,13 @@ test('a token for scripts can be made to only read', async ({ page }) => {
   await name.fill('Phone');
   await page.getByRole('button', { name: 'For scripts (API)' }).click();
   await reads.click();
-  await page.getByRole('button', { name: 'Make a token' }).click();
+  await page.getByRole('button', { name: 'Create token' }).click();
   await expect(page.getByText('Phone · API token, read only')).toBeVisible();
 
   // The next one starts as a plain app password again.
   await name.fill('Reader');
-  await page.getByRole('button', { name: 'Make a password' }).click();
-  await expect(page.getByText('The password for Reader')).toBeVisible();
+  await page.getByRole('button', { name: 'Create password' }).click();
+  await expect(page.getByText('Password for Reader')).toBeVisible();
   expect(made).toEqual([
     { name: 'Phone', api: true, readOnly: true },
     { name: 'Reader', api: false, readOnly: false },

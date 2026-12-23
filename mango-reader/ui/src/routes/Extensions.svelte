@@ -227,7 +227,7 @@
         </div>
         {#if progress}
           <div class="working" role="status">
-            <span class="bar" style:width="{(progress.done / progress.total) * 100}%"></span>
+            <span class="bar" style:transform="scaleX({progress.done / progress.total})"></span>
             <span class="what">Updating {progress.name}. Keep this tab open until the rest are done.</span>
           </div>
         {/if}
@@ -439,7 +439,8 @@
     position: absolute;
     inset: 0 auto 0 0;
     background: color-mix(in srgb, var(--spot) 45%, transparent);
-    transition: width 0.3s;
+    transform-origin: left;
+    transition: transform 0.3s ease-out;
   }
 
   .working .what {
