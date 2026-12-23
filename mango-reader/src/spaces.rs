@@ -124,7 +124,8 @@ impl Spaces {
         let stores = Stores::new(db.clone(), shared.host.clone(), self.fleet.clone(), id, shared.store_rules, shared.blocklist.clone())?;
         let titles = Titles::new(db.clone(), shared.host.clone(), shared.local.clone());
         let images = Images::new(db.clone(), shared.host.clone(), shared.local.clone(), &dir, shared.cache.clone());
-        let downloads = Downloads::new(db.clone(), images.clone(), &dir, shared.keep_free_mb, Room::new(shared.hold_file.clone(), &shared.data_dir, dir.join("downloads")));
+        let downloads =
+            Downloads::new(db.clone(), images.clone(), &dir, shared.keep_free_mb, Room::new(shared.hold_file.clone(), &shared.data_dir, dir.join("downloads")));
         let trackers = Trackers::new(db.clone())?;
         let notifier = Notifier::new(db.clone(), shared.store_rules.local)?;
         let updates = Updates::new(db.clone(), titles.clone(), downloads.clone(), notifier.clone(), trackers.clone());
