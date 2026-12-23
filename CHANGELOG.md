@@ -2,7 +2,7 @@
 
 What changed for people who read with Mango, in plain words. Changes to how Mango is built and tested are left out; the release pages list every pull request. Versions follow `MAJOR.MINOR.PATCH`. Notes for versions before 1.5.2 are on the [releases page](https://github.com/apixelsnet/mango/releases).
 
-## 1.7.0 — 2026-12-23
+## 1.8.0 — 2026-12-23
 
 ### Added
 - **Extension updates are counted** on the **Extensions** button in Browse.
