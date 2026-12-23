@@ -391,8 +391,10 @@ select.btn {
   background: var(--surface);
 }
 
+/* How full it is, is a scale and not a width: see "motion" below. */
 .meter > span {
   display: block;
+  transform-origin: left;
   height: 100%;
   background: var(--ink);
 }
@@ -521,6 +523,74 @@ select.btn {
 
   .slide > * {
     flex: none;
+  }
+}
+
+/* ---------- motion ---------- */
+
+/*
+ * Every movement is told in seconds and only moves or fades (transform, translate, scale,
+ * opacity): the browser then draws it on its own, at whatever rate the screen refreshes, 60 or
+ * 240 times a second, and lays nothing out again. Never count frames, and never animate a size
+ * or a place on the page. "Reduce motion" and the system's own setting turn all of it off.
+ */
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* A new screen. It only fades: moving it would shift what a list measures to find its place again. */
+  main > .page {
+    animation: appear 0.18s ease-out;
+  }
+
+  /* A bar or a message that comes up. */
+  .rises {
+    animation: rise 0.2s cubic-bezier(0.2, 0.8, 0.3, 1);
+  }
+
+  .btn {
+    transition:
+      translate 0.12s ease-out,
+      transform 0.08s ease-out,
+      opacity 0.12s linear;
+  }
+
+  .cover {
+    transition: translate 0.16s cubic-bezier(0.2, 0.8, 0.3, 1);
+  }
+
+  .cover img {
+    transition: opacity 0.22s ease-out;
+  }
+
+  .meter > span {
+    transition: transform 0.25s ease-out;
+  }
+}
+
+/* A cover on its way: the printed stand-in shows until the picture is there. */
+.cover img.waiting {
+  opacity: 0;
+}
+
+/* Under a mouse only: a finger leaves the hover behind on what it tapped. */
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  :root:not([data-still='on']) .btn:is(.big, .lift):not(:disabled):hover {
+    translate: -1px -2px;
+  }
+
+  :root:not([data-still='on']) a:hover > .cover {
+    translate: -2px -4px;
   }
 }
 

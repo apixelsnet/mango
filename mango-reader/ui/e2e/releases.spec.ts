@@ -100,7 +100,7 @@ test('About shows the changes, folded after the first, and links to the rest', a
   await page.route('**/api/version', (route) => route.fulfill({ json: info }));
   await page.goto('/#/settings/about');
 
-  const card = page.locator('section', { has: page.getByRole('heading', { name: "What's new" }) });
+  const card = page.locator('section', { has: page.getByRole('heading', { name: "What’s new" }) });
   await expect(card).toBeVisible();
   await expect(card.locator('.releases > li')).toHaveCount(3);
   await expect(card.getByText('Mango 1.5.2')).toHaveCount(0);
@@ -120,9 +120,9 @@ test('About shows the changes, folded after the first, and links to the rest', a
   // Old notes: no changes to show, only the link to them.
   const third = card.locator('.releases > li').nth(2);
   await expect(third.locator('details')).toHaveCount(0);
-  await expect(third.getByRole('link', { name: 'Full notes' })).toHaveAttribute('href', `${URL}/tag/v1.5.3`);
+  await expect(third.getByRole('link', { name: 'Release notes' })).toHaveAttribute('href', `${URL}/tag/v1.5.3`);
 
-  await expect(card.getByRole('link', { name: 'Every release and its full notes' })).toHaveAttribute('href', URL);
+  await expect(card.getByRole('link', { name: 'All releases' })).toHaveAttribute('href', URL);
 });
 
 test('on the newest release, its notes stay folded', async ({ page }) => {
@@ -143,7 +143,7 @@ test('on the newest release, its notes stay folded', async ({ page }) => {
   await page.route('**/api/version', (route) => route.fulfill({ json: info }));
   await page.goto('/#/settings/about');
 
-  const card = page.locator('section', { has: page.getByRole('heading', { name: "What's new" }) });
+  const card = page.locator('section', { has: page.getByRole('heading', { name: "What’s new" }) });
   await expect(card.locator('.releases > li')).toHaveCount(1);
   await expect(card.locator('details')).not.toHaveAttribute('open', '');
   await card.getByText('What changed').click();

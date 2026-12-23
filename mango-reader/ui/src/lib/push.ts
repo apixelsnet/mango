@@ -8,9 +8,9 @@ import { get, send } from './api';
 export function unable(): string | null {
   const apple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.userAgent.includes('Mac') && navigator.maxTouchPoints > 1);
   const installed = matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true;
-  if (!isSecureContext) return 'Notifications need Mango to be opened over HTTPS.';
+  if (!isSecureContext) return 'Notifications require HTTPS.';
   if (apple && !installed) return 'On an iPhone or iPad, add Mango to the Home Screen first (Share, then Add to Home Screen), and turn this on there.';
-  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return 'This browser cannot show notifications from a site.';
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return 'This browser does not support notifications.';
   return null;
 }
 
@@ -46,7 +46,7 @@ export async function turnOn() {
   if ((await Notification.requestPermission()) !== 'granted') throw new Error('Notifications are blocked for this site. Allow them in the browser’s settings, then try again.');
   const { key } = await get<Status>('/push');
   const { registration, current } = await subscription(true);
-  if (!registration) throw new Error('This browser cannot show notifications from a site.');
+  if (!registration) throw new Error('This browser does not support notifications.');
   if (current && !same(current.options.applicationServerKey, bytes(key))) await current.unsubscribe();
   const made = (current && same(current.options.applicationServerKey, bytes(key)) ? current : null) ?? (await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes(key) }));
   await send('PUT', '/push', made.toJSON());

@@ -120,7 +120,7 @@
               <strong>{entry.title}</strong>
               <span>{entry.chapterName} · {describe(entry)}</span>
               {#if entry.state === 'downloading' && entry.total}
-                <span class="meter" aria-hidden="true"><span style:width="{Math.round((entry.done / entry.total) * 100)}%"></span></span>
+                <span class="meter" aria-hidden="true"><span style:transform="scaleX({entry.done / entry.total})"></span></span>
               {/if}
             </a>
             <span class="tools">

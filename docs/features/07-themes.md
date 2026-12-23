@@ -25,7 +25,7 @@ Derived: `surface` (cards, inputs), `muted` (secondary text), `on-spot` (text on
 | Ink blue | `#0F1A2B` | `#E9EEF7` | `#18263B` |
 | OLED black | `#000000` | `#F5F5F0` | `#141414` |
 
-Spot colors: Mango `#FFC400`, Tangerine `#FF8A1F`, Guava `#FF6B8B`, Mint `#6EE7B7`, Sky `#6CC4FF`, Lilac `#B9A2FF`.
+Accent colors: Mango `#FFC400`, Tangerine `#FF8A1F`, Guava `#FF6B8B`, Mint `#6EE7B7`, Sky `#6CC4FF`, Lilac `#B9A2FF`.
 
 ## Rules
 
@@ -56,6 +56,15 @@ Code: `mango-reader/ui/src/lib/theme.svelte.ts`, `ui/src/app.css`, `routes/Setti
 - Settings are split into groups (Appearance, Reader, Library, Downloads, Sources, Account, About), one on screen at a time. The group is in the address, `#/settings/<group>`, so it can be linked to and the back button works.
 
 Checked in a browser: Paper, Midnight, Ink blue with another spot color, and a custom dark palette that was still there after a reload. Not checked: every screen in each of the six presets, by eye.
+
+## Settings text and motion (2026-12-23)
+
+- **Descriptions are tips.** A settings row shows its name and its control. What it does is said by `lib/Tip.svelte`: beside a mouse that rests on the row for 0.3 s, at a tap on the name on a phone or tablet (names with a tip have a faint dotted underline there), and when the Tab key reaches the control. The control carries the text as its accessible description. States, counts, failures and what is shown only once stay in sight. `lib/What.svelte` is a row's name, `lib/CardHead.svelte` a card's bar.
+- A tip is a popover, so no scrolling box cuts it off; one is open at a time, and Escape, a press elsewhere or scrolling closes it. In a browser without popovers the text stands under the name.
+- **Wording.** Names are short nouns or plain verbs in the terms other software uses ("Update frequency", "Restore defaults"). A tip is one or two sentences and does not repeat the name; a setting whose name says it all has none.
+- **Motion** is CSS alone, told in seconds, and only on `transform`, `translate` and `opacity`, so the browser draws it at the screen's own refresh rate and lays nothing out again. Progress bars are scaled, not widened. The reader's auto-scroll goes by elapsed time. "Reduce motion" (Settings › Appearance) and the system's setting turn it off.
+
+Checked in Chromium, a phone-sized Chromium and Firefox by `e2e/tips.spec.ts`, which opens every tip at the largest size and fails on motion that lays out. Auto-scroll was measured at 30, 60, 120, 144 and 240 frames a second: 80 px/s at each. Not checked: a real high-refresh monitor.
 
 ## Done when
 

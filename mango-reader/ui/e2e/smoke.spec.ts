@@ -129,7 +129,7 @@ test('the reader names the chapter, says why a page failed and lists its keys', 
   await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
 
   await page.keyboard.press('?');
-  const keys = page.getByRole('dialog', { name: /keys/i });
+  const keys = page.getByRole('dialog', { name: 'Shortcuts' });
   await expect(keys).toBeVisible();
   await expect(keys).toBeFocused();
   await page.keyboard.press('Escape');

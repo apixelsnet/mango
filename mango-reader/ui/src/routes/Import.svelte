@@ -134,7 +134,7 @@
   {#if status?.running}
     <section class="panel box" role="status">
       <h2 class="display caps">Importing</h2>
-      <span class="meter"><span style:width="{status.total ? Math.round((status.done / status.total) * 100) : 0}%"></span></span>
+      <span class="meter"><span style:transform="scaleX({status.total ? status.done / status.total : 0})"></span></span>
       <strong>{status.done} of {status.total} titles</strong>
     </section>
   {:else if status?.error}

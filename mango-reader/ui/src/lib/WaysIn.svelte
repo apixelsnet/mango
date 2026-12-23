@@ -4,11 +4,13 @@
 -->
 <script lang="ts">
   import { get, message, send } from './api';
+  import CardHead from './CardHead.svelte';
   import Icon from './Icon.svelte';
   import Notice from './Notice.svelte';
   import { addPasskey, noPasskeys, passkeyTrouble } from './passkey';
   import { leaveForProvider, session, whyBack } from './session.svelte';
   import { ago } from './util';
+  import What from './What.svelte';
 
   type Passkey = { id: number; name: string; host: string; createdAt: number; usedAt: number | null };
 
@@ -75,23 +77,18 @@
 </script>
 
 <section class="card">
-  <h3>Passkeys</h3>
-  <div class="set stack">
-    <div class="what">
-      <span>
-        Sign in with your fingerprint, face or screen lock, or with a security key. A passkey stands in for the password and the authenticator's code. Changing the
-        password leaves passkeys as they are; remove the ones you no longer want.
-      </span>
-      {#if without}<span>{without}</span>{/if}
-    </div>
-  </div>
+  <CardHead
+    title="Passkeys"
+    tip="Sign in with your fingerprint, face, screen lock or a security key instead of your password and 2FA code. Changing your password does not remove passkeys."
+  />
+  {#if without}<div class="set"><p class="muted">{without}</p></div>{/if}
   {#if passkeys.length}
     <ul class="rows">
       {#each passkeys as passkey (passkey.id)}
         <li>
           <span class="main">
             <strong>{passkey.name}</strong>
-            <span>For {passkey.host} · added {ago(passkey.createdAt)} · {passkey.usedAt ? `last used ${ago(passkey.usedAt)}` : 'not used yet'}</span>
+            <span>For {passkey.host} · added {ago(passkey.createdAt)} · {passkey.usedAt ? `last used ${ago(passkey.usedAt)}` : 'never used'}</span>
           </span>
           <span class="tools">
             <button class="btn" disabled={busy} aria-label="Remove {passkey.name}" onclick={() => withPasskeys(() => send('DELETE', `/auth/passkeys/${passkey.id}`))}>Remove</button>
@@ -103,8 +100,8 @@
   {#if !without}
     <form class="set" onsubmit={add}>
       <label class="field grow">
-        <span class="sr">What to call the passkey</span>
-        <input type="text" bind:value={name} placeholder="Name, such as Phone" autocomplete="off" maxlength="80" required />
+        <span class="sr">Passkey name</span>
+        <input type="text" bind:value={name} placeholder="Name (e.g. Phone)" autocomplete="off" maxlength="80" required />
       </label>
       {#if session.password}
         <label class="field grow">
@@ -120,17 +117,8 @@
 
 {#if session.provider && (joined !== undefined || joinError)}
   <section class="card">
-    <h3>Sign in with {session.provider}</h3>
-    <div class="set stack">
-      <div class="what">
-        {#if joined != null}
-          <strong>Connected to {joined}</strong>
-          <span>Signing in there opens this account, without the password or the authenticator's code.</span>
-        {:else}
-          <span>Connect this account to yours there, and signing in there opens it, without the password or the authenticator's code.</span>
-        {/if}
-      </div>
-    </div>
+    <CardHead title="Sign in with {session.provider}" tip="Signs in to this account without your password or 2FA code." />
+    {#if joined != null}<div class="set"><What label="Connected to {joined}" /></div>{/if}
     <form class="set" onsubmit={changeProvider}>
       {#if session.password}
         <label class="field grow">
@@ -152,16 +140,6 @@
     box-shadow: var(--sh-5);
   }
 
-  h3 {
-    padding: 9px 16px;
-    background: var(--ink);
-    color: var(--paper);
-    font-size: 12px;
-    font-weight: 900;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-  }
-
   .set {
     display: flex;
     flex-wrap: wrap;
@@ -177,23 +155,8 @@
 
   .set.stack {
     flex-direction: column;
+    flex-wrap: nowrap;
     align-items: flex-start;
-  }
-
-  .what {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-
-  .what strong {
-    font-weight: 900;
-    overflow-wrap: anywhere;
-  }
-
-  .what span {
-    color: var(--muted);
-    font-size: 13px;
   }
 
   ul {

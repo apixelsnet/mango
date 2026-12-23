@@ -9,16 +9,16 @@ const bytes = (value: string) => Uint8Array.from(atob(value.replaceAll('-', '+')
 
 /** Why this browser cannot use passkeys here, in words for the reader; null when it can. */
 export function noPasskeys(): string | null {
-  if (!isSecureContext) return 'Browsers allow passkeys only over HTTPS. Open Mango at an https:// address to add one.';
-  if (typeof PublicKeyCredential === 'undefined') return 'This browser has no passkeys.';
-  if (/^[\d.]+$|^\[/.test(location.hostname)) return 'Passkeys belong to a name. Open Mango by its name rather than by an address made of numbers to add one.';
+  if (!isSecureContext) return 'Passkeys require HTTPS. Open Mango at an https:// address to add one.';
+  if (typeof PublicKeyCredential === 'undefined') return 'This browser does not support passkeys.';
+  if (/^[\d.]+$|^\[/.test(location.hostname)) return 'Passkeys require a domain name. Open Mango by its name instead of an IP address to add one.';
   return null;
 }
 
 /** What to tell when the browser did not go through with it. Null when the reader closed its window. */
 export function passkeyTrouble(error: unknown): string | null {
   if (!(error instanceof DOMException)) return null;
-  if (error.name === 'InvalidStateError') return 'This device has a passkey for your account already.';
+  if (error.name === 'InvalidStateError') return 'This device already has a passkey for your account.';
   return error.name === 'NotAllowedError' || error.name === 'AbortError' ? '' : `The browser could not use a passkey: ${error.message}`;
 }
 

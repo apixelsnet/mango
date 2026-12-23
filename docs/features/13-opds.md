@@ -42,7 +42,7 @@ OPDS has no way for an app to report what was read, so a page fetched through OP
 
 - A streamed page further on than the chapter's place moves the place to it; the chapter's last page marks it read, with the same follow-ups as the reader in the browser (delete after reading, tracker update, other uploads marked read when that option is on). Going back moves nothing, and a chapter already read is left as it is.
 - A chapter's picture in a feed is its first page with `?look=1`, which does not count as reading. A title's thumbnail is now its small cover.
-- Settings, Reading apps: "Keep the place from reading apps", on by default (`opds.progress`). Apps that fetch pages ahead can mark a chapter read a little before its end is shown.
+- Settings, Reading apps: "Track progress from reading apps", on by default (`opds.progress`). Apps that fetch pages ahead can mark a chapter read a little before its end is shown.
 
 Verification: a unit test for moving on, going back, the last page, a chapter already read and the option off; on Linux and Windows builds, a looked-at page moved nothing, page 3 of 4 set the place to 2, page 4 marked the chapter read, and the library feed's thumbnail pointed at the small cover.
 

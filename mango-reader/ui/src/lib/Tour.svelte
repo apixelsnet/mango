@@ -129,7 +129,7 @@
   {#if card.link}
     <p><a class="link" href={card.link.href} target="_blank" rel="noopener">{card.link.label}<Icon name="arrow" size={16} stroke={3} /></a></p>
   {/if}
-  <div class="bar" aria-hidden="true"><span style:width="{((at + 1) / cards.length) * 100}%"></span></div>
+  <div class="bar" aria-hidden="true"><span style:transform="scaleX({(at + 1) / cards.length})"></span></div>
   <div class="foot">
     {#if at > 0}
       <button class="btn" onclick={() => move(-1)}><Icon name="back" size={16} stroke={3} />Back</button>
@@ -235,7 +235,8 @@
     display: block;
     height: 100%;
     background: var(--spot);
-    transition: width 0.2s;
+    transform-origin: left;
+    transition: transform 0.2s ease-out;
   }
 
   .foot {

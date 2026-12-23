@@ -4,6 +4,7 @@
   import Icon from './Icon.svelte';
   import Notice from './Notice.svelte';
   import { langName } from './util';
+  import What from './What.svelte';
 
   type Content = 'everything' | 'mixed' | 'safe';
   type Offered = { id: string; name: string; lang: string; extension: string; contentWarning: number };
@@ -22,7 +23,7 @@
   const CONTENT: { value: Content; label: string }[] = [
     { value: 'everything', label: 'Everything' },
     { value: 'mixed', label: 'No 18+ extensions' },
-    { value: 'safe', label: 'Only extensions with nothing 18+' },
+    { value: 'safe', label: 'Safe extensions only' },
   ];
   const highest = $derived({ everything: Infinity, mixed: 2, safe: 1 }[content]);
   const open = $derived(offered.filter((source) => source.contentWarning <= highest));
@@ -65,17 +66,17 @@
 <div class="stack" role="group" aria-label="Limits of {name}">
   <Notice {loading} {error} retry={known ? undefined : load} />
   {#if known}
-    <label class="row">
-      <strong>Content</strong>
-      <select class="btn" bind:value={content}>
+    <div class="row" data-tips>
+      <What label="Content" tip="Based on the rating of each extension, not of individual titles." />
+      <select class="btn" aria-label="Content" bind:value={content}>
         {#each CONTENT as level (level.value)}<option value={level.value}>{level.label}</option>{/each}
       </select>
-    </label>
+    </div>
     <div class="row">
-      <strong>Sources</strong>
+      <What label="Sources" />
       <span class="tools">
-        <button class="btn" aria-pressed={!picked} onclick={() => (picked = null)}>Any</button>
-        <button class="btn" aria-pressed={!!picked} onclick={() => (picked ??= [])}>Only those picked</button>
+        <button class="btn" aria-pressed={!picked} onclick={() => (picked = null)}>All</button>
+        <button class="btn" aria-pressed={!!picked} onclick={() => (picked ??= [])}>Selected only</button>
       </span>
     </div>
     {#if picked}
@@ -90,10 +91,9 @@
     {/if}
     <p class="muted">
       {#if limited}
-        {name} gets the extensions the admins have, within these limits, and cannot add repositories or extensions. Titles past the limits leave the library, and
-        come back when the limits are lifted. The rating is the one each extension carries, not of each title.
+        {name} uses the admins’ extensions within these limits and cannot add others. Titles outside the limits are hidden until the limits are lifted.
       {:else}
-        No limits: {name} looks after repositories and extensions like any reader.
+        No limits. {name} manages their own repositories and extensions.
       {/if}
     </p>
     <div class="tools">

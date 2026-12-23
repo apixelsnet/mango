@@ -113,7 +113,7 @@ test('auto-scroll runs on into the next chapter, and stops there when told not t
 
   // Told not to carry on: it stops as chapter 3 comes up.
   await page.keyboard.press('a');
-  await toggle(page, 'Carry on into the next chapter');
+  await toggle(page, 'Continue to next chapter');
   await before(page, 10);
   await page.keyboard.press('a');
   await expect(page).toHaveURL(/#\/read\/23(\?|$)/, { timeout: 15_000 });

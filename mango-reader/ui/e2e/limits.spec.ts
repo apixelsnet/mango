@@ -24,9 +24,9 @@ test('an admin sets what an account may read', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Limits', exact: true })).toHaveCount(1);
   await page.getByRole('button', { name: 'Limits', exact: true }).click();
   const box = page.getByRole('group', { name: 'Limits of kid' });
-  await box.getByRole('button', { name: 'Only those picked' }).click();
+  await box.getByRole('button', { name: 'Selected only' }).click();
   await expect(box.getByRole('button', { name: /^Late/ })).toBeVisible();
-  await box.getByLabel('Content').selectOption('mixed');
+  await box.getByLabel('Content', { exact: true }).selectOption('mixed');
   await expect(box.getByRole('button', { name: /^Late/ })).toHaveCount(0);
   await box.getByRole('button', { name: /^Fine/ }).click();
   await box.getByRole('button', { name: 'Save limits' }).click();
@@ -44,5 +44,5 @@ test('a limited account is not sent to the extensions', async ({ page }) => {
   await expect(page.getByText('An admin of this Mango picks yours.')).toBeVisible();
   await expect(page.locator('a[href="#/extensions"]')).toHaveCount(0);
   await page.goto('/#/settings/sources');
-  await expect(page.getByText('An admin of this Mango looks after these for your account.')).toBeVisible();
+  await expect(page.getByText('Managed by an administrator')).toBeVisible();
 });

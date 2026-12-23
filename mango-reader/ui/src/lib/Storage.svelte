@@ -16,7 +16,7 @@
     <span class="share" class:near>{full ? 'Full' : `${Math.round(share * 100)}%`}</span>
   </div>
   <div class="bar" class:near role="meter" aria-label="Storage used" aria-valuemin={0} aria-valuemax={storage.of} aria-valuenow={Math.min(storage.used, storage.of)} aria-valuetext="{sized(storage.used)} of {sized(storage.of)}">
-    <span style:width="{share * 100}%"></span>
+    <span style:transform="scaleX({share})"></span>
   </div>
 </div>
 
@@ -69,10 +69,9 @@
   .bar span {
     display: block;
     height: 100%;
-    min-width: 3px;
-    border-right: 3px solid var(--ink);
     background: var(--spot);
-    transition: width 0.3s ease-out;
+    transform-origin: left;
+    transition: transform 0.3s ease-out;
   }
 
   .bar.near span {

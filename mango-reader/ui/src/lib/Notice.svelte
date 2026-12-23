@@ -12,7 +12,7 @@
 </script>
 
 {#if error}
-  <div class="notice problem" role="alert">
+  <div class="notice problem rises" role="alert">
     <strong>That did not work.</strong>
     <span>{error}</span>
     {#if retry}<button class="btn" onclick={retry}>Try again</button>{/if}
