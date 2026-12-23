@@ -2,6 +2,13 @@
 
 What changed for people who read with Mango, in plain words. Changes to how Mango is built and tested are left out; the release pages list every pull request. Versions follow `MAJOR.MINOR.PATCH`. Notes for versions before 1.5.2 are on the [releases page](https://github.com/apixelsnet/mango/releases).
 
+## 1.8.1 — 2026-12-23
+
+### Fixed
+- **Downloads stay within your storage** where Mango is hosted with a limit. A long queue could run well past it before it was stopped; now it stops before the chapter that does not fit.
+- **Mango says when a queue is too long for your storage**: about how many of the chapters waiting there is room for, on **Downloads**, on the title's page, and when you queue titles from the library.
+- **Making room no longer fills up again by itself.** After the queue ran out of room, it asks before it goes on, so what you delete is not taken at once by chapters queued long ago.
+
 ## 1.8.0 — 2026-12-23
 
 ### Added

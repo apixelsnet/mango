@@ -21,6 +21,7 @@ use crate::{
     notify::Notifier,
     offsite::Offsite,
     problems,
+    room::Room,
     store::{blocklist::Blocklist, Fleet, Rules, Stores},
     titles::Titles,
     trackers::Trackers,
@@ -50,7 +51,7 @@ pub struct Shared {
     pub blocklist: Arc<Blocklist>,
     /// Downloads stop while the disk has less than this free, in megabytes. 0: never.
     pub keep_free_mb: u64,
-    /// The download queue waits while this file has a line `full`.
+    /// The download queue keeps to what this file says (see `room.rs`).
     pub hold_file: Option<PathBuf>,
 }
 
@@ -123,7 +124,8 @@ impl Spaces {
         let stores = Stores::new(db.clone(), shared.host.clone(), self.fleet.clone(), id, shared.store_rules, shared.blocklist.clone())?;
         let titles = Titles::new(db.clone(), shared.host.clone(), shared.local.clone());
         let images = Images::new(db.clone(), shared.host.clone(), shared.local.clone(), &dir, shared.cache.clone());
-        let downloads = Downloads::new(db.clone(), images.clone(), &dir, shared.keep_free_mb, shared.hold_file.clone());
+        let downloads =
+            Downloads::new(db.clone(), images.clone(), &dir, shared.keep_free_mb, Room::new(shared.hold_file.clone(), &shared.data_dir, dir.join("downloads")));
         let trackers = Trackers::new(db.clone())?;
         let notifier = Notifier::new(db.clone(), shared.store_rules.local)?;
         let updates = Updates::new(db.clone(), titles.clone(), downloads.clone(), notifier.clone(), trackers.clone());

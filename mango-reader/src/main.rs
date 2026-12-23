@@ -29,6 +29,7 @@ mod opds;
 mod pdf;
 mod problems;
 mod push;
+mod room;
 mod settings;
 mod spaces;
 mod store;

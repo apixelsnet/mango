@@ -2,6 +2,7 @@
   import { get, message, send, type Queue, type Queued } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
   import Notice from '../lib/Notice.svelte';
+  import { shortOf, toCome } from '../lib/queue';
   import { session } from '../lib/session.svelte';
   import { ago, every } from '../lib/util';
 
@@ -25,11 +26,13 @@
   }
   load();
 
+  const short = $derived(shortOf(toCome(queue), data?.fits));
+
   // The queue changes by itself while chapters in it can still move on: the screen looks
-  // again every two seconds then, while it is open and in view. Empty, paused or held, it
+  // again every two seconds then, while it is open and in view. Empty, paused or out of room, it
   // asks nothing more, as the title page and Updates do, so an idle hosted Mango can sleep;
   // chapters an update adds show when the screen is opened again.
-  const busy = $derived(!data?.paused && !data?.held && queue.some((q) => q.state !== 'failed'));
+  const busy = $derived(!data?.paused && !data?.held && !data?.asks && queue.some((q) => q.state !== 'failed'));
   $effect(() => {
     if (busy) return every(2000, load);
   });
@@ -68,7 +71,7 @@
     if (entry.error) {
       return `Try ${entry.attempts} failed: ${entry.error}. Next try ${wait > 0 ? `in ${wait} min` : 'soon'}`;
     }
-    return data?.held ? 'Waiting, storage full' : data?.paused ? 'Waiting, queue paused' : 'Waiting';
+    return data?.held ? 'Waiting, storage full' : data?.paused ? 'Waiting, queue paused' : data?.asks ? 'Waiting for you to go on' : 'Waiting';
   }
 </script>
 
@@ -76,7 +79,7 @@
   <div class="page-head">
     <div class="heading">
       <h1 class="display caps">Downloads</h1>
-      <strong>{queue.length} in the queue{data?.paused ? ', paused' : ''}</strong>
+      <strong>{queue.length} in the queue{data?.paused ? ', paused' : data?.held || data?.asks ? ', waiting' : ''}</strong>
     </div>
     {#if data}
       <div class="tools">
@@ -101,9 +104,17 @@
 
   {#if data?.held}
     <Notice>
-      On hold: your storage is full. The queue waits, and goes on by itself once some downloads are deleted{session.account ? ' or the plan grows' : ''}.
-      {#if session.account}<a class="btn" href="#/settings/downloads">Free up space</a>{/if}
+      <span class="says">On hold: your storage has no room for the next chapter. Delete some downloads{session.account ? ' or get more room' : ''}, and the queue asks you before it goes on.</span>
+      <a class="btn" href="#/settings/downloads">Free up space</a>
+      {#if session.account}<a class="btn" href={session.account}>Get more room</a>{/if}
     </Notice>
+  {:else if data?.asks && !data.paused}
+    <Notice>
+      <span class="says">There is room again. {toCome(queue) === 1 ? '1 chapter still waits' : `${toCome(queue).toLocaleString('en-US')} chapters still wait`} from before: go on with {toCome(queue) === 1 ? 'it' : 'them'}? {short}</span>
+      <button class="btn spot" onclick={() => act('POST', '/downloads/resume')}><Icon name="play" size={18} fill />Go on</button>
+    </Notice>
+  {:else if short}
+    <Notice><span class="says">{short}</span></Notice>
   {/if}
 
   {#if data}
@@ -143,6 +154,10 @@
 </div>
 
 <style>
+  .says {
+    flex: 1 1 280px;
+  }
+
   .heading {
     display: flex;
     flex-wrap: wrap;

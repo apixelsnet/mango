@@ -1388,8 +1388,9 @@ struct BulkChange {
 async fn bulk(Me(app): Me, Json(body): Json<BulkChange>) -> Result<Json<Value>> {
     let action = match body.action.as_str() {
         "download" => {
-            app.downloads.enqueue_unread(body.ids).await?;
-            return Ok(done());
+            let queued = app.downloads.enqueue_unread(body.ids).await?;
+            let (waiting, fits) = app.downloads.fits().await?;
+            return Ok(Json(json!({ "ok": true, "queued": queued, "waiting": waiting, "fits": fits })));
         }
         "read" => Bulk::Read,
         "unread" => Bulk::Unread,

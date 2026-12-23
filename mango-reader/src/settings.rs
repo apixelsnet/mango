@@ -49,7 +49,7 @@ pub fn put(conn: &mut Connection, values: &Map<String, Value>) -> Result<()> {
 /// that name rows by their number here (the update category lists); and keys that are not
 /// the reader's alone to carry across. The update interval is one: a hosted plan may hold
 /// it to a minimum, which is checked where settings are changed, not in a backup.
-const NOT_BACKED_UP: [&str; 9] = [
+const NOT_BACKED_UP: [&str; 10] = [
     "backup.lastRun",
     "backup.failed",
     "backup.remoteLast",
@@ -58,6 +58,7 @@ const NOT_BACKED_UP: [&str; 9] = [
     "updates.categories",
     "updates.excluded",
     "downloads.paused",
+    "downloads.forRoom",
     "updates.hours",
 ];
 

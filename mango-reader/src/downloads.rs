@@ -8,7 +8,9 @@ use crate::{
     error::{AppError, Result},
     images::Images,
     library::FOLLOWED,
-    problems, settings,
+    problems,
+    room::Room,
+    settings,
     titles::{head_of, listed_chapters},
 };
 use rusqlite::{params, Connection, OptionalExtension};
@@ -24,6 +26,10 @@ use std::{
 use tokio::sync::Notify;
 
 pub const PAUSED: &str = "downloads.paused";
+/// Set while the queue waits for the reader's word, having run out of room (`room.rs`): the
+/// bytes that were missing. Making room does not start it again by itself: what is deleted to
+/// read something else would be filled at once by a long queue from before.
+pub const FOR_ROOM: &str = "downloads.forRoom";
 pub const DELETE_READ: &str = "downloads.deleteAfterReading";
 /// How a chapter is saved: `cbz` (the default), or `folder`, a folder of its pages.
 pub const FORMAT: &str = "downloads.format";
@@ -63,8 +69,12 @@ pub struct Queued {
 #[derive(Serialize)]
 pub struct QueueView {
     pub paused: bool,
-    /// Whoever runs this Mango holds the queue: the reader's storage is full.
+    /// The queue waits for room: the reader's storage is used up, or the next chapter does not fit.
     pub held: bool,
+    /// There is room again, and the queue waits to be told to go on (`POST /api/downloads/resume`).
+    pub asks: bool,
+    /// About how many of the chapters waiting there is room for, when not for all of them.
+    pub fits: Option<i64>,
     pub queue: Vec<Queued>,
 }
 
@@ -134,8 +144,8 @@ pub struct Downloads {
     data_dir: PathBuf,
     /// A chapter is not fetched while the disk has less than this free, in bytes. 0: always.
     keep_free: u64,
-    /// The queue waits while this file has a line `full`.
-    hold: Option<PathBuf>,
+    /// What the reader's files may still take, where whoever runs this Mango says.
+    room: Room,
     wake: Arc<Notify>,
     /// The chapter being fetched: its id, pages done, pages in all.
     progress: Arc<StdMutex<Option<(i64, i64, i64)>>>,
@@ -144,14 +154,14 @@ pub struct Downloads {
 }
 
 impl Downloads {
-    pub fn new(db: Db, images: Images, data_dir: &Path, keep_free_mb: u64, hold: Option<PathBuf>) -> Self {
+    pub fn new(db: Db, images: Images, data_dir: &Path, keep_free_mb: u64, room: Room) -> Self {
         Self {
             db,
             images,
             dir: data_dir.join("downloads"),
             data_dir: data_dir.to_owned(),
             keep_free: keep_free_mb << 20,
-            hold,
+            room,
             wake: Arc::default(),
             progress: Arc::default(),
             outages: Arc::default(),
@@ -186,7 +196,16 @@ impl Downloads {
     pub async fn list(&self) -> Result<QueueView> {
         let held_back = self.held_back();
         let mut view = self.db.call(move |conn| read_queue(conn, &held_back)).await?;
-        view.held = held(self.hold.as_deref());
+        let waiting = view.queue.iter().filter(|q| q.state != "failed").count() as i64;
+        let missing = self.db.call(|conn| Ok(settings::get::<u64>(conn, FOR_ROOM))).await?;
+        // Nothing waits, nothing is measured.
+        let look = if waiting > 0 { self.room.look(false).await } else { None };
+        view.held = self.room.told_full() || look.is_some_and(|look| missing.is_some_and(|missing| look.left < missing));
+        view.asks = missing.is_some() && waiting > 0 && !view.held;
+        view.fits = match look {
+            Some(look) => Some((look.left / look.chapter(self.saved().await?)) as i64).filter(|fits| *fits < waiting),
+            None => None,
+        };
         let live = *self.progress.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((chapter, done, total)) = live {
             if let Some(entry) = view.queue.iter_mut().find(|q| q.chapter_id == chapter) {
@@ -195,6 +214,45 @@ impl Downloads {
             }
         }
         Ok(view)
+    }
+
+    /// The chapters waiting, and about how many of them there is room for, when not for all.
+    pub async fn fits(&self) -> Result<(i64, Option<i64>)> {
+        let waiting = self.db.call(|conn| Ok(conn.query_row("SELECT COUNT(*) FROM downloads WHERE state != 'failed'", [], |r| r.get::<_, i64>(0))?)).await?;
+        let Some(look) = self.room.look(false).await else { return Ok((waiting, None)) };
+        let fits = (look.left / look.chapter(self.saved().await?)) as i64;
+        Ok((waiting, Some(fits).filter(|fits| *fits < waiting)))
+    }
+
+    /// How many chapters this account has saved.
+    async fn saved(&self) -> Result<i64> {
+        self.db.call(|conn| Ok(conn.query_row("SELECT COUNT(*) FROM chapters WHERE download_path IS NOT NULL", [], |r| r.get(0))?)).await
+    }
+
+    /// Stops the queue until the reader has made room, `missing` bytes of it, and says to go on.
+    async fn wait_for_room(&self, missing: u64) -> Result<()> {
+        self.db.call(move |conn| settings::set(conn, FOR_ROOM, &missing.into())).await
+    }
+
+    /// The storage is said to be full. That is told from outside and can be out for a moment, so
+    /// the queue is stopped for good only when the files measured here say so too.
+    async fn told_full(&self) -> Result<()> {
+        let stops = self
+            .db
+            .call(|conn| {
+                let queued = conn.query_row("SELECT 1 FROM downloads WHERE state = 'queued' LIMIT 1", [], |_| Ok(())).optional()?.is_some();
+                Ok(queued && settings::get::<u64>(conn, FOR_ROOM).is_none())
+            })
+            .await?;
+        if !stops {
+            return Ok(());
+        }
+        let Some(look) = self.room.look(true).await else { return Ok(()) };
+        let chapter = look.chapter(self.saved().await?);
+        if look.left < chapter {
+            self.wait_for_room(chapter).await?;
+        }
+        Ok(())
     }
 
     /// Takes one chapter out of the queue, or with None all of them. A fetch in progress stops at its next page.
@@ -330,7 +388,14 @@ impl Downloads {
     }
 
     pub async fn set_paused(&self, paused: bool) -> Result<()> {
-        self.db.call(move |conn| settings::set(conn, PAUSED, &paused.into())).await?;
+        self.db
+            .call(move |conn| {
+                if !paused {
+                    conn.execute("DELETE FROM settings WHERE key = ?1", [FOR_ROOM])?;
+                }
+                settings::set(conn, PAUSED, &paused.into())
+            })
+            .await?;
         self.wake.notify_one();
         Ok(())
     }
@@ -370,6 +435,7 @@ impl Downloads {
                 }
             })
             .await;
+            self.room.changed();
         }
         Ok(())
     }
@@ -404,7 +470,10 @@ impl Downloads {
         }
         loop {
             // Held: nothing is handed out, and the queue stays as it is until the hold goes.
-            if held(self.hold.as_deref()) {
+            if self.room.told_full() {
+                if let Err(e) = self.told_full().await {
+                    tracing::warn!("could not hold the download queue: {e}");
+                }
                 let _ = tokio::time::timeout(Duration::from_secs(30), self.wake.notified()).await;
                 continue;
             }
@@ -443,6 +512,16 @@ impl Downloads {
             let why = format!("Less than {} MB is free on the disk. Delete some downloads to make room.", self.keep_free >> 20);
             return Err(AppError::new(507, "disk_full", why));
         }
+        // Short of the reader's storage, not past it: when it is told that it is full, minutes later,
+        // a quick source has long gone on.
+        let look = self.room.look(true).await;
+        if let Some(look) = look {
+            let chapter = look.chapter(self.saved().await?);
+            if look.left < chapter {
+                self.wait_for_room(chapter).await?;
+                return Ok(None);
+            }
+        }
         let total = self.images.page_count(job.chapter).await?;
         let folder = self.db.call(|conn| Ok(settings::get::<String>(conn, FORMAT).is_some_and(|format| format == "folder"))).await?;
         let relative = self.place(job, folder).await?;
@@ -453,7 +532,7 @@ impl Downloads {
         let part = PathBuf::from(part);
         // What a stop part way left behind.
         remove(&part);
-        let outcome = self.write(job, total, &part, folder).await;
+        let outcome = self.write(job, total, &part, folder, look.map(|look| look.left)).await;
         if !matches!(outcome, Ok(true)) {
             remove(&part);
             return outcome.map(|_| None);
@@ -466,8 +545,8 @@ impl Downloads {
     }
 
     /// Writes the pages and the ComicInfo into `part`: a CBZ, or a folder when `folder`.
-    /// False when the chapter stopped being wanted.
-    async fn write(&self, job: &Job, total: i64, part: &Path, folder: bool) -> Result<bool> {
+    /// False when the chapter stopped being wanted, or takes more than the `left` bytes there are.
+    async fn write(&self, job: &Job, total: i64, part: &Path, folder: bool, left: Option<u64>) -> Result<bool> {
         let blocking = |e: tokio::task::JoinError| AppError::internal(e.to_string());
         if let Some(parent) = part.parent() {
             fs::create_dir_all(parent)?;
@@ -482,7 +561,7 @@ impl Downloads {
         // A few pages are fetched at a time (`PAGES_AT_ONCE`) and written in order, so memory
         // holds that many pages at most.
         let at_once = self.db.call(|conn| Ok(settings::get::<i64>(conn, PAGES_AT_ONCE).unwrap_or(DEFAULT_PAGES_AT_ONCE))).await?.clamp(1, 6);
-        let mut next = 0;
+        let (mut next, mut bytes) = (0, 0);
         while next < total {
             if !self.wanted(job.chapter).await {
                 return Ok(false);
@@ -497,6 +576,12 @@ impl Downloads {
             let pages = pages.into_iter().map(|(_, page)| page).collect::<Result<Vec<_>>>()?;
             let (writer, from) = (sink.clone(), next);
             next += pages.len() as i64;
+            bytes += pages.iter().map(|page| page.bytes.len() as u64).sum::<u64>();
+            if left.is_some_and(|left| bytes > left) {
+                // What the whole chapter comes to, by the pages so far.
+                self.wait_for_room(bytes / next.max(1) as u64 * total as u64).await?;
+                return Ok(false);
+            }
             tokio::task::spawn_blocking(move || -> Result<()> {
                 for (offset, page) in pages.iter().enumerate() {
                     writer.add(&format!("{:03}.{}", from + offset as i64 + 1, extension(page.content_type)), &page.bytes)?;
@@ -611,6 +696,8 @@ pub(crate) fn inside(relative: &str) -> bool {
 
 fn add(conn: &mut Connection, chapters: &[i64]) -> Result<usize> {
     let tx = conn.transaction()?;
+    // With nothing left of the queue that ran out of room, what is asked for now is just fetched.
+    tx.execute("DELETE FROM settings WHERE key = ?1 AND NOT EXISTS (SELECT 1 FROM downloads WHERE state != 'failed')", [FOR_ROOM])?;
     let mut added = 0;
     for chapter in chapters {
         added += tx.execute(
@@ -658,12 +745,6 @@ fn orphaned(conn: &Connection) -> Result<Vec<(i64, String, Option<String>, Vec<S
     Ok(found)
 }
 
-/// Whether the hold file says to wait: a line that reads `full`, notes after `#` left out.
-/// A file that is not there, or cannot be read, holds nothing.
-fn held(file: Option<&Path>) -> bool {
-    file.and_then(|file| fs::read_to_string(file).ok()).is_some_and(|text| text.lines().any(|line| line.split('#').next().unwrap_or("").trim() == "full"))
-}
-
 /// Every saved chapter already read, with its file.
 fn saved_read(conn: &Connection) -> Result<Vec<(i64, String)>> {
     let mut stmt = conn.prepare("SELECT id, download_path FROM chapters WHERE download_path IS NOT NULL AND read ORDER BY id")?;
@@ -697,12 +778,12 @@ fn read_queue(conn: &Connection, held_back: &HashMap<i64, i64>) -> Result<QueueV
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(QueueView { paused: settings::get::<bool>(conn, PAUSED).unwrap_or(false), held: false, queue })
+    Ok(QueueView { paused: settings::get::<bool>(conn, PAUSED).unwrap_or(false), held: false, asks: false, fits: None, queue })
 }
 
-/// The next chapter that is due, marked as being fetched. None while paused or when nothing is due.
+/// The next chapter that is due, marked as being fetched. None while paused or out of room, or when nothing is due.
 fn next_job(conn: &Connection, held_back: &HashMap<i64, i64>) -> Result<Option<Job>> {
-    if settings::get::<bool>(conn, PAUSED).unwrap_or(false) {
+    if settings::get::<bool>(conn, PAUSED).unwrap_or(false) || settings::get::<u64>(conn, FOR_ROOM).is_some() {
         return Ok(None);
     }
     let job = conn
@@ -961,15 +1042,17 @@ mod tests {
     }
 
     #[test]
-    fn a_hold_file_holds_the_queue() {
-        assert!(!held(None));
-        let file = std::env::temp_dir().join(format!("mango-hold-{}", std::process::id()));
-        assert!(!held(Some(&file)), "no file, no hold");
-        for (text, holds) in [("full\n", true), ("plan Free\n  full  # a note\n", true), ("# full\nno-opds\n", false), ("fuller\n", false), ("", false)] {
-            fs::write(&file, text).unwrap();
-            assert_eq!(held(Some(&file)), holds, "{text:?}");
-        }
-        fs::remove_file(&file).unwrap();
+    fn a_queue_out_of_room_waits_for_a_word() {
+        let mut conn = database();
+        add(&mut conn, &[10, 11]).unwrap();
+        settings::set(&conn, FOR_ROOM, &4096.into()).unwrap();
+        assert!(next_job(&conn, &HashMap::new()).unwrap().is_none(), "nothing is handed out");
+        add(&mut conn, &[12]).unwrap();
+        assert!(next_job(&conn, &HashMap::new()).unwrap().is_none(), "one more does not start the old ones");
+        conn.execute("DELETE FROM downloads WHERE chapter_id != 10", []).unwrap();
+        conn.execute("UPDATE downloads SET state = 'failed'", []).unwrap();
+        add(&mut conn, &[12]).unwrap();
+        assert_eq!(next_job(&conn, &HashMap::new()).unwrap().unwrap().chapter, 12, "with the old ones gone, a new one is fetched");
     }
 
     #[test]

@@ -61,6 +61,16 @@ Not checked: weeks of real runs. A series that changes its rhythm is found late 
 
 `MANGO_KEEP_FREE_MB` (off by default, 2026-10-18): while the disk under the data directory has less free than that, a chapter is not fetched; it fails with 507 `disk_full` "Less than N MB is free on the disk…" and takes the usual retries. A full disk would take the database's next write with it. Linux and macOS only. Checked on Linux with a real chapter: it was held back with that message and nothing was written.
 
+## Keeping within the storage (2026-12-23)
+
+Whoever runs Mango for others may name a file with `MANGO_HOLD_FILE`. Its line `storage <used> <of>` (bytes) says what the reader's files may take, and `full` that they take it. Both come from outside and minutes late, and a quick source can fill a good part of a small plan in that time. So Mango measures the files itself. Code: `mango-reader/src/room.rs`, used by `downloads.rs`.
+
+- Before each chapter everything in the data directory is added up as it lies on the disk, every account's files, the page caches and the extension host's class archive (`host/host.jsa`) left out. The queue stops when what is left (less a hundredth of the storage) is under the weight of a usual chapter: the mean of those saved, 8 MB before there are any. A chapter that turns out larger than what is left is given up part way and stays queued.
+- Out of room, the setting `downloads.forRoom` holds the bytes that were missing, and nothing is handed out until `POST /api/downloads/resume`. Deleting something does not start the queue again: `GET /api/downloads` then says `asks`, and Downloads offers **Go on**. With nothing left of the old queue, a chapter queued anew is fetched at once.
+- `full` by itself also holds the queue. It asks afterward only when the files measured here agree: the line can be out for a moment.
+- `GET /api/downloads` and `POST /api/library/bulk` (`download`) say with `fits` about how many of the chapters waiting there is room for, or null when for all. Measured at most every half minute, and only while something waits.
+- Without the file, or without its `storage` line, nothing is measured and nothing changes.
+
 ## Done when
 
 An overnight update finds new chapters, auto-downloads them, and they open with the network unplugged.

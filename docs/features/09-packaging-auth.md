@@ -30,7 +30,7 @@ How Mango is shipped, configured, protected and kept up to date.
 | `proxy_hops` | `MANGO_PROXY_HOPS` | `1`; how many proxies in a row stand in front with `proxied` on (a CDN and a proxy of your own are 2). Wrong passwords are counted by the address the first of them wrote down |
 | `import_max_mb` | `MANGO_IMPORT_MAX_MB` | `768`; what an uploaded backup may unpack to. It is read as a stream, one backup at a time on the whole server (feature 10) |
 | `signup` | `MANGO_SIGNUP` | `false`; `on` shows the main page to whoever is not signed in, and lets the holder of an admin's invitation make an account |
-| `hold_file` | `MANGO_HOLD_FILE` | none. For whoever runs Mango for others: while this file has a line that reads `full`, the download queue waits, keeping what is queued; `GET /api/downloads` says `held` |
+| `hold_file` | `MANGO_HOLD_FILE` | none. For whoever runs Mango for others: while this file has a line that reads `full`, the download queue waits, keeping what is queued; `GET /api/downloads` says `held`. A line `storage <used> <of>` in bytes keeps the queue within `<of>` (feature 06) |
 | `account_url` | `MANGO_ACCOUNT_URL` | none. For whoever runs Mango for others: where a reader's plan and billing are kept, an `https://` address or a path on the same site. Shown as a link in Settings, Account and in the tour; see feature 15 |
 | `oidc.issuer` | `MANGO_OIDC_ISSUER` | none. The address of an OpenID Connect provider that signs people in; see below |
 | `oidc.client_id` | `MANGO_OIDC_CLIENT_ID` | none. Goes with the issuer |
