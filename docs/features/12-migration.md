@@ -61,3 +61,13 @@ Checked by the unit test `notes_edits_and_groups_come_along`.
 ## Moved chapters are not news (2026-12-20)
 
 The new title takes the old one's date added, and Updates lists the chapters first seen after that date. The new title's chapters were first seen when it was picked, so its whole catalog showed in Updates after a move (reproduced: 11 of 11 chapters). Now a chapter of the new title that the old one had, matched by number or name, keeps the time the old title first saw it, and one at or below the old title's highest number counts as seen when the old title joined. Only chapters past what the old title had stay news. Checked by `progress_follows_the_numbers`.
+
+## Titles of several sources (2026-12-24)
+
+- **Moving a title that others are merged into** takes them along: they are merged into the new title, with their chapters and progress. They used to stay with the title that left the library, out of sight and never updated.
+- Progress, bookmarks and notes are read from all of its sources.
+- **Moving onto one of the title's own sources** makes that one the title, and the rest stay merged into it. **Moving one source of a title** (from its own page) replaces that source and leaves the title as it is.
+- Moving onto a title that is merged into another lands on the title it is part of.
+- Chapters marked "Not missing" stay marked.
+
+Checked by the unit tests `merged_sources_move_along`, `a_source_of_the_title_takes_its_place`, `onto_a_title_merged_into_another` and `one_source_of_a_title_is_replaced`.

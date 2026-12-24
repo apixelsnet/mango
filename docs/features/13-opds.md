@@ -66,3 +66,7 @@ Checked in the emulator of KOReader 2026.07.1, driven on Linux: the catalog open
 ## Another site's link (2026-11-14)
 
 The feed takes a browser's session as well as a name and password. A link or a picture on another site that pointed at a page in the feed would have come with the session, and reading a page through the feed moves the place reached. A call that carries no name and password, and that the browser labels as coming from another site, is now refused (`opds.rs`, `sign_in`). Reading apps send a name and password, and no such label.
+
+## One upload per chapter (2026-12-24)
+
+A title set to one upload per chapter still showed every upload in the feed, so its count was off and an app went on to the same chapter by another group. The feed now lists what the title's page does. Checked on a running Mango with a title merged from two sources.

@@ -29,6 +29,12 @@ pub const READER_MODES: [&str; 5] = ["ltr", "rtl", "vertical", "webtoon", "sidew
 pub const LOCKABLE: [&str; 7] = ["title", "author", "artist", "description", "genre", "status", "cover"];
 /// A cover set by hand is named in `thumbnail_url` by this, then a mark of its file.
 pub const CUSTOM_COVER: &str = "custom:";
+
+/// A cover's address as a source or a backup gives it. None for an empty one, and for one
+/// that would name a file of Mango's own.
+pub(crate) fn outside_cover(url: Option<&str>) -> Option<&str> {
+    url.filter(|url| !url.is_empty() && !url.starts_with(CUSTOM_COVER))
+}
 /// Reading a chapter to its end marks its other uploads read too.
 pub const MARK_DUPLICATES: &str = "chapters.markDuplicates";
 /// Pages a reading app streams over OPDS move the chapter's place on. On unless set false.
@@ -373,11 +379,29 @@ impl Titles {
         self.db.call(|conn| prune(conn, now())).await
     }
 
-    /// Fetches details and chapters from the source, then answers like `get`.
+    /// Fetches details and chapters from the source, then answers like `get`. The sources
+    /// merged into the title are asked as well. One of those that fails is noted, as an update
+    /// notes it, and does not keep the others' chapters from showing.
     pub async fn refresh(&self, id: i64) -> Result<TitleView> {
-        self.fetch(id, true, true).await?;
-        // It answers again: what the last update could not do is over.
-        self.db.call(move |conn| Ok(conn.execute("DELETE FROM update_errors WHERE manga_id = ?1", [id])?)).await?;
+        let parts = self.db.call(move |conn| members(conn, id)).await?;
+        let mut asked = tokio::task::JoinSet::new();
+        for part in parts {
+            let titles = self.clone();
+            asked.spawn(async move { (part, titles.fetch(part, true, true).await) });
+        }
+        let mut own = Ok(());
+        while let Some(done) = asked.join_next().await {
+            let (part, outcome) = done.map_err(|e| AppError::internal(e.to_string()))?;
+            match outcome {
+                // It answers again: what the last update could not do is over.
+                Ok(_) => {
+                    self.db.call(move |conn| Ok(conn.execute("DELETE FROM update_errors WHERE manga_id = ?1", [part])?)).await?;
+                }
+                Err(e) if part == id => own = Err(e),
+                Err(e) => self.db.call(move |conn| crate::problems::failed(conn, part, &e, now())).await?,
+            }
+        }
+        own?;
         self.get(id).await
     }
 
@@ -828,6 +852,18 @@ fn merge(conn: &mut Connection, head: i64, other: i64) -> Result<()> {
     // It leaves the library as a title of its own. What it had found before is not news under `head`.
     tx.execute("UPDATE manga SET merged_into = ?1, merged_at = ?2, in_library = 0, added_at = ?2 WHERE id = ?3", params![head, now, other])?;
     tx.execute("DELETE FROM manga_categories WHERE manga_id = ?1", [other])?;
+    // Trackers are told of what is read of `head`: its links are the ones that count. One it
+    // has a link of its own for stays behind.
+    tx.execute(
+        "INSERT OR IGNORE INTO tracks (manga_id, tracker, library_id, media_id, url, title, last_chapter_read, total_chapters, score, status, started_at, finished_at)
+         SELECT ?1, tracker, library_id, media_id, url, title, last_chapter_read, total_chapters, score, status, started_at, finished_at FROM tracks WHERE manga_id = ?2",
+        [head, other],
+    )?;
+    tx.execute(
+        "DELETE FROM tracks WHERE manga_id = ?2 AND EXISTS (SELECT 1 FROM tracks own
+             WHERE own.manga_id = ?1 AND own.tracker = tracks.tracker AND own.media_id = tracks.media_id AND own.library_id = tracks.library_id)",
+        [head, other],
+    )?;
     tx.commit()?;
     Ok(())
 }
@@ -866,8 +902,6 @@ fn page_marks(conn: &Connection, which: &str) -> Result<Vec<PageMark>> {
     Ok(marks)
 }
 
-/// Marks the other uploads of a chapter read along with it: the same number, from any of
-/// the title's groups or the titles merged into it.
 /// Keeps where a chapter is read to, and with `read` whether it is finished. Answers how
 /// many chapters that was: none when there is no such chapter.
 fn save_place(conn: &Connection, chapter: i64, page: i64, read: Option<bool>) -> Result<usize> {
@@ -898,6 +932,8 @@ fn streamed_page(conn: &Connection, chapter: i64, page: i64) -> Result<bool> {
     Ok(finished)
 }
 
+/// Marks the other uploads of a chapter read along with it: the same number, from any of
+/// the title's groups or the titles merged into it.
 fn read_duplicates(conn: &Connection, chapter: i64) -> Result<()> {
     let found = conn.query_row("SELECT manga_id, chapter_number FROM chapters WHERE id = ?1", [chapter], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?)));
     let Some((owner, number)) = found.optional()? else { return Ok(()) };
@@ -980,7 +1016,7 @@ fn save_listing(conn: &mut Connection, source: i64, mangas: &[WireManga]) -> Res
                     manga.description,
                     manga.genre,
                     manga.status,
-                    manga.thumbnail_url.as_deref().filter(|t| !t.is_empty()),
+                    outside_cover(manga.thumbnail_url.as_deref()),
                     manga.update_strategy,
                     manga.memo.to_string(),
                     seen
@@ -1349,7 +1385,7 @@ pub(crate) fn apply_update(
                 manga.description,
                 manga.genre,
                 manga.status,
-                manga.thumbnail_url.as_deref().filter(|t| !t.is_empty()),
+                outside_cover(manga.thumbnail_url.as_deref()),
                 manga.update_strategy,
                 manga.memo.to_string(),
                 now,
@@ -1439,11 +1475,40 @@ pub(crate) fn apply_update(
                 remember_left(&tx, id, *gone, now)?;
                 tx.execute("DELETE FROM chapters WHERE id = ?1 AND download_path IS NULL", [gone])?;
             }
+            if !known.is_empty() {
+                place_kept(&tx, id, &known.values().copied().collect::<Vec<_>>())?;
+            }
         }
         tx.execute("UPDATE manga SET chapters_at = ?2 WHERE id = ?1", params![id, now])?;
     }
     tx.commit()?;
     Ok(added)
+}
+
+/// Puts the chapters a source no longer lists, kept because they are on disk, back among the
+/// ones it does: each before the first with a lower number, as the list goes from the newest
+/// down. One without a number stays where it was. Left alone they would keep the place they
+/// had when they were last listed, and move up the list with every new chapter.
+fn place_kept(tx: &Connection, manga: i64, kept: &[i64]) -> Result<()> {
+    let mut stmt = tx.prepare("SELECT id, chapter_number, source_order FROM chapters WHERE manga_id = ?1 ORDER BY source_order, id")?;
+    let rows = stmt.query_map([manga], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<Vec<(i64, f64, i64)>>>()?;
+    let (mut left, mut order): (Vec<_>, Vec<_>) = rows.into_iter().partition(|(id, ..)| kept.contains(id));
+    if left.is_empty() {
+        return Ok(());
+    }
+    left.sort_by(|a, b| b.1.total_cmp(&a.1));
+    for chapter in left {
+        let at = match chapter.1 >= 0.0 {
+            true => order.iter().position(|(_, number, _)| (0.0..chapter.1).contains(number)).unwrap_or(order.len()),
+            false => (chapter.2.max(0) as usize).min(order.len()),
+        };
+        order.insert(at, chapter);
+    }
+    let mut place = tx.prepare("UPDATE chapters SET source_order = ?2 WHERE id = ?1 AND source_order != ?2")?;
+    for (at, (chapter, ..)) in order.iter().enumerate() {
+        place.execute([*chapter, at as i64])?;
+    }
+    Ok(())
 }
 
 /// How long a title shown while browsing, and nothing more, is kept: 90 days.
@@ -2297,5 +2362,47 @@ mod tests {
         settings::set(&conn, OPDS_PROGRESS, &json!(false)).unwrap();
         assert!(!streamed_page(&conn, chapter, 4).unwrap());
         assert_eq!(place(&conn), (0, false), "nothing moves with the option off");
+    }
+
+    #[test]
+    fn chapters_only_on_disk_keep_their_place_in_the_list() {
+        let mut conn = database();
+        let id = save_listing(&mut conn, 7, &[manga("/a", "Alpha")]).unwrap()[0].id;
+        let list = |numbers: &[i64]| numbers.iter().map(|n| chapter(&format!("/a/{n}"), &format!("Chapter {n}"), 0)).collect::<Vec<_>>();
+        apply_update(&mut conn, id, &manga("/a", "Alpha"), &list(&[4, 3, 2, 1]), false, true).unwrap();
+        conn.execute("UPDATE chapters SET download_path = 'x.cbz' WHERE url IN ('/a/2', '/a/4')", []).unwrap();
+        // The source drops 2 and 4, and goes on listing new ones on top.
+        for listed in [&[5, 3, 1][..], &[6, 5, 3, 1], &[7, 6, 5, 3, 1]] {
+            apply_update(&mut conn, id, &manga("/a", "Alpha"), &list(listed), false, true).unwrap();
+        }
+        let numbers: Vec<f64> = read_title(&conn, id).unwrap().chapters.iter().map(|c| c.number).collect();
+        assert_eq!(numbers, [7.0, 6.0, 5.0, 4.0, 3.0, 2.0, 1.0]);
+    }
+
+    #[test]
+    fn tracker_links_go_to_the_title_that_is_followed() {
+        let mut conn = database();
+        let ids: Vec<i64> = save_listing(&mut conn, 7, &[manga("/a", "Alpha"), manga("/b", "Alpha, elsewhere")]).unwrap().iter().map(|card| card.id).collect();
+        let link = |conn: &Connection, manga: i64, tracker: i64, media: i64| {
+            conn.execute("INSERT INTO tracks (manga_id, tracker, media_id) VALUES (?1, ?2, ?3)", [manga, tracker, media]).unwrap();
+        };
+        link(&conn, ids[0], 2, 10);
+        link(&conn, ids[1], 2, 20);
+        link(&conn, ids[1], 3, 30);
+        merge(&mut conn, ids[0], ids[1]).unwrap();
+        let mut stmt = conn.prepare("SELECT manga_id, tracker, media_id FROM tracks ORDER BY manga_id, tracker").unwrap();
+        let left = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().collect::<rusqlite::Result<Vec<(i64, i64, i64)>>>().unwrap();
+        assert_eq!(left, [(ids[0], 2, 10), (ids[0], 3, 30), (ids[1], 2, 20)], "the title's own link stands, and the other is not lost");
+    }
+
+    #[test]
+    fn a_source_names_no_cover_of_mangos_own() {
+        let mut conn = database();
+        let mut bad = manga("/a", "Alpha");
+        bad.thumbnail_url = Some("custom:../../mango.db".into());
+        let id = save_listing(&mut conn, 7, &[bad.clone()]).unwrap()[0].id;
+        apply_update(&mut conn, id, &bad, &[], true, false).unwrap();
+        let cover: Option<String> = conn.query_row("SELECT thumbnail_url FROM manga WHERE id = ?1", [id], |r| r.get(0)).unwrap();
+        assert_eq!(cover, None);
     }
 }

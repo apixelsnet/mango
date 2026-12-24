@@ -339,7 +339,7 @@ impl Auth {
             .call(move |conn| {
                 let tx = conn.transaction()?;
                 tx.execute("DELETE FROM identities WHERE user_id = ?1", [who.id])?;
-                still_opens(&tx, who.id)?;
+                still_opens(&tx, who.id, true)?;
                 tx.commit()?;
                 Ok(())
             })

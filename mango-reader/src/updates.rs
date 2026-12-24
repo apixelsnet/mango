@@ -280,6 +280,11 @@ impl Updates {
             Ok(gone) => tracing::info!("library update: let go of {gone} titles only ever shown while browsing"),
             Err(e) => tracing::warn!("library update: could not let go of old titles: {e}"),
         }
+        match self.downloads.tidy_covers().await {
+            Ok(0) => {}
+            Ok(gone) => tracing::info!("library update: deleted {gone} covers nothing shows any more"),
+            Err(e) => tracing::warn!("library update: could not tidy the covers: {e}"),
+        }
         self.note(|status| {
             status.running = false;
             status.finished_at = Some(now());

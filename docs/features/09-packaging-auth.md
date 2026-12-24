@@ -303,3 +303,18 @@ Checked by unit tests (pages of four add up to the whole list with chapters of o
 Routes: `GET` and `PUT /api/users/{id}/limits`; `GET /api/auth` says `limited`.
 
 Checked by unit tests (`limits.rs`), `e2e/limits.spec.ts`, and on Linux with a second account against a running Mango.
+
+## Put right (2026-12-24)
+
+- **An extension an admin removes goes from the limited accounts too.** They got it from the admins and cannot remove it themselves, so it stayed with them and in the host. One of their own, from before they had limits, stays.
+- **`mango reset-password` also removes app passwords and API tokens**, as it does the other ways in.
+- **An account is changed all at once or not at all.** A name that was taken used to leave 2FA already turned off.
+- The last way in cannot be removed: a connection to a provider that is no longer set up does not count as one.
+- **The proxy's password belongs to its address and name.** Changing either asks for it again; before, the kept password was sent to the new address.
+- **One account's damaged library does not stop the others.** Mango logs it and starts; that account is answered with an error until its file is put right. The owner's still stops the start.
+- `/index.html` asked for by name has the page's security headers too, and assets have `nosniff`.
+- The library no longer offers a limited account to go on with a title its limits hide.
+
+Decided, not changed: any admin may set the owner's password, and signing in through a provider does not ask for Mango's own 2FA code.
+
+Checked by unit tests.

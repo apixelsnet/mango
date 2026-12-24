@@ -243,7 +243,7 @@ pub struct Stores {
 impl Stores {
     pub fn new(db: Db, host: Arc<Host>, fleet: Fleet, account: i64, rules: Rules, blocked: Arc<Blocklist>) -> Result<Self> {
         let http = reqwest::Client::builder()
-            .user_agent(concat!("Mango/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("Mango/", env!("MANGO_VERSION")))
             .connect_timeout(Duration::from_secs(15))
             .timeout(Duration::from_secs(120));
         let http = net::guard(http, rules.local).build().map_err(|e| AppError::internal(e.to_string()))?;
@@ -305,7 +305,7 @@ impl Stores {
                 (bytes, etag) = self.download(&index_url).await?;
             }
             Ok(_) => {
-                return Err(AppError::new(400, "legacy_store", "This is an old index.min.json store. Mango reads stores that publish repo.json and index.pb"));
+                return Err(AppError::new(400, "legacy_store", "This is an old index.min.json repository. Mango reads those that publish repo.json and index.pb"));
             }
             Err(_) => {}
         }
@@ -604,7 +604,7 @@ impl Stores {
         }
         // The index is not signed. An older version would still pass the signature check.
         if pick.version_code < pick.highest {
-            let why = "The store lists an older version of this extension than it did before. Mango does not go back to one. Remove the store and add it again if the store meant it.";
+            let why = "The repository lists an older version of this extension than it did before. Mango does not go back to one. Remove the repository and add it again if that is meant.";
             return Err(AppError::new(409, "older_version", why));
         }
         let jar_url =
@@ -653,7 +653,9 @@ impl Stores {
             .await
     }
 
-    pub async fn remove(&self, pkg: &str) -> Result<()> {
+    /// Takes an extension out of this account. Answers whether another account still has it, in
+    /// which case the host keeps it; see `let_go`.
+    pub async fn remove(&self, pkg: &str) -> Result<bool> {
         if !valid_pkg(pkg) || pkg == LOCAL_PKG {
             return Err(AppError::bad_request("Not a package name"));
         }
@@ -664,11 +666,7 @@ impl Stores {
             return Err(AppError::new(404, "not_installed", "This extension is not installed"));
         }
         // The host lets go of it only when no other account uses it.
-        let mut shared = false;
-        for other in self.fleet.others(self.account) {
-            let name = pkg.to_owned();
-            shared |= other.call(move |conn| Ok(conn.query_row("SELECT 1 FROM extensions WHERE pkg = ?1", [&name], |_| Ok(())).optional()?.is_some())).await?;
-        }
+        let shared = self.used_elsewhere(pkg).await?;
         if !shared {
             let _: Value = self.host.call(Method::DELETE, &format!("/extensions/{pkg}"), None, Call::default()).await?;
         }
@@ -678,7 +676,28 @@ impl Stores {
                 conn.execute("DELETE FROM extensions WHERE pkg = ?1", [&name])?;
                 Ok(())
             })
-            .await
+            .await?;
+        Ok(shared)
+    }
+
+    async fn used_elsewhere(&self, pkg: &str) -> Result<bool> {
+        for other in self.fleet.others(self.account) {
+            let name = pkg.to_owned();
+            if other.call(move |conn| Ok(conn.query_row("SELECT 1 FROM extensions WHERE pkg = ?1", [&name], |_| Ok(())).optional()?.is_some())).await? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Has the host let go of an extension this account removed while others had it, once none
+    /// of them does any more.
+    pub async fn let_go(&self, pkg: &str) -> Result<()> {
+        let _one_at_a_time = self.fleet.changes.lock().await;
+        if !self.used_elsewhere(pkg).await? {
+            let _: Value = self.host.call(Method::DELETE, &format!("/extensions/{pkg}"), None, Call::default()).await?;
+        }
+        Ok(())
     }
 
     /// Installs every newer version the stores offer. One failure does not stop the rest.
@@ -770,7 +789,7 @@ impl Stores {
         for (pkg, store) in installed {
             if self.blocked.package(&pkg) || store.is_some_and(|id| stores.contains(&id)) {
                 match self.remove(&pkg).await {
-                    Ok(()) => tracing::info!("{pkg} is blocked; account {} no longer has it", self.account),
+                    Ok(_) => tracing::info!("{pkg} is blocked; account {} no longer has it", self.account),
                     Err(e) => failed = Some(e),
                 }
             }

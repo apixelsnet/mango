@@ -53,7 +53,6 @@ pub fn kind(e: &AppError) -> &'static str {
         "unknown_source" | "needs_optional_module" | "not_implemented" | "bad_extension" => return EXTENSION,
         "timeout" | "host_timeout" => return SLOW,
         "no_chapters" => return EMPTY,
-        "disk_full" => return DISK,
         _ => {}
     }
     let text = e.message.to_ascii_lowercase();
@@ -357,7 +356,6 @@ mod tests {
             ("timeout", "The source did not answer in time", SLOW),
             ("unknown_source", "No installed extension provides this source", EXTENSION),
             ("no_chapters", "", EMPTY),
-            ("disk_full", "", DISK),
             ("source_error", "Expected a list at $.data", ERROR),
             ("source_error", "http ünicode", ERROR),
         ] {

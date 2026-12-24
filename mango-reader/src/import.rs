@@ -610,6 +610,12 @@ pub fn run(conn: &mut Connection, file: &[u8], progress: &dyn Fn(usize, usize)) 
     Ok(report)
 }
 
+/// A backup's number as it was written. It holds the short kind, whose 10.1 is 10.100000381
+/// when it is only made longer.
+fn number(short: f32) -> f64 {
+    short.to_string().parse().unwrap_or_else(|_| f64::from(short))
+}
+
 /// One title: the title itself, its chapters, categories, history and tracker links.
 fn title(tx: &Connection, manga: &BackupManga, category_ids: &HashMap<i64, i64>, report: &mut Report) -> Result<()> {
     let favorite = manga.favorite.unwrap_or(true);
@@ -618,12 +624,14 @@ fn title(tx: &Connection, manga: &BackupManga, category_ids: &HashMap<i64, i64>,
     let note = Some(manga.notes.trim()).filter(|note| !note.is_empty()).map(|note| note.chars().take(crate::titles::MAX_NOTE).collect::<String>());
     let rating = (1..=10).contains(&manga.rating).then_some(manga.rating);
     let strategy = if manga.update_strategy == 1 { "ONLY_FETCH_ONCE" } else { "ALWAYS_UPDATE" };
+    let cover = crate::titles::outside_cover(manga.thumbnail_url.as_deref());
     let known: Option<i64> = tx.query_row("SELECT id FROM manga WHERE source_id = ?1 AND url = ?2", params![manga.source, manga.url], |r| r.get(0)).optional()?;
     let id = match known {
         Some(id) => {
-            // Mango's own details stand. The backup only fills what is still empty, and can add the title to the library.
+            // Mango's own details stand. The backup only fills what is still empty, and can add the title
+            // to the library. One merged into another stays so: it is in the library under that one.
             tx.execute(
-                "UPDATE manga SET in_library = in_library OR ?2, added_at = COALESCE(added_at, ?3), reader_mode = COALESCE(reader_mode, ?4),
+                "UPDATE manga SET in_library = in_library OR (?2 AND merged_into IS NULL), added_at = COALESCE(added_at, ?3), reader_mode = COALESCE(reader_mode, ?4),
                      title = CASE WHEN initialized OR ?5 = '' THEN title ELSE ?5 END,
                      artist = COALESCE(artist, ?6), author = COALESCE(author, ?7), description = COALESCE(description, ?8),
                      genre = COALESCE(genre, ?9), thumbnail_url = COALESCE(thumbnail_url, ?10),
@@ -640,7 +648,7 @@ fn title(tx: &Connection, manga: &BackupManga, category_ids: &HashMap<i64, i64>,
                     manga.author,
                     manga.description,
                     genre,
-                    manga.thumbnail_url,
+                    cover,
                     manga.status,
                     note,
                     rating
@@ -663,7 +671,7 @@ fn title(tx: &Connection, manga: &BackupManga, category_ids: &HashMap<i64, i64>,
                     manga.description,
                     genre,
                     manga.status,
-                    manga.thumbnail_url,
+                    cover,
                     strategy,
                     manga.description.is_some() || !manga.chapters.is_empty(),
                     favorite,
@@ -712,7 +720,7 @@ fn title(tx: &Connection, manga: &BackupManga, category_ids: &HashMap<i64, i64>,
                     chapter.url,
                     chapter.name,
                     chapter.date_upload.max(0),
-                    f64::from(chapter.chapter_number),
+                    number(chapter.chapter_number),
                     chapter.scanlator,
                     chapter.source_order,
                     seen.max(0),
@@ -759,9 +767,9 @@ fn title(tx: &Connection, manga: &BackupManga, category_ids: &HashMap<i64, i64>,
                 // Shown as a link: nothing but a web address will do.
                 Some(track.tracking_url.as_str()).filter(|url| url.starts_with("https://")).unwrap_or_default(),
                 track.title,
-                f64::from(track.last_chapter_read),
+                number(track.last_chapter_read),
                 track.total_chapters,
-                f64::from(track.score),
+                number(track.score),
                 track.status,
                 track.started_reading_date,
                 track.finished_reading_date
@@ -935,5 +943,19 @@ mod tests {
         assert_eq!(run(&mut conn, &gz.finish().unwrap(), &|_, _| {}).unwrap_err().code, "bad_backup");
         assert_eq!(snapshot(&conn), "", "a refused file leaves nothing behind");
         assert_eq!(reader_mode(Some(0b1010)), Some("rtl"));
+    }
+
+    #[test]
+    fn a_merged_title_stays_merged_and_numbers_stay_whole() {
+        let mut conn = database();
+        conn.execute_batch(
+            "INSERT INTO manga (id, source_id, url, title, in_library) VALUES (1, 9, '/head', 'Alpha, elsewhere', 1), (2, 7, '/a', 'Alpha', 0);
+             UPDATE manga SET merged_into = 1, merged_at = 5 WHERE id = 2;",
+        )
+        .unwrap();
+        run(&mut conn, &file(), &|_, _| {}).unwrap();
+        let state: (bool, Option<i64>) = conn.query_row("SELECT in_library, merged_into FROM manga WHERE id = 2", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(state, (false, Some(1)), "it shows under the other title, not beside it");
+        assert_eq!((number(10.1), number(7.5), number(0.0), number(-1.0)), (10.1, 7.5, 0.0, -1.0));
     }
 }

@@ -72,13 +72,18 @@ pub struct Spaces {
 }
 
 impl Spaces {
-    /// Opens the library of every account, and clears away what removed accounts left.
+    /// Opens the library of every account, and clears away what removed accounts left. One
+    /// that cannot be opened is left closed, and its holder told so; only without the owner's,
+    /// which holds what all share, does Mango not start.
     pub fn new(auth: Arc<Auth>, shared: Shared) -> Result<Self> {
         let spaces = Self { auth, shared: Arc::new(shared), fleet: Fleet::default(), open: Arc::default() };
         tokio::spawn(spaces.shared.cache.clone().sweep_forever());
         let ids = spaces.auth.ids();
         for id in &ids {
-            spaces.open(*id)?;
+            match spaces.open(*id) {
+                Err(e) if *id != OWNER => tracing::error!("the library of account {id} could not be opened, and stays closed until Mango starts again: {e}"),
+                outcome => outcome?,
+            }
         }
         let users = spaces.shared.data_dir.join("users");
         for entry in std::fs::read_dir(&users).into_iter().flatten().flatten() {
@@ -170,7 +175,7 @@ impl Spaces {
     /// The library of the account a request comes from.
     pub fn of(&self, who: Who) -> Result<AppState> {
         let open = self.open.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let space = open.get(&who.id).ok_or_else(|| AppError::internal("this account has no library"))?;
+        let space = open.get(&who.id).ok_or_else(|| AppError::internal("This account's library could not be opened. Mango's log says why."))?;
         Ok(AppState { me: who, ..space.app.clone() })
     }
 

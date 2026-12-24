@@ -551,7 +551,7 @@ pub struct Trackers {
 impl Trackers {
     pub fn new(db: Db) -> Result<Self> {
         let http = Client::builder()
-            .user_agent(concat!("Mango/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("Mango/", env!("MANGO_VERSION")))
             .connect_timeout(Duration::from_secs(15))
             .timeout(Duration::from_secs(30))
             .build()

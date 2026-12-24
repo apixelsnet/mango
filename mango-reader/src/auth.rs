@@ -169,7 +169,7 @@ pub struct AppPassword {
 
 /// An authenticator being set up: the secret to add to it, as text and as a link.
 #[derive(Serialize)]
-pub struct Enrolment {
+pub struct Enrollment {
     secret: String,
     uri: String,
 }
@@ -455,11 +455,13 @@ fn drop_two_step(conn: &Connection, user: i64) -> Result<()> {
     Ok(())
 }
 
-/// An error unless something still signs `user` in: for a change that takes a way in away.
-fn still_opens(conn: &Connection, user: i64) -> Result<()> {
-    let ways = "SELECT password IS NOT NULL OR EXISTS (SELECT 1 FROM passkeys WHERE user_id = ?1) OR EXISTS (SELECT 1 FROM identities WHERE user_id = ?1)
+/// An error unless something still signs `user` in: for a change that takes a way in away. A
+/// connection to a `provider` counts only while Mango is set up to sign people in with one.
+fn still_opens(conn: &Connection, user: i64, provider: bool) -> Result<()> {
+    let ways = "SELECT password IS NOT NULL OR EXISTS (SELECT 1 FROM passkeys WHERE user_id = ?1)
+                    OR (?2 AND EXISTS (SELECT 1 FROM identities WHERE user_id = ?1))
                 FROM users WHERE id = ?1";
-    match conn.query_row(ways, [user], |r| r.get(0))? {
+    match conn.query_row(ways, params![user, provider], |r| r.get(0))? {
         true => Ok(()),
         false => Err(AppError::new(409, "last_way_in", "Nothing else signs you in. Set a password first.")),
     }
@@ -483,13 +485,15 @@ fn insert_account(tx: &Connection, name: &str, hash: Option<&str>, admin: bool) 
     Ok(id)
 }
 
-/// Removes the owner's password, two-factor authentication and other ways in, and signs the owner out. For
-/// `mango reset-password`, which is for an owner who cannot get in.
+/// Removes the owner's password, two-factor authentication and other ways in, app passwords and
+/// API tokens with them, and signs the owner out. For `mango reset-password`, which is for an
+/// owner who cannot get in, or whom someone else got in as.
 pub fn reset(conn: &Connection) -> Result<()> {
     conn.execute("UPDATE users SET password = NULL WHERE id = ?1", [OWNER])?;
     drop_two_step(conn, OWNER)?;
     conn.execute("DELETE FROM passkeys WHERE user_id = ?1", [OWNER])?;
     conn.execute("DELETE FROM identities WHERE user_id = ?1", [OWNER])?;
+    conn.execute("DELETE FROM app_passwords WHERE user_id = ?1", [OWNER])?;
     conn.execute("DELETE FROM sessions WHERE user_id = ?1", [OWNER])?;
     Ok(())
 }
@@ -710,7 +714,7 @@ impl Auth {
     }
 
     /// A new secret for an authenticator. It counts once a code from it is confirmed.
-    pub fn enrol(&self, headers: &HeaderMap) -> Result<Enrolment> {
+    pub fn enroll(&self, headers: &HeaderMap) -> Result<Enrollment> {
         let who = self.session(headers).ok_or_else(signed_out)?;
         if self.two_step(who.id) {
             return Err(AppError::new(409, "two_step_on", "Two-factor authentication is on already"));
@@ -722,7 +726,7 @@ impl Auth {
         pending.insert(who.id, (secret.to_vec(), now + PENDING_SECS));
         let text = base32(&secret);
         let label = crate::opds::percent(&format!("Mango:{}", who.name));
-        Ok(Enrolment { uri: format!("otpauth://totp/{label}?secret={text}&issuer=Mango&algorithm=SHA1&digits=6&period={STEP_SECS}"), secret: text })
+        Ok(Enrollment { uri: format!("otpauth://totp/{label}?secret={text}&issuer=Mango&algorithm=SHA1&digits=6&period={STEP_SECS}"), secret: text })
     }
 
     /// Switches two-factor authentication on with the first code from the new authenticator, signs
@@ -1036,20 +1040,28 @@ impl Auth {
         if change.two_step == Some(true) {
             return Err(AppError::bad_request("Only the account's holder can switch two-factor authentication on"));
         }
-        if change.two_step == Some(false) {
-            self.db.call(move |conn| drop_two_step(conn, id)).await?;
-        }
-        if name.is_some() || change.admin.is_some() {
-            self.db
-                .call(move |conn| {
-                    conn.execute("UPDATE users SET name = coalesce(?1, name), admin = coalesce(?2, admin) WHERE id = ?3", params![name, change.admin, id])
-                        .map_err(name_taken)?;
-                    Ok(())
-                })
-                .await?;
-        }
-        if let Some(password) = change.password {
-            self.store(id, password).await?;
+        let hash = match change.password {
+            Some(password) => Some(self.hash(password).await?),
+            None => None,
+        };
+        let (admin, drops, signs_out) = (change.admin, change.two_step == Some(false), hash.is_some());
+        // All of it, or none: a name that is taken leaves the rest as it was.
+        self.db
+            .call(move |conn| {
+                let tx = conn.transaction()?;
+                tx.execute(
+                    "UPDATE users SET name = coalesce(?1, name), admin = coalesce(?2, admin), password = coalesce(?3, password) WHERE id = ?4",
+                    params![name, admin, hash, id],
+                )
+                .map_err(name_taken)?;
+                if drops {
+                    drop_two_step(&tx, id)?;
+                }
+                tx.commit()?;
+                Ok(())
+            })
+            .await?;
+        if signs_out {
             self.sign_out(id, None).await?;
         }
         self.reload().await?;
@@ -1573,7 +1585,7 @@ pub fn routes() -> Router<Spaces> {
         .route("/signup", post(signup))
         .route("/logout", post(logout))
         .route("/password", put(change))
-        .route("/two-step", get(two_step).post(enrol).put(confirm).delete(leave_two_step))
+        .route("/two-step", get(two_step).post(enroll).put(confirm).delete(leave_two_step))
         .route("/two-step/codes", post(new_codes))
         .route("/apps", get(apps).post(add_app))
         .route("/apps/{id}", delete(remove_app))
@@ -1641,8 +1653,8 @@ async fn two_step(State(server): State<Spaces>, headers: HeaderMap) -> Result<Js
     Ok(Json(server.auth.two_step_status(&headers).await?))
 }
 
-async fn enrol(State(server): State<Spaces>, headers: HeaderMap) -> Result<Json<Enrolment>> {
-    Ok(Json(server.auth.enrol(&headers)?))
+async fn enroll(State(server): State<Spaces>, headers: HeaderMap) -> Result<Json<Enrollment>> {
+    Ok(Json(server.auth.enroll(&headers)?))
 }
 
 #[derive(Deserialize)]
@@ -2074,9 +2086,9 @@ mod tests {
         let token = auth.login(here, "", "correct horse".into(), "", String::new()).await.unwrap();
         let other = auth.login(here, "", "correct horse".into(), "", String::new()).await.unwrap();
         let headers = with(&auth, &token);
-        assert_eq!(auth.enrol(&HeaderMap::new()).err().unwrap().code, "signed_out");
+        assert_eq!(auth.enroll(&HeaderMap::new()).err().unwrap().code, "signed_out");
 
-        let offer = auth.enrol(&headers).unwrap();
+        let offer = auth.enroll(&headers).unwrap();
         assert!(offer.uri.starts_with("otpauth://totp/Mango%3Aowner?secret=") && offer.secret.len() == 32);
         let secret = locked(&auth.pending)[&OWNER].0.clone();
         let step = db::now() / STEP_SECS;
@@ -2140,5 +2152,46 @@ mod tests {
         auth.leave_two_step(here, &headers, "correct horse".into()).await.unwrap();
         assert!(!auth.list()[0].two_step);
         assert!(auth.login(here, "", "correct horse".into(), "", String::new()).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn an_account_changes_all_at_once_or_not_at_all() {
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let auth = Auth::open(db.clone(), true, 8787, Some("correct horse".into()), Front::default()).await.unwrap();
+        for name in ["kid", "sis"] {
+            auth.add(name, "battery staple".into(), false).await.unwrap();
+        }
+        db.now(|conn| Ok(conn.execute("UPDATE users SET totp = 'x' WHERE id = 2", [])?)).unwrap();
+        auth.reload().await.unwrap();
+        let change = AccountChange { name: Some("Sis".into()), password: Some("another staple".into()), two_step: Some(false), ..Default::default() };
+        assert_eq!(auth.edit(2, change).await.unwrap_err().code, "name_taken");
+        assert!(auth.list().iter().any(|account| account.id == 2 && account.two_step), "a name that is taken leaves the rest alone");
+    }
+
+    #[tokio::test]
+    async fn a_reset_shuts_every_way_in() {
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let auth = Auth::open(db.clone(), true, 8787, Some("correct horse".into()), Front::default()).await.unwrap();
+        let headers = with(&auth, &auth.login([127, 0, 0, 1].into(), "", "correct horse".into(), "", String::new()).await.unwrap());
+        auth.add_app(&headers, "Script", true, false).await.unwrap();
+        db.now(|conn| reset(conn)).unwrap();
+        let left: i64 =
+            db.now(|conn| Ok(conn.query_row("SELECT (SELECT count(*) FROM app_passwords) + (SELECT count(*) FROM sessions)", [], |r| r.get(0))?)).unwrap();
+        assert_eq!(left, 0);
+    }
+
+    #[tokio::test]
+    async fn a_provider_that_is_off_signs_nobody_in() {
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        Auth::open(db.clone(), true, 8787, Some("correct horse".into()), Front::default()).await.unwrap();
+        db.now(|conn| {
+            conn.execute_batch(
+                "UPDATE users SET password = NULL; INSERT INTO identities (user_id, issuer, subject, name, created_at) VALUES (1, 'i', 's', 'n', 0)",
+            )?;
+            assert!(still_opens(conn, OWNER, true).is_ok());
+            assert_eq!(still_opens(conn, OWNER, false).unwrap_err().code, "last_way_in");
+            Ok(())
+        })
+        .unwrap();
     }
 }

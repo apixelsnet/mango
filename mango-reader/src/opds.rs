@@ -264,15 +264,17 @@ struct Paged {
 /// page by page once Mango knows how many pages it has.
 async fn title(Me(app): Me, Path(id): Path<i64>, Query(paged): Query<Paged>) -> Result<Response> {
     let title = app.titles.get(id).await?;
+    // With one upload per chapter, the others are left out here as they are in Mango.
+    let chapters: Vec<_> = title.chapters.iter().filter(|chapter| !chapter.duplicate).collect();
     let page = paged.page.unwrap_or(1).max(1);
     let own = |page: usize| if page > 1 { format!("{id}?page={page}") } else { id.to_string() };
     let mut feed = Feed::new(ACQUISITION, &format!("manga:{id}"), &title.title, "../", &own(page));
     feed.link("up", NAVIGATION, "../library");
-    if title.chapters.len() > page * CHAPTERS_PER_PAGE {
+    if chapters.len() > page * CHAPTERS_PER_PAGE {
         feed.link("next", ACQUISITION, &own(page + 1));
     }
     // The source lists the newest first; a reader wants the first chapter first.
-    for chapter in title.chapters.iter().rev().skip((page - 1) * CHAPTERS_PER_PAGE).take(CHAPTERS_PER_PAGE) {
+    for chapter in chapters.iter().rev().skip((page - 1) * CHAPTERS_PER_PAGE).take(CHAPTERS_PER_PAGE) {
         // The series as the author: an app that names files by author and title then keeps a series together.
         let mut links = format!("<author><name>{}</name></author>\n", esc(&title.title));
         let _ = writeln!(links, "<link rel=\"http://opds-spec.org/acquisition\" type=\"application/vnd.comicbook+zip\" href=\"../chapters/{}/file\"/>", chapter.id);

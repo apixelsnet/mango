@@ -194,8 +194,16 @@ pub fn read(conn: &Connection) -> Result<LibraryView> {
 }
 
 fn resume(conn: &Connection) -> Result<Option<Resume>> {
-    let last: Option<(i64, i64)> =
-        conn.query_row("SELECT manga_id, chapter_id FROM history ORDER BY read_at DESC LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+    // What is past the account's limits is not offered, as History does not show it.
+    let last: Option<(i64, i64)> = conn
+        .query_row(
+            "SELECT h.manga_id, h.chapter_id FROM history h JOIN manga part ON part.id = h.manga_id
+             JOIN manga m ON m.id = COALESCE(part.merged_into, part.id)
+             WHERE part.barred = 0 AND m.barred = 0 ORDER BY h.read_at DESC LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
     let Some((manga, chapter)) = last else { return Ok(None) };
     // The chapter last opened if it is unfinished; else the oldest unread one of that title,
     // which with titles merged into it goes by number.
@@ -696,5 +704,17 @@ mod tests {
         assert_eq!(stats(&conn, 0).unwrap().days, 2, "00:30 UTC is the next day in UTC");
         assert_eq!(stats(&conn, 60).unwrap().days, 1, "both are on January 1st in UTC+1");
         assert_eq!(stats(&conn, -120).unwrap().days, 1, "both are on December 31st in UTC-2");
+    }
+
+    #[test]
+    fn what_is_past_the_limits_is_not_offered_to_go_on_with() {
+        let conn = database();
+        for (chapter, at) in [(12, 10), (20, 20)] {
+            remember(&conn, chapter).unwrap();
+            conn.execute("UPDATE history SET read_at = ?2 WHERE chapter_id = ?1", [chapter, at]).unwrap();
+        }
+        assert_eq!(read(&conn).unwrap().resume.unwrap().manga_id, 2);
+        conn.execute("UPDATE manga SET barred = 2, in_library = 0 WHERE id = 2", []).unwrap();
+        assert_eq!(read(&conn).unwrap().resume.unwrap().manga_id, 1, "the last one the account may open");
     }
 }

@@ -6,7 +6,7 @@
 use crate::{
     db::now,
     error::{AppError, Result},
-    titles::cover_url,
+    titles::{cover_url, id_list},
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -94,6 +94,44 @@ pub(crate) fn key(number: f64, name: &str) -> Key {
     }
 }
 
+/// A title and the ones merged into it: the title itself first, the others in the order they came.
+fn family(conn: &Connection, id: i64) -> Result<Vec<i64>> {
+    let mut stmt = conn.prepare("SELECT id FROM manga WHERE id = ?1 OR merged_into = ?1 ORDER BY id != ?1, merged_at, id")?;
+    let ids = stmt.query_map([id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    Ok(ids)
+}
+
+/// The two ends of a move. Titles merged into one another are read as one, so they move as one.
+struct Ends {
+    /// The old title and the ones merged into it.
+    old: Vec<i64>,
+    /// The new title and the ones merged into it.
+    new: Vec<i64>,
+    /// The title that is in the library afterwards: the new one, or the one it is merged into.
+    title: i64,
+}
+
+fn ends(conn: &Connection, from: i64, to: i64) -> Result<Ends> {
+    if from == to {
+        return Err(same_title());
+    }
+    let head =
+        |id: i64| -> Result<Option<i64>> { conn.query_row("SELECT merged_into FROM manga WHERE id = ?1", [id], |r| r.get(0)).optional()?.ok_or_else(no_title) };
+    head(from)?;
+    // One of the old title's own sources can take its place, and then stands on its own.
+    let title = head(to)?.filter(|head| *head != from).unwrap_or(to);
+    let mut old = family(conn, from)?;
+    old.retain(|id| *id != to);
+    let mut new = family(conn, title)?;
+    new.retain(|id| !old.contains(id));
+    Ok(Ends { old, new, title })
+}
+
+/// The title a move from `from` onto `to` puts in the library.
+pub fn lands_on(conn: &Connection, from: i64, to: i64) -> Result<i64> {
+    Ok(ends(conn, from, to)?.title)
+}
+
 /// What the old title knows about one chapter. Several uploads of it count as one.
 #[derive(Default)]
 struct Old {
@@ -120,15 +158,16 @@ struct Change {
 /// Works out what the new title's chapters take over, changing nothing.
 /// As other readers do it: every numbered chapter up to the last one read counts as read, so a
 /// source that splits or numbers its chapters differently still lands in the right place.
-fn plan(conn: &Connection, from: i64, to: i64) -> Result<Vec<Change>> {
+fn plan(conn: &Connection, ends: &Ends) -> Result<Vec<Change>> {
     let mut olds: HashMap<Key, Old> = HashMap::new();
     let mut furthest: Option<i64> = None;
     {
-        let mut stmt = conn.prepare(
+        let mut stmt = conn.prepare(&format!(
             "SELECT c.chapter_number, c.name, c.read, c.last_page_read, c.bookmark, c.read_at, h.read_at
-             FROM chapters c LEFT JOIN history h ON h.chapter_id = c.id WHERE c.manga_id = ?1",
-        )?;
-        let mut rows = stmt.query([from])?;
+             FROM chapters c LEFT JOIN history h ON h.chapter_id = c.id WHERE c.manga_id IN ({})",
+            id_list(&ends.old)
+        ))?;
+        let mut rows = stmt.query([])?;
         while let Some(r) = rows.next()? {
             let key = key(r.get(0)?, &r.get::<_, String>(1)?);
             let (read, page): (bool, i64) = (r.get(2)?, r.get(3)?);
@@ -145,8 +184,9 @@ fn plan(conn: &Connection, from: i64, to: i64) -> Result<Vec<Change>> {
     }
 
     let mut changes = Vec::new();
-    let mut stmt = conn.prepare("SELECT id, chapter_number, name, read, last_page_read, bookmark FROM chapters WHERE manga_id = ?1")?;
-    let mut rows = stmt.query([to])?;
+    let mut stmt =
+        conn.prepare(&format!("SELECT id, chapter_number, name, read, last_page_read, bookmark FROM chapters WHERE manga_id IN ({})", id_list(&ends.new)))?;
+    let mut rows = stmt.query([])?;
     while let Some(r) = rows.next()? {
         let key = key(r.get(1)?, &r.get::<_, String>(2)?);
         let (was_read, had_page, had_bookmark): (bool, i64, bool) = (r.get(3)?, r.get(4)?, r.get(5)?);
@@ -163,14 +203,14 @@ fn plan(conn: &Connection, from: i64, to: i64) -> Result<Vec<Change>> {
     Ok(changes)
 }
 
-/// The chapters of `to` that `from` had, with when `from` first saw them: matched by number
-/// or name, as reading progress is. One that matches none but comes before the highest number
-/// `from` has was there under another number, and counts as seen when the title was `joined`.
-fn seen_before(conn: &Connection, from: i64, to: i64, joined: i64) -> Result<Vec<(i64, i64)>> {
+/// The chapters of the new title that the old one had, with when it first saw them: matched by
+/// number or name, as reading progress is. One that matches none but comes before the highest
+/// number the old title has was there under another number, and counts as seen when it `joined`.
+fn seen_before(conn: &Connection, ends: &Ends, joined: i64) -> Result<Vec<(i64, i64)>> {
     let mut seen: HashMap<Key, i64> = HashMap::new();
     let mut last: Option<i64> = None;
-    let mut stmt = conn.prepare("SELECT chapter_number, name, fetched_at FROM chapters WHERE manga_id = ?1")?;
-    for row in stmt.query_map([from], |r| Ok((r.get::<_, f64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))? {
+    let mut stmt = conn.prepare(&format!("SELECT chapter_number, name, fetched_at FROM chapters WHERE manga_id IN ({})", id_list(&ends.old)))?;
+    for row in stmt.query_map([], |r| Ok((r.get::<_, f64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))? {
         let (number, name, fetched_at) = row?;
         let at = key(number, &name);
         if let Key::Number(n) = at {
@@ -179,9 +219,9 @@ fn seen_before(conn: &Connection, from: i64, to: i64, joined: i64) -> Result<Vec
         let first = seen.entry(at).or_insert(fetched_at);
         *first = (*first).min(fetched_at);
     }
-    let mut stmt = conn.prepare("SELECT id, chapter_number, name FROM chapters WHERE manga_id = ?1")?;
+    let mut stmt = conn.prepare(&format!("SELECT id, chapter_number, name FROM chapters WHERE manga_id IN ({})", id_list(&ends.new)))?;
     let mut found = Vec::new();
-    for row in stmt.query_map([to], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?, r.get::<_, String>(2)?)))? {
+    for row in stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?, r.get::<_, String>(2)?)))? {
         let (id, number, name) = row?;
         let at = key(number, &name);
         let behind = matches!((&at, last), (Key::Number(n), Some(last)) if *n <= last);
@@ -194,13 +234,19 @@ fn seen_before(conn: &Connection, from: i64, to: i64, joined: i64) -> Result<Vec
     Ok(found)
 }
 
-fn side(conn: &Connection, id: i64) -> Result<Side> {
+/// One of the two titles, with the chapters of all of `parts`.
+fn side(conn: &Connection, id: i64, parts: &[i64]) -> Result<Side> {
     conn.query_row(
-        "SELECT m.title, m.thumbnail_url, s.name, s.lang, m.in_library, COUNT(c.id), COALESCE(SUM(c.read), 0),
+        &format!(
+            "SELECT m.title, m.thumbnail_url, s.name, s.lang,
+                m.in_library OR EXISTS (SELECT 1 FROM manga head WHERE head.id = m.merged_into AND head.in_library),
+                COUNT(c.id), COALESCE(SUM(c.read), 0),
                 COALESCE(MAX(c.chapter_number), -1), COALESCE(MAX(CASE WHEN c.read THEN c.chapter_number END), -1),
                 COALESCE(SUM(c.download_path IS NOT NULL), 0)
-         FROM manga m LEFT JOIN chapters c ON c.manga_id = m.id LEFT JOIN sources s ON s.id = m.source_id
-         WHERE m.id = ?1 GROUP BY m.id",
+             FROM manga m LEFT JOIN chapters c ON c.manga_id IN ({}) LEFT JOIN sources s ON s.id = m.source_id
+             WHERE m.id = ?1 GROUP BY m.id",
+            id_list(parts)
+        ),
         [id],
         |r| {
             let thumbnail: Option<String> = r.get(1)?;
@@ -225,37 +271,53 @@ fn side(conn: &Connection, id: i64) -> Result<Side> {
 
 /// The two titles side by side, and what moving one onto the other would carry over.
 pub fn compare(conn: &Connection, from: i64, to: i64) -> Result<Comparison> {
-    if from == to {
-        return Err(same_title());
-    }
-    let (from_side, to_side) = (side(conn, from)?, side(conn, to)?);
-    let read = plan(conn, from, to)?.iter().filter(|change| change.read).count() as i64;
+    let ends = ends(conn, from, to)?;
+    let (from_side, to_side) = (side(conn, from, &ends.old)?, side(conn, to, &ends.new)?);
+    let read = plan(conn, &ends)?.iter().filter(|change| change.read).count() as i64;
     let categories = conn.query_row(
         "SELECT COUNT(*) FROM manga_categories WHERE manga_id = ?1
          AND category_id NOT IN (SELECT category_id FROM manga_categories WHERE manga_id = ?2)",
-        [from, to],
+        [from, ends.title],
         |r| r.get(0),
     )?;
     let tracks = conn.query_row("SELECT COUNT(*) FROM tracks WHERE manga_id = ?1", [from], |r| r.get(0))?;
     Ok(Comparison { from: from_side, to: to_side, read, categories, tracks })
 }
 
+/// Where a title stands: in the library or not, since when, and the title it is merged into.
+struct Stand {
+    in_library: bool,
+    added_at: Option<i64>,
+    under: Option<i64>,
+    merged_at: Option<i64>,
+}
+
 /// Moves `from` onto `to`, or copies it with `keep`. Nothing the new title already has
 /// is lost: a chapter read on either side stays read. All of it happens, or none.
+///
+/// The titles merged into the old one go under the new one, with what was read on them. An
+/// old title that is itself merged into another gives its place there to the new one.
 pub fn apply(conn: &mut Connection, from: i64, to: i64, options: &Options) -> Result<Outcome> {
-    if from == to {
-        return Err(same_title());
-    }
     let tx = conn.transaction()?;
-    let library = |id: i64| -> Result<(bool, Option<i64>)> {
-        tx.query_row("SELECT in_library, added_at FROM manga WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?.ok_or_else(no_title)
+    let ends = ends(&tx, from, to)?;
+    let to = ends.title;
+    let stand = |id: i64| -> Result<Stand> {
+        tx.query_row("SELECT in_library, added_at, merged_into, merged_at FROM manga WHERE id = ?1", [id], |r| {
+            Ok(Stand { in_library: r.get(0)?, added_at: r.get(1)?, under: r.get(2)?, merged_at: r.get(3)? })
+        })
+        .optional()?
+        .ok_or_else(no_title)
     };
-    let ((followed, added_at), (already, _)) = (library(from)?, library(to)?);
+    let (old, new) = (stand(from)?, stand(to)?);
     let now = now();
     let mut outcome = Outcome::default();
+    // The title the new one goes under, where the old one was one of its sources.
+    let head = old.under.filter(|head| *head != to && !new.in_library);
+    // What belongs to the title that is followed goes there: its tracker links.
+    let owner = head.unwrap_or(to);
 
     if options.chapters {
-        for change in plan(&tx, from, to)? {
+        for change in plan(&tx, &ends)? {
             tx.execute(
                 "UPDATE chapters SET read = read OR ?2, bookmark = bookmark OR ?4, read_at = COALESCE(?5, read_at),
                      last_page_read = CASE WHEN ?2 THEN 0 WHEN ?3 > 0 THEN ?3 ELSE last_page_read END
@@ -264,23 +326,28 @@ pub fn apply(conn: &mut Connection, from: i64, to: i64, options: &Options) -> Re
             )?;
             if let Some(opened) = change.opened {
                 tx.execute(
-                    "INSERT INTO history (chapter_id, manga_id, read_at) VALUES (?1, ?2, ?3)
+                    "INSERT INTO history (chapter_id, manga_id, read_at) SELECT id, manga_id, ?2 FROM chapters WHERE id = ?1
                      ON CONFLICT(chapter_id) DO UPDATE SET read_at = MAX(read_at, excluded.read_at)",
-                    params![change.id, to, opened],
+                    params![change.id, opened],
                 )?;
             }
             outcome.read += i64::from(change.read);
         }
         // Pages kept with a note go to the same chapter on the new side.
-        let mut stmt = tx.prepare(
-            "SELECT c.chapter_number, c.name, p.page, p.note, p.created_at FROM page_marks p JOIN chapters c ON c.id = p.chapter_id WHERE c.manga_id = ?1",
-        )?;
+        let mut stmt = tx.prepare(&format!(
+            "SELECT c.chapter_number, c.name, p.page, p.note, p.created_at FROM page_marks p JOIN chapters c ON c.id = p.chapter_id
+             WHERE c.manga_id IN ({})",
+            id_list(&ends.old)
+        ))?;
         let marks: Vec<(f64, String, i64, String, i64)> =
-            stmt.query_map([from], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?.collect::<rusqlite::Result<_>>()?;
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?.collect::<rusqlite::Result<_>>()?;
         drop(stmt);
         if !marks.is_empty() {
             let mut there: HashMap<Key, i64> = HashMap::new();
-            let mut stmt = tx.prepare("SELECT id, chapter_number, name FROM chapters WHERE manga_id = ?1 ORDER BY source_order")?;
+            let mut stmt = tx.prepare(&format!(
+                "SELECT id, chapter_number, name FROM chapters WHERE manga_id IN ({}) ORDER BY manga_id != ?1, source_order",
+                id_list(&ends.new)
+            ))?;
             for row in stmt.query_map([to], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?, r.get::<_, String>(2)?)))? {
                 let (id, number, name) = row?;
                 there.entry(key(number, &name)).or_insert(id);
@@ -326,7 +393,7 @@ pub fn apply(conn: &mut Connection, from: i64, to: i64, options: &Options) -> Re
              SELECT ?2, tracker, library_id, media_id, url, title, last_chapter_read, total_chapters, score, status, started_at,
                  finished_at, error
              FROM tracks WHERE manga_id = ?1",
-            [from, to],
+            [from, owner],
         )? as i64;
         if !options.keep {
             tx.execute("DELETE FROM tracks WHERE manga_id = ?1", [from])?;
@@ -347,20 +414,34 @@ pub fn apply(conn: &mut Connection, from: i64, to: i64, options: &Options) -> Re
          WHERE id = ?2",
         [from, to],
     )?;
-    if followed && !already {
-        let joined = added_at.unwrap_or(now);
-        tx.execute("UPDATE manga SET in_library = 1, added_at = ?2 WHERE id = ?1", params![to, joined])?;
+    // Chapter numbers said not to be missing are the same ones on every source.
+    tx.execute("INSERT OR IGNORE INTO gaps_hidden (manga_id, first, last) SELECT ?2, first, last FROM gaps_hidden WHERE manga_id = ?1", [from, to])?;
+    // One of the old title's own sources leaves it to take its place.
+    tx.execute("UPDATE manga SET merged_into = NULL, merged_at = NULL WHERE id = ?1 AND merged_into = ?2", [to, from])?;
+    if head.is_some() || (old.in_library && !new.in_library) {
+        let joined = old.added_at.unwrap_or(now);
+        match head {
+            Some(head) => {
+                tx.execute("UPDATE manga SET merged_into = ?2 WHERE merged_into = ?1", [to, head])?;
+                tx.execute("UPDATE manga SET merged_into = ?2, merged_at = ?3, added_at = ?4 WHERE id = ?1", params![to, head, old.merged_at, joined])?;
+            }
+            None => {
+                tx.execute("UPDATE manga SET in_library = 1, added_at = ?2 WHERE id = ?1", params![to, joined])?;
+            }
+        }
         // The new title joins the library when the old one did, so its whole catalog would
         // count as found since then. What the old title had is not news: it keeps the time
         // the old title first saw it.
-        for (chapter, seen) in seen_before(&tx, from, to, joined)? {
+        for (chapter, seen) in seen_before(&tx, &ends, joined)? {
             tx.execute("UPDATE chapters SET fetched_at = MIN(fetched_at, ?2) WHERE id = ?1", params![chapter, seen])?;
         }
     }
     if !options.keep {
+        // The other sources the old title was read from stay, under the new one.
+        tx.execute("UPDATE manga SET merged_into = ?2 WHERE merged_into = ?1", [from, to])?;
         // Its chapters and saved files stay, as when a title is taken out of the library.
         // Its history goes, or the library would offer to go on reading it.
-        tx.execute("UPDATE manga SET in_library = 0, added_at = NULL WHERE id = ?1", [from])?;
+        tx.execute("UPDATE manga SET in_library = 0, added_at = NULL, merged_into = NULL, merged_at = NULL WHERE id = ?1", [from])?;
         for table in ["manga_categories", "update_errors", "history"] {
             tx.execute(&format!("DELETE FROM {table} WHERE manga_id = ?1"), [from])?;
         }
@@ -537,6 +618,98 @@ mod tests {
         assert_eq!((row.4.as_str(), row.5, row.6), (r#"["Team A"]"#, true, true));
         let own: (String, i64) = conn.query_row("SELECT note, rating FROM manga WHERE id = ?1", [new], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert_eq!(own, ("Loved it".into(), 9));
+    }
+
+    /// Merges titles into another, the way `titles::merge` does.
+    fn merged(conn: &Connection, head: i64, others: &[i64]) {
+        for (at, other) in others.iter().enumerate() {
+            conn.execute("UPDATE manga SET merged_into = ?1, merged_at = ?2, in_library = 0, added_at = 1500 WHERE id = ?3", params![head, at as i64, other])
+                .unwrap();
+        }
+    }
+
+    fn under(conn: &Connection, id: i64) -> Option<i64> {
+        conn.query_row("SELECT merged_into FROM manga WHERE id = ?1", [id], |r| r.get(0)).unwrap()
+    }
+
+    fn in_library(conn: &Connection) -> Vec<i64> {
+        let mut stmt = conn.prepare("SELECT id FROM manga WHERE in_library ORDER BY id").unwrap();
+        let ids = stmt.query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap();
+        ids
+    }
+
+    #[test]
+    fn merged_sources_move_along() {
+        let mut conn = database();
+        let (old, extra, new) = (title(&conn, 1, true), title(&conn, 2, false), title(&conn, 3, false));
+        merged(&conn, old, &[extra]);
+        chapters(&conn, old, &[(1.0, "One", true)]);
+        // Read further on the source merged in, with a bookmark and a page kept there.
+        let theirs = chapters(&conn, extra, &[(3.0, "Three", false), (2.0, "Two", true), (1.0, "One", false)]);
+        conn.execute("UPDATE chapters SET last_page_read = 6, bookmark = 1 WHERE id = ?1", [theirs[0]]).unwrap();
+        conn.execute("INSERT INTO page_marks (chapter_id, page, note, created_at) VALUES (?1, 4, 'the map', 70)", [theirs[0]]).unwrap();
+        conn.execute("INSERT INTO gaps_hidden (manga_id, first, last) VALUES (?1, 7, 9)", [old]).unwrap();
+        let got = chapters(&conn, new, &[(4.0, "Four", false), (3.0, "Three", false), (2.0, "Two", false), (1.0, "One", false)]);
+
+        let seen = compare(&conn, old, new).unwrap();
+        assert_eq!((seen.read, seen.from.read, seen.from.latest, seen.from.last_read), (2, 2, 3.0, 2.0), "both sources count as the title");
+        let outcome = apply(&mut conn, old, new, &Options::default()).unwrap();
+        assert_eq!((outcome.read, outcome.marks), (2, 1));
+        assert_eq!(state(&conn, new), [(false, 0, false), (false, 6, true), (true, 0, false), (true, 0, false)]);
+        assert_eq!(count(&conn, "SELECT page FROM page_marks WHERE chapter_id = ?1", got[1]), 4);
+        assert_eq!(count(&conn, "SELECT last FROM gaps_hidden WHERE manga_id = ?1", new), 9);
+        assert_eq!(in_library(&conn), [new]);
+        assert_eq!((under(&conn, extra), under(&conn, old)), (Some(new), None), "the other source is read under the new title");
+        assert_eq!(state(&conn, extra).iter().filter(|c| c.0).count(), 1, "with what was read on it");
+    }
+
+    #[test]
+    fn a_source_of_the_title_takes_its_place() {
+        let mut conn = database();
+        let (old, extra, third) = (title(&conn, 1, true), title(&conn, 2, false), title(&conn, 3, false));
+        merged(&conn, old, &[extra, third]);
+        chapters(&conn, old, &[(2.0, "Two", true), (1.0, "One", true)]);
+        chapters(&conn, extra, &[(2.0, "Two", false), (1.0, "One", false)]);
+
+        apply(&mut conn, old, extra, &Options::default()).unwrap();
+        assert_eq!(in_library(&conn), [extra]);
+        assert_eq!((under(&conn, extra), under(&conn, third), under(&conn, old)), (None, Some(extra), None));
+        assert!(state(&conn, extra).iter().all(|c| c.0));
+    }
+
+    #[test]
+    fn onto_a_title_merged_into_another() {
+        let mut conn = database();
+        let (old, other, part) = (title(&conn, 1, true), title(&conn, 2, true), title(&conn, 3, false));
+        merged(&conn, other, &[part]);
+        chapters(&conn, old, &[(1.0, "One", true)]);
+        chapters(&conn, part, &[(1.0, "One", false)]);
+        conn.execute("INSERT INTO tracks (manga_id, tracker, media_id) VALUES (?1, 2, 77)", [old]).unwrap();
+
+        assert!(compare(&conn, old, part).unwrap().to.in_library);
+        assert_eq!(lands_on(&conn, old, part).unwrap(), other);
+        apply(&mut conn, old, part, &Options::default()).unwrap();
+        assert_eq!(in_library(&conn), [other], "no card of its own for a title that shows under another");
+        assert_eq!(under(&conn, part), Some(other));
+        assert!(state(&conn, part)[0].0);
+        assert_eq!(count(&conn, "SELECT media_id FROM tracks WHERE manga_id = ?1", other), 77);
+    }
+
+    #[test]
+    fn one_source_of_a_title_is_replaced() {
+        let mut conn = database();
+        let (whole, dead, new) = (title(&conn, 1, true), title(&conn, 2, false), title(&conn, 3, false));
+        merged(&conn, whole, &[dead]);
+        chapters(&conn, dead, &[(2.0, "Two", false), (1.0, "One", true)]);
+        chapters(&conn, new, &[(3.0, "Three", false), (2.0, "Two", false), (1.0, "One", false)]);
+        conn.execute("UPDATE chapters SET fetched_at = 2000 WHERE manga_id = ?1", [new]).unwrap();
+
+        apply(&mut conn, dead, new, &Options::default()).unwrap();
+        assert_eq!(in_library(&conn), [whole]);
+        assert_eq!((under(&conn, new), under(&conn, dead)), (Some(whole), None));
+        assert_eq!(count(&conn, "SELECT added_at FROM manga WHERE id = ?1", new), 1500);
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM chapters WHERE manga_id = ?1 AND fetched_at > 1500", new), 1, "only what the old source never had is news");
+        assert!(state(&conn, new)[2].0);
     }
 
     #[test]

@@ -203,13 +203,14 @@ impl Auth {
 
     async fn remove_passkey(&self, headers: &HeaderMap, id: i64) -> Result<()> {
         let who = self.session(headers).ok_or_else(signed_out)?;
+        let provider = self.provider.is_some();
         self.db
             .call(move |conn| {
                 let tx = conn.transaction()?;
                 if tx.execute("DELETE FROM passkeys WHERE id = ?1 AND user_id = ?2", [id, who.id])? == 0 {
                     return Err(AppError::not_found("No such passkey"));
                 }
-                still_opens(&tx, who.id)?;
+                still_opens(&tx, who.id, provider)?;
                 tx.commit()?;
                 Ok(())
             })
