@@ -65,6 +65,19 @@ struct Slot {
     health: Option<Value>,
 }
 
+impl Slot {
+    /// Forgets a host that exited by itself. One that did so right after its start counts as
+    /// a failure, and the next start waits longer for each.
+    fn fell(&mut self, young: bool) {
+        self.running = None;
+        self.health = None;
+        if young {
+            self.failures += 1;
+            self.retry_at = Some(Instant::now() + backoff(self.failures));
+        }
+    }
+}
+
 /// Options for one call.
 #[derive(Default)]
 pub struct Call {
@@ -397,8 +410,7 @@ impl Host {
                 let settled = running.since.elapsed() >= SETTLED;
                 if !alive {
                     tracing::warn!("the extension host exited on its own");
-                    slot.running = None;
-                    slot.health = None;
+                    slot.fell(!settled);
                     continue;
                 }
                 if settled {
@@ -473,13 +485,8 @@ impl Host {
                 return Ok((running.port, running.token.clone()));
             }
             let died_young = running.since.elapsed() < SETTLED;
-            slot.running = None;
-            slot.health = None;
             tracing::warn!("the extension host exited; starting it again");
-            if died_young {
-                slot.failures += 1;
-                slot.retry_at = Some(Instant::now() + backoff(slot.failures));
-            }
+            slot.fell(died_young);
         }
         // One crash is waited out here, so the caller only sees a slower answer. A host
         // that keeps failing is not hammered: callers are told when to come back.
@@ -603,15 +610,15 @@ impl Host {
         let port = match tokio::time::timeout(limit, port).await {
             Ok(Ok(Ok(port))) => port,
             Ok(Ok(Err(why))) => {
-                let _ = child.kill().await;
+                put_down(&mut child).await;
                 return Err(failed(why));
             }
             Ok(Err(_)) => {
-                let _ = child.kill().await;
+                put_down(&mut child).await;
                 return Err(failed("The extension host exited while starting; see the log".into()));
             }
             Err(_) => {
-                let _ = child.kill().await;
+                put_down(&mut child).await;
                 return Err(failed(format!("The extension host was not ready after {} s", limit.as_secs())));
             }
         };
@@ -639,9 +646,14 @@ async fn shut(mut running: Running) {
     drop(running.stdin.take());
     if tokio::time::timeout(EXIT_GRACE, running.child.wait()).await.is_err() {
         tracing::warn!("the extension host did not exit when asked; killing it");
-        end(&running.child);
-        let _ = running.child.kill().await;
+        put_down(&mut running.child).await;
     }
+}
+
+/// Kills a host with everything it started.
+async fn put_down(child: &mut Child) {
+    end(child);
+    let _ = child.kill().await;
 }
 
 /// Kills everything the host started along with it: a web view's browser, a lent display.
@@ -773,5 +785,15 @@ mod tests {
         assert_eq!(backoff(1), Duration::from_millis(500));
         assert_eq!(backoff(3), Duration::from_secs(2));
         assert_eq!(backoff(40), MAX_BACKOFF);
+    }
+
+    #[test]
+    fn a_host_that_dies_young_is_waited_for() {
+        let mut slot = Slot { running: None, failures: 0, retry_at: None, last_ping: Instant::now(), missed_pings: 0, health: None };
+        slot.fell(false);
+        assert!(slot.failures == 0 && slot.retry_at.is_none(), "one that ran for long starts again at once");
+        slot.fell(true);
+        slot.fell(true);
+        assert!(slot.failures == 2 && slot.retry_at.is_some_and(|at| at > Instant::now()));
     }
 }

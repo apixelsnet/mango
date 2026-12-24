@@ -108,6 +108,9 @@ import kotlin.io.path.absolutePathString
 import kotlin.system.exitProcess
 
 private const val PROTOCOL = 7
+
+/** The largest picture passed on, in bytes. The core reads no more than this either. */
+private const val MAX_IMAGE = 64 shl 20
 private const val HOST_VERSION = "0.9.0"
 private val PKG_NAME = Regex("[A-Za-z0-9_.]+")
 
@@ -499,15 +502,28 @@ private fun checkWebView(): Int {
 
 private fun registryFile(): Path = extDir.resolve("installed.json")
 
+/** Written beside the list and moved over it, so a stop or a full disk half way leaves the old one. */
 private fun saveRegistry() {
     val json = buildJsonObject { installed.values.forEach { put(it.pkg, it.toJson(full = true)) } }
-    Files.writeString(registryFile(), json.toString())
+    val part = extDir.resolve("installed.json.part")
+    Files.writeString(part, json.toString())
+    Files.move(part, registryFile(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
 }
 
 private fun loadRegistry() {
     val file = registryFile()
     if (!Files.exists(file)) return
-    for ((pkg, value) in Json.parseToJsonElement(Files.readString(file)).jsonObject) {
+    val listed =
+        try {
+            Json.parseToJsonElement(Files.readString(file)).jsonObject
+        } catch (e: IllegalArgumentException) {
+            // A host that did not start would take every source with it. The jars were checked
+            // when they were installed, and say themselves what is in them.
+            System.err.println("the list of installed extensions cannot be read; it is made again from their files: ${e.message}")
+            rebuildRegistry()
+            return
+        }
+    for ((pkg, value) in listed) {
         val o = value.jsonObject
         val jar = o.str("jar") ?: continue
         if (!Files.exists(Path.of(jar))) continue
@@ -524,6 +540,19 @@ private fun loadRegistry() {
                 sources = o["sources"] as? JsonArray ?: JsonArray(emptyList()),
             )
     }
+}
+
+/** Makes the list of installed extensions from the jars in the folder, the latest of each. */
+private fun rebuildRegistry() {
+    val jars = Files.list(extDir).use { files -> files.filter { it.fileName.toString().endsWith(".jar") }.toList() }
+    for (jar in jars.sortedBy { Files.getLastModifiedTime(it) }) {
+        runCatching {
+            val found = declared(jar)
+            val ext = found.installed(jar, loadJar(jar.absolutePathString(), found.className))
+            installed[ext.pkg] = ext
+        }.onFailure { System.err.println("${jar.fileName} is left out: ${it.message}") }
+    }
+    saveRegistry()
 }
 
 /** Deletes the jars no installed extension owns: old versions that were still held when they were replaced. */
@@ -560,6 +589,7 @@ private fun source(id: Long): HttpSource {
     return sources[id] as? HttpSource ?: throw ApiError(404, "unknown_source", "Source $id is gone from ${ext.pkg}")
 }
 
+@Synchronized
 private fun unload(pkg: String) {
     val ext = installed.remove(pkg) ?: return
     ext.sourceIds.forEach { sources.remove(it) }
@@ -571,6 +601,56 @@ private fun unload(pkg: String) {
 
 private fun sha256(file: Path): String =
     MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file)).joinToString("") { "%02x".format(it) }
+
+/** What a jar's manifest says of the extension in it. */
+private class Declared(
+    val pkg: String,
+    val className: String,
+    val versionName: String,
+    val versionCode: Int,
+    val name: String,
+    val lib: String,
+    val contentWarning: Int,
+) {
+    fun installed(
+        jar: Path,
+        loaded: List<Source>,
+    ) = Installed(
+        pkg = pkg,
+        jar = jar.absolutePathString(),
+        className = className,
+        name = name,
+        versionName = versionName,
+        versionCode = versionCode,
+        lib = lib,
+        contentWarning = contentWarning,
+        sources = JsonArray(loaded.map(::sourceJson)),
+    )
+}
+
+private fun declared(jar: Path): Declared {
+    val manifest =
+        ZipFile(jar.toFile()).use { zip ->
+            val entry = zip.getEntry("AndroidManifest.xml") ?: throw ApiError(422, "bad_extension", "No AndroidManifest.xml in the jar")
+            zip.getInputStream(entry).use { AndroidManifestParser.parse(it) }
+        }
+    val pkg = manifest.packageName
+    if (!PKG_NAME.matches(pkg)) throw ApiError(422, "bad_extension", "Unsafe package name")
+    val meta = manifest.application?.metaData.orEmpty()
+
+    fun meta(name: String): String? = meta.firstOrNull { it.name == name }?.value?.trim()
+    val className = meta("tachiyomi.extension.class") ?: throw ApiError(422, "bad_extension", "No extension class declared")
+    val versionName = manifest.versionName ?: throw ApiError(422, "bad_extension", "No version name")
+    return Declared(
+        pkg = pkg,
+        className = if (className.startsWith(".")) pkg + className else className,
+        versionName = versionName,
+        versionCode = manifest.versionCode ?: 0,
+        name = meta("tachiyomix.name") ?: manifest.application?.label?.substringAfter("Tachiyomi: ") ?: pkg,
+        lib = meta("tachiyomix.extensionLib")?.takeUnless { it == "0" } ?: versionName.substringBeforeLast('.'),
+        contentWarning = meta("tachiyomix.contentWarning")?.toIntOrNull() ?: meta("tachiyomi.extension.nsfw")?.toIntOrNull() ?: 0,
+    )
+}
 
 @Synchronized
 private fun install(body: JsonObject): JsonObject {
@@ -600,19 +680,8 @@ private fun install(body: JsonObject): JsonObject {
         }
         if (sha256(tmp) != expected) throw ApiError(422, "sha256_mismatch", "The extension file does not match the expected sha256")
 
-        val manifest =
-            ZipFile(tmp.toFile()).use { zip ->
-                val entry = zip.getEntry("AndroidManifest.xml") ?: throw ApiError(422, "bad_extension", "No AndroidManifest.xml in the jar")
-                zip.getInputStream(entry).use { AndroidManifestParser.parse(it) }
-            }
-        val pkg = manifest.packageName
-        if (!PKG_NAME.matches(pkg)) throw ApiError(422, "bad_extension", "Unsafe package name")
-        val meta = manifest.application?.metaData.orEmpty()
-
-        fun meta(name: String): String? = meta.firstOrNull { it.name == name }?.value?.trim()
-        val declared = meta("tachiyomi.extension.class") ?: throw ApiError(422, "bad_extension", "No extension class declared")
-        val className = if (declared.startsWith(".")) pkg + declared else declared
-        val versionName = manifest.versionName ?: throw ApiError(422, "bad_extension", "No version name")
+        val found = declared(tmp)
+        val pkg = found.pkg
 
         // The core says which extension it asked the store for, and which version the store
         // lists. A file that is another extension would replace one it was never checked as;
@@ -620,20 +689,20 @@ private fun install(body: JsonObject): JsonObject {
         val asked = body.str("pkg")
         if (asked != null && asked != pkg) throw ApiError(422, "bad_extension", "The file is $pkg, not the extension that was asked for")
         val listed = body.str("versionCode")?.toLongOrNull()
-        if (listed != null && (manifest.versionCode ?: 0) < listed) {
+        if (listed != null && found.versionCode < listed) {
             throw ApiError(422, "bad_extension", "The file is an older version than the store lists")
         }
 
         // A file name of its own each time. Where a jar that was loaded cannot be replaced
         // or deleted yet, the old file stays behind until the host starts again.
-        val jar = extDir.resolve("$pkg-v$versionName-${System.currentTimeMillis().toString(36)}.jar")
+        val jar = extDir.resolve("$pkg-v${found.versionName}-${System.currentTimeMillis().toString(36)}.jar")
         Files.move(tmp, jar, StandardCopyOption.REPLACE_EXISTING)
 
         // The new version is loaded before the installed one is let go: an update that does
         // not load leaves the extension as it was, with its sources, rather than gone.
         val loaded =
             try {
-                loadJar(jar.absolutePathString(), className)
+                loadJar(jar.absolutePathString(), found.className)
             } catch (e: Throwable) {
                 runCatching { Files.deleteIfExists(jar) }
                 throw e
@@ -642,18 +711,7 @@ private fun install(body: JsonObject): JsonObject {
         loaded.forEach { sources[it.id] = it }
         loadedPkgs += pkg
 
-        val ext =
-            Installed(
-                pkg = pkg,
-                jar = jar.absolutePathString(),
-                className = className,
-                name = meta("tachiyomix.name") ?: manifest.application?.label?.substringAfter("Tachiyomi: ") ?: pkg,
-                versionName = versionName,
-                versionCode = manifest.versionCode ?: 0,
-                lib = meta("tachiyomix.extensionLib")?.takeUnless { it == "0" } ?: versionName.substringBeforeLast('.'),
-                contentWarning = meta("tachiyomix.contentWarning")?.toIntOrNull() ?: meta("tachiyomi.extension.nsfw")?.toIntOrNull() ?: 0,
-                sources = JsonArray(loaded.map(::sourceJson)),
-            )
+        val ext = found.installed(jar, loaded)
         installed[pkg] = ext
         saveRegistry()
         return ext.toJson(full = false)
@@ -1095,9 +1153,14 @@ private fun routeSource(
                     }
                 }
             response.use { r ->
+                // Read whole before anything is answered: a source that breaks off half way is an
+                // error then. Passed on as it comes, it would end as a complete, shorter picture.
+                val bytes = call { r.body.byteStream().readNBytes(MAX_IMAGE + 1) }
+                if (bytes.isEmpty()) throw ApiError(502, "source_error", "The source sent an empty picture")
+                if (bytes.size > MAX_IMAGE) throw ApiError(502, "source_error", "The picture is larger than Mango reads")
                 ex.responseHeaders.add("Content-Type", r.header("Content-Type") ?: "application/octet-stream")
-                ex.sendResponseHeaders(200, 0)
-                ex.responseBody.use { out -> r.body.byteStream().copyTo(out) }
+                ex.sendResponseHeaders(200, bytes.size.toLong())
+                ex.responseBody.use { it.write(bytes) }
             }
         }
 
