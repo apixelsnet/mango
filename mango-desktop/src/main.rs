@@ -188,9 +188,9 @@ fn page(title: &str, text: &str) -> String {
     let safe = |text: &str| text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     let html = format!(
         "<!doctype html><meta charset=utf-8><title>Mango</title>\
-         <body style='margin:0;display:grid;place-items:center;height:100vh;background:#F4EFE4;color:#141414;font:16px system-ui,sans-serif'>\
+         <body style='margin:0;display:grid;place-items:center;height:100vh;background:#f1f1ec;color:#111111;font:16px system-ui,sans-serif'>\
          <div style='max-width:560px;padding:24px'>\
-         <div style='width:36px;height:36px;border:4px solid #141414;border-radius:50%;background:#FFC400'></div>\
+         <div style='width:36px;height:36px;border:4px solid #111111;border-radius:50%;background:#ffc400'></div>\
          <h1 style='font-size:28px;margin:16px 0 8px'>{}</h1><p style='white-space:pre-wrap;line-height:1.5'>{}</p></div>",
         safe(title),
         safe(text),

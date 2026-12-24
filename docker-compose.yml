@@ -20,7 +20,7 @@ services:
       # Your own files, for the local source: one folder per title.
       # - /path/to/manga:/data/local:ro
     # environment:
-    #   MANGO_PASSWORD: change-me        # the password on the first start; without it, the first visitor sets one
+    #   MANGO_PASSWORD: change-me        # the password on the first start; without it, the first visitor sets one, with the setup code from the log
     #   MANGO_RELEASES_TOKEN: github_pat # lets Mango see the releases of a repository that is not public
     # Long enough for the extension host to stop cleanly.
     stop_grace_period: 20s

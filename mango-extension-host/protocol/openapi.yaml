@@ -379,7 +379,7 @@ components:
         author: { type: [string, "null"] }
         description: { type: [string, "null"] }
         genre: { type: [string, "null"], description: "Comma separated" }
-        status: { type: integer, description: "0 unknown, 1 ongoing, 2 completed, 3 licensed, 4 finished, 5 cancelled, 6 hiatus" }
+        status: { type: integer, description: "0 unknown, 1 ongoing, 2 completed, 3 licensed, 4 finished, 5 canceled, 6 hiatus" }
         thumbnailUrl: { type: [string, "null"] }
         updateStrategy: { type: string, enum: [ALWAYS_UPDATE, ONLY_FETCH_ONCE] }
         initialized: { type: boolean }

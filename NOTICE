@@ -12,17 +12,17 @@ Suwayomi-Server
   under the Mozilla Public License 2.0. Its source is at
   https://github.com/Suwayomi/Suwayomi-Server, at the version Mango's `Dockerfile`
   names as SUWAYOMI_VERSION; the same file lists what was removed. The jar carries
-  further libraries, each under its own licence.
+  further libraries, each under its own license.
 
 Bouncy Castle
   The extension host's `bcprov.jar`, beside `runtime.jar`, is the Legion of the
   Bouncy Castle's signed provider jar, unchanged, at the version Mango's
-  `Dockerfile` names as BCPROV_VERSION. It is under the MIT licence; the text is
+  `Dockerfile` names as BCPROV_VERSION. It is under the MIT license; the text is
   inside the jar at META-INF/LICENSE.md.
 
 The programs and the web UI
   `mango` and `mango-desktop` are built from Rust crates, and the web UI inside
-  `mango` carries Svelte and the two fonts below. The licence of each is in
+  `mango` carries Svelte and the two fonts below. The license of each is in
   THIRD-PARTY-LICENSES.txt: beside this file in a release archive, in
   `/usr/share/doc/mango` in the Docker image, and built from a checkout by
   `docker buildx build --target notices -o out .`
