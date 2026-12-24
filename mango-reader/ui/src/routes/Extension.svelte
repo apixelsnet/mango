@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fail } from '../lib/undoing.svelte';
   import { name } from '../lib/named.svelte';
   import { get, message, send, type Installed, type Source, type SourcePref } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
@@ -42,7 +43,7 @@
       await send('PUT', `/sources/${source.id}`, { hidden });
     } catch (e) {
       source.hidden = !hidden;
-      error = message(e);
+      fail(e);
     }
   }
 

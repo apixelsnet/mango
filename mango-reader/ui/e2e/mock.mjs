@@ -8,6 +8,7 @@
 //
 // Chapters 21 to 32 are a manhwa read one after another (continuous chapters): six pages each,
 // but chapter 22 has five, so two pages side by side meet a chapter's end alone. Every page loads.
+// POST /__down makes every read answer 502 until the next reset.
 // POST /__fail with {chapter} makes that chapter's page count fail until the next reset.
 //
 // Three extensions are installed and two of them have a newer version. Installing takes a
@@ -26,6 +27,8 @@ let hits = {};
 let remote = null;
 // How long each page takes to come, in milliseconds, as through a slow link (POST /__slow).
 let slow = 0;
+// Whether every call of the API answers 502, as what stands in front of Mango does while it is down (POST /__down).
+let down = false;
 
 const EXT_DELAY = 1200;
 const extension = (pkg, name, updateAvailable) => ({
@@ -107,7 +110,7 @@ const title = (id) => ({
   rating: null,
   gaps: [],
   removed: null,
-  members: [{ id, title: `Test title ${id}`, sourceName: 'Mock' }],
+  members: [{ id, title: `Test title ${id}`, sourceId: '1', sourceName: 'Mock', sourceLang: 'en' }],
   // Newest first, as sources list them: chapters 1 and 2 are read, 3 is read to page 5.
   chapters: [5, 4, 3, 2, 1].map((n) => ({ ...chapter(n), mangaId: id, read: n < 3, lastPageRead: n === 3 ? 4 : 0, downloaded: n === 4 })),
 });
@@ -208,6 +211,7 @@ http
       failing = new Set();
       remote = null;
       slow = 0;
+      down = false;
       extensions = freshExtensions();
       return json(res, 200, { ok: true });
     }
@@ -218,6 +222,10 @@ http
       req.on('end', () => {
         if (path === '/__slow') {
           slow = JSON.parse(body).ms;
+          return json(res, 200, { ok: true });
+        }
+        if (path === '/__down') {
+          down = true;
           return json(res, 200, { ok: true });
         }
         if (path === '/__fail') {
@@ -248,6 +256,11 @@ http
         json(res, 200, { ok: true });
       });
       return;
+    }
+
+    if (down) {
+      res.writeHead(502, { 'Content-Type': 'text/html' });
+      return res.end('Bad gateway');
     }
 
     const page = path.match(/^\/api\/chapters\/(\d+)\/pages\/(\d+)$/);

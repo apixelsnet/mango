@@ -108,3 +108,14 @@ Checked by unit tests (export and import, moving), `e2e/searches.spec.ts`, and o
 **More like this** on a title's page (`lib/Similar.svelte`, `lib/similar.ts`) asks for nothing until it is pressed. From the library it takes titles by the same author or artist, then those that share two genres or more; a genre many titles have counts for less. From the title's source it takes what the source's own filters find: by the author, where there is a field for it, and by up to three genres, the most telling first, with fewer when that finds too little. That is at most five requests to the source. Labels that are no genre, such as a content rating or a language, are left out. No service outside the title's own source is asked.
 
 Checked: `e2e/linking.spec.ts`, and in a browser on a real source.
+
+## When something is refused (2026-12-24)
+
+- **The reason is told where it is seen.** An action that did not work says "That did not work: …" with its reason at the foot of the screen (`fail()` in `lib/undoing.svelte.ts`), wherever the page was scrolled to. What was shown ahead of the answer goes back: a pin, a folder, a setting, a queued chapter, a title added. Only a screen, or a part of it, that could not load shows a notice in its place, with "Try again".
+- **One way to ask.** What cannot be brought back, and what takes many things at once, asks in its own button: "Really remove?" (`lib/Sure.svelte`). The second press does it; a press elsewhere, Escape or moving on with the keyboard takes the question back. This replaces three ways of asking, and buttons that did not ask at all: deleting a backup, removing a passkey, ending an app password. A saved page taken off the title's page offers Undo.
+- **Settings that could not be read are not saved over.** The app asks for them again when the connection is back or another screen is opened; until then a change that would replace a whole list of settings is refused with the reason. A setting the server refused shows its old value again (`lib/prefs.svelte.ts`).
+- **A title's page keeps what waits for Undo.** A chapter that finished downloading used to load the whole title again, which showed chapters marked read a moment before as unread. Only the chapters that left the queue change now.
+- **Saved files are deleted in one call**, `PUT /api/manga/{id}/chapters` with `downloaded: false`, where each chapter was a request of its own.
+- A chapter of the local folder has no Download button: it is a file already.
+
+Checked by `e2e/refused.spec.ts` (desktop, phone, Firefox), a unit test of what a title's files are, and in a browser on a Linux server at both widths.

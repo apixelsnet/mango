@@ -111,7 +111,7 @@ A test in `api.rs` checks that every route the server answers is listed here.
 | `GET /api/manga/{id}/marks` | The title's page notes |
 | `PUT /api/manga/{id}/library` | Adds the title to the library or takes it out: `{inLibrary}` |
 | `PUT /api/manga/{id}/reader` | The title's reading mode and fit |
-| `PUT /api/manga/{id}/chapters` | Marks chapters read, unread or bookmarked |
+| `PUT /api/manga/{id}/chapters` | Marks chapters read, unread or bookmarked, or deletes their saved files: `{ids, read, bookmark, downloaded}`, where `downloaded` can only be `false`; without `ids`, all of the title's |
 | `PUT /api/manga/{id}/categories` | The title's categories: `{ids}` |
 | `PUT /api/manga/{id}/auto-download` | Whether new chapters download by themselves |
 | `GET /api/manga/{id}/migrate/{to}` | The title beside the one it would move to |

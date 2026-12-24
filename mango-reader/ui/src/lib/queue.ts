@@ -1,13 +1,13 @@
 import { get, type Queue, type Queued } from './api';
 
-/** Why the queue waits, if it does: paused by the reader, held while storage is full, or for a word to go on after that. */
-export type Waits = '' | 'paused' | 'held' | 'asks';
+/** Why the queue waits, if it does: paused by the reader, stopped by a full disk, held while storage is full, or for a word to go on after that. */
+export type Waits = '' | 'paused' | 'stopped' | 'held' | 'asks';
 
 /** `short`: what to say when there is no room for every chapter waiting. */
 export type QueueOf = { entries: Record<number, Queued>; waits: Waits; short: string };
 
 /** Why the queue waits, as the end of a line about it. */
-export const WHY: Record<Waits, string> = { '': '', paused: ', paused', held: ', on hold while storage is full', asks: ', waiting for you to go on' };
+export const WHY: Record<Waits, string> = { '': '', paused: ', paused', stopped: ', stopped while the server’s disk is full', held: ', on hold while storage is full', asks: ', waiting for you to go on' };
 
 /** What to say of the chapters waiting when there is not room for all of them: `fits` is about how many there is room for. */
 export function shortOf(waiting: number, fits: number | null | undefined): string {
@@ -27,14 +27,14 @@ export async function queueOf(chapters: Iterable<number>): Promise<QueueOf | nul
   const ids = new Set(chapters);
   return {
     entries: Object.fromEntries(answer.queue.filter((q) => ids.has(q.chapterId)).map((q) => [q.chapterId, q])),
-    waits: answer.held ? 'held' : answer.paused ? 'paused' : answer.asks ? 'asks' : '',
+    waits: answer.held ? 'held' : answer.paused ? 'paused' : answer.stopped ? 'stopped' : answer.asks ? 'asks' : '',
     short: shortOf(toCome(answer.queue), answer.fits),
   };
 }
 
-/** Whether a chapter that was in `before` is gone from `after`: it was saved, or taken out elsewhere. */
-export function left(before: Record<number, Queued>, after: Record<number, Queued>): boolean {
-  return Object.keys(before).some((chapter) => !after[+chapter]);
+/** The chapters that were in `before` and are gone from `after`: saved, or taken out elsewhere. */
+export function left(before: Record<number, Queued>, after: Record<number, Queued>): number[] {
+  return Object.keys(before).map(Number).filter((chapter) => !after[chapter]);
 }
 
 /** Whether one of these can still change by itself, so the queue is worth asking again. */

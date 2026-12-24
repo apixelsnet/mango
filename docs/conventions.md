@@ -24,14 +24,16 @@ What a feature does belongs in its own file under [features](features); this pag
 - One thing or many: "1 title", "2 titles", "Move 1 title".
 
 **Actions**
-- **An action that failed says so, beside what was pressed.** `send()` and `setPref()` throw; every call is caught and its reason shown. A plain `fetch` does not throw on a refusal: check `response.ok`.
-- **What was shown ahead of the answer is put back** when the answer is no: a pin, a switch, a value picked in a list, an item taken off the screen.
+- **An action that failed says so where it is seen.** `send()` and `setPref()` throw: end every call with `.catch(fail)` or a `catch` that calls `fail()` (`undoing.svelte.ts`), which tells the reason at the foot of the screen, however far down the page is. In a form, the reason stands in the form. A plain `fetch` does not throw on a refusal; use `api()`, which also sends files.
+- **What was shown ahead of the answer is put back** when the answer is no: a pin, a switch, a value picked in a list, an item taken off the screen. `setPref()` does so by itself.
 - A failed action does not take away the screen it was on. The error of loading a screen and the error of an action are two variables: a reload that works must not wipe the reason an action was refused, and a refused action must not hide the list.
-- A screen that could not load offers "Try again".
+- A screen that could not load offers "Try again" (`Notice` with `retry`). An answer that did not come is not an empty one: "nothing found" is only said when everyone asked has answered.
 - Settings that did not load are not empty settings. Nothing is saved on top of them.
-- **What cannot be brought back is not done at one tap.** Where it can wait, it is done at once on the screen and offers Undo (`undoing.svelte.ts`). Where it cannot, the button asks once more in its own place. Every place does it the same way.
+- **What cannot be brought back is not done at one tap.** Where it can wait, it is done at once on the screen and offers Undo (`offer()` in `undoing.svelte.ts`). Where it cannot, or where it takes many things at once, the button is a `Sure`, which asks "Really …?" in its own place. There is no third way.
 - What a server answer replaces must not be something the reader is changing: a reload that comes back while an Undo is waiting leaves the screen alone.
 - A copy kept on the device counts as kept once every part of it is there.
+- Work done side by side is waited for to the end before a failure is told or cleaned up after; what still runs would undo both.
+- A question the browser puts to the reader (storage, notifications) may never be answered. Nothing waits for it.
 
 **Reach**
 - What a finger can press is at least 44 pixels each way. Every field and button has a name for a screen reader, and keeps a visible ring when it has the focus, also when the real field is hidden behind a label.

@@ -39,9 +39,36 @@ test('a bucket is set, the secret is kept but not shown, and copying can stop', 
   await expect(card.getByLabel('Secret key')).toHaveValue('');
   await expect(card.getByLabel('Secret key')).toHaveAttribute('placeholder', 'Saved');
 
-  await card.getByRole('button', { name: 'Disable', exact: true }).click();
+  const disable = card.getByLabel('Disable remote backups');
+  await disable.click();
+  await expect(disable).toHaveText('Really disable?');
+  await disable.click();
   await expect(card.getByRole('combobox', { name: 'Backup destination' })).toHaveValue('');
-  await expect(card.getByRole('button', { name: 'Disable', exact: true })).toHaveCount(0);
+  await expect(disable).toHaveCount(0);
+});
+
+test('a kept secret is asked for again when the address or the name changes', async ({ page }) => {
+  await page.goto('/#/settings/sources');
+  const card = page.locator('section', { has: page.getByRole('heading', { name: 'Remote backups' }) });
+  await card.getByRole('combobox', { name: 'Backup destination' }).selectOption('webdav');
+  const [folder, name, password] = [card.getByRole('textbox', { name: 'Folder URL' }), card.getByRole('textbox', { name: 'User name' }), card.getByLabel('Password')];
+  await folder.fill('https://cloud.example.org/dav');
+  await name.fill('me');
+  await password.fill('secret');
+  // Enter saves from any of the rows.
+  await folder.press('Enter');
+  await expect(card.getByRole('status')).toContainText('Last copied');
+  await expect(password).toHaveAttribute('placeholder', 'Saved');
+
+  const sent = async () => (await (await page.request.get(`${MOCK}/__writes`)).json()).filter((w: { path: string }) => w.path === '/api/backups/remote').length;
+  await folder.fill('https://other.example.org/dav');
+  await expect(password).toHaveAttribute('placeholder', 'Enter the password again');
+  await card.getByRole('button', { name: 'Save' }).click();
+  expect(await sent()).toBe(1);
+  await folder.fill('https://cloud.example.org/dav/');
+  await expect(password).toHaveAttribute('placeholder', 'Saved');
+  await card.getByRole('button', { name: 'Save' }).click();
+  await expect.poll(sent).toBe(2);
 });
 
 test('a WebDAV folder that turns the check away says why and keeps nothing', async ({ page }) => {

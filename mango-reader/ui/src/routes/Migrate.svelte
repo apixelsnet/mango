@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fail } from '../lib/undoing.svelte';
   import { get, message, send, type Comparison, type MigrateSide } from '../lib/api';
   import Cover from '../lib/Cover.svelte';
   import Icon from '../lib/Icon.svelte';
@@ -37,7 +38,6 @@
 
   async function move() {
     busy = true;
-    error = null;
     try {
       await send('POST', `/manga/${from}/migrate/${to}`, options);
       // Picked by hand from the screen that moves many: back there, with this one marked moved.
@@ -48,7 +48,7 @@
         go(many.back, true);
       } else go(`/title/${to}`, true);
     } catch (e) {
-      error = message(e);
+      fail(e);
       busy = false;
     }
   }
@@ -89,7 +89,7 @@
     <a class="btn" href="#/title/{from}"><Icon name="back" size={16} stroke={3} />Back to the title</a>
   </div>
 
-  <Notice {loading} {error} retry={seen ? move : load} />
+  <Notice {loading} {error} retry={load} />
 
   {#if seen}
     <div class="pair">

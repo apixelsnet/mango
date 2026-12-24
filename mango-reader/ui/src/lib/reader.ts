@@ -4,9 +4,9 @@
 // about the screen (BY_DEVICE) are kept again in each layer for each kind of device,
 // and there the device's own answer wins.
 
-import { send } from './api';
 import { DEVICES, thisDevice, type Device } from './display.svelte';
-import { pref, prefs } from './prefs.svelte';
+import { loadPrefs, pref, prefs, setPrefs, unread } from './prefs.svelte';
+import { fail } from './undoing.svelte';
 
 export type Kind = 'manga' | 'manhwa' | 'manhua' | 'comic';
 export type Mode = 'rtl' | 'ltr' | 'vertical' | 'webtoon' | 'sideways';
@@ -360,6 +360,10 @@ let sending: ReturnType<typeof setTimeout> | undefined;
  * No patch puts the kind back to how Mango ships it, on every device.
  */
 export function setProfile(kind: Kind, patch: Partial<Prefs> | null, device: Device = thisDevice()) {
+  if (!prefs.ready) {
+    loadPrefs();
+    return fail(unread());
+  }
   const all: Profiles = { ...pref<Profiles>('reader.profiles', {}) };
   const devices: Devices = { ...pref<Devices>('reader.devices', {}) };
   if (patch) {
@@ -381,7 +385,7 @@ export function setProfile(kind: Kind, patch: Partial<Prefs> | null, device: Dev
   Object.assign(unsent, values);
   clearTimeout(sending);
   sending = setTimeout(() => {
-    send('PUT', '/settings', unsent).catch(() => {});
+    setPrefs(unsent).catch(fail);
     unsent = {};
   }, 300);
 }

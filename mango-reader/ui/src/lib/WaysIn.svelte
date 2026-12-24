@@ -9,6 +9,7 @@
   import Notice from './Notice.svelte';
   import { addPasskey, noPasskeys, passkeyTrouble } from './passkey';
   import { leaveForProvider, session, whyBack } from './session.svelte';
+  import Sure from './Sure.svelte';
   import { ago } from './util';
   import What from './What.svelte';
 
@@ -91,7 +92,7 @@
             <span>For {passkey.host} · added {ago(passkey.createdAt)} · {passkey.usedAt ? `last used ${ago(passkey.usedAt)}` : 'never used'}</span>
           </span>
           <span class="tools">
-            <button class="btn" disabled={busy} aria-label="Remove {passkey.name}" onclick={() => withPasskeys(() => send('DELETE', `/auth/passkeys/${passkey.id}`))}>Remove</button>
+            <Sure ask="Really remove?" label="Remove {passkey.name}" disabled={busy} onsure={() => withPasskeys(() => send('DELETE', `/auth/passkeys/${passkey.id}`))}>Remove</Sure>
           </span>
         </li>
       {/each}

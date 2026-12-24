@@ -167,6 +167,7 @@ pub struct ChapterView {
 pub struct Member {
     pub id: i64,
     pub title: String,
+    pub source_id: String,
     pub source_name: Option<String>,
     pub source_lang: Option<String>,
 }
@@ -1172,10 +1173,12 @@ pub(crate) fn read_title(conn: &Connection, id: i64) -> Result<TitleView> {
         ids
     };
     title.members = {
-        let mut stmt = conn.prepare_cached("SELECT m.title, s.name, s.lang FROM manga m LEFT JOIN sources s ON s.id = m.source_id WHERE m.id = ?1")?;
+        let mut stmt = conn.prepare_cached("SELECT m.title, m.source_id, s.name, s.lang FROM manga m LEFT JOIN sources s ON s.id = m.source_id WHERE m.id = ?1")?;
         let mut found = Vec::new();
         for member in members(conn, id)? {
-            found.push(stmt.query_row([member], |r| Ok(Member { id: member, title: r.get(0)?, source_name: r.get(1)?, source_lang: r.get(2)? }))?);
+            found.push(stmt.query_row([member], |r| {
+                Ok(Member { id: member, title: r.get(0)?, source_id: r.get::<_, i64>(1)?.to_string(), source_name: r.get(2)?, source_lang: r.get(3)? })
+            })?);
         }
         found
     };

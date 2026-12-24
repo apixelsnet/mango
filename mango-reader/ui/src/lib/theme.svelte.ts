@@ -152,9 +152,21 @@ export function adoptServerTheme() {
   apply();
 }
 
+/** Shows a theme at once and saves it. One Mango does not take goes back to the one before. */
 export async function saveTheme(next: Theme) {
-  theme.value = sound(next);
-  remember();
-  apply();
-  await setPref('theme', theme.value);
+  const before = theme.value;
+  const mine = sound(next);
+  const show = (which: Theme) => {
+    theme.value = which;
+    remember();
+    apply();
+  };
+  show(mine);
+  const shown = theme.value;
+  try {
+    await setPref('theme', mine);
+  } catch (e) {
+    if (theme.value === shown) prefs.values.theme === undefined ? show(before) : adoptServerTheme();
+    throw e;
+  }
 }

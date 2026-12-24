@@ -10,7 +10,8 @@ export class ApiError extends Error {
   }
 }
 
-type Options = { method?: string; json?: unknown; signal?: AbortSignal };
+/** `file` goes up as it is, not as JSON. */
+type Options = { method?: string; json?: unknown; file?: Blob; signal?: AbortSignal };
 
 /**
  * Told when Mango answers that nobody is signed in, and when what stands in front of a hosted
@@ -40,10 +41,11 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
     response = await fetch('api' + path, {
       method: options.method ?? 'GET',
       signal,
-      headers: options.json === undefined ? undefined : { 'Content-Type': 'application/json' },
-      body: options.json === undefined ? undefined : JSON.stringify(options.json),
+      headers: options.file ? { 'Content-Type': options.file.type || 'application/octet-stream' } : options.json === undefined ? undefined : { 'Content-Type': 'application/json' },
+      body: options.file ?? (options.json === undefined ? undefined : JSON.stringify(options.json)),
       // A change sent while the page is going away, such as one held back for Undo, still arrives.
-      keepalive: options.method !== undefined && options.method !== 'GET' && document.visibilityState === 'hidden',
+      // A file does not go this way: a browser takes 64 KB at most.
+      keepalive: !reading && !options.file && document.visibilityState === 'hidden',
     });
   } catch {
     if (limit?.aborted && !options.signal?.aborted) throw new ApiError(0, 'timeout', 'Mango took too long to answer. Try again.');
@@ -122,7 +124,7 @@ export type Chapter = {
 };
 
 /** One of the titles a title is read from: itself, or one merged into it. */
-export type Member = { id: number; title: string; sourceName: string | null; sourceLang: string | null };
+export type Member = { id: number; title: string; sourceId: string; sourceName: string | null; sourceLang: string | null };
 
 /** A page kept with a note. `page` counts from 0. */
 export type PageMark = { chapterId: number; chapterName: string; page: number; note: string; createdAt: number };
@@ -306,11 +308,12 @@ export type Queued = {
 };
 
 /**
+ * `stopped`: why nothing is fetched while the server's disk is nearly full; it goes on by itself.
  * `held`: the queue waits for room, since the reader's storage is full or too full for the next
  * chapter. `asks`: there is room again, and it waits to be told to go on. `fits`: about how many
  * of the chapters waiting there is room for, when not for all of them.
  */
-export type Queue = { paused: boolean; held?: boolean; asks?: boolean; fits?: number | null; queue: Queued[] };
+export type Queue = { paused: boolean; stopped?: string | null; held?: boolean; asks?: boolean; fits?: number | null; queue: Queued[] };
 
 export type ReaderInfo = {
   chapter: Chapter;

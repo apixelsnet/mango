@@ -1,6 +1,6 @@
 <script lang="ts">
   import { session } from '../lib/session.svelte';
-  import { get, message, send, type Card, type Listing, type Source } from '../lib/api';
+  import { get, message, send, type Card, type Listing, type Source, type Title } from '../lib/api';
   import { onDestroy } from 'svelte';
   import Icon from '../lib/Icon.svelte';
   import { keep, recall } from '../lib/keep';
@@ -8,6 +8,7 @@
   import { browseLangs } from '../lib/prefs.svelte';
   import { go, route } from '../lib/router.svelte';
   import TitleCard from '../lib/TitleCard.svelte';
+  import { fail } from '../lib/undoing.svelte';
   import { langName } from '../lib/util';
 
   // Each source is asked on its own, a few at a time. One that is slow or broken
@@ -50,19 +51,24 @@
     return `/search?q=${encodeURIComponent(text)}${from ? `&for=${from}` : ''}${merge ? `&merge=${merge}` : ''}${all ? '&in=all' : ''}`;
   }
 
+  // Left out of what is found: the title being moved or added to, and, when adding, what it is read from already.
+  let members: Promise<number[]> | null = null;
+  const readFrom = () => (members ??= merge ? get<Title>(`/manga/${merge}`).then((title) => title.members.map((member) => member.id), () => []) : Promise.resolve([]));
+
   // Leaving the page stops the searches still out: what they find would go nowhere,
   // and the sources not asked yet are asked on coming back.
   const leaving = new AbortController();
 
   async function ask(row: Row) {
-    const skip = away;
     row.state = 'searching';
     const stop = new AbortController();
     const timer = setTimeout(() => stop.abort(), PATIENCE_MS);
     const left = () => stop.abort();
     leaving.signal.addEventListener('abort', left);
     try {
-      row.items = (await get<Listing>(`/sources/${row.source.id}/search?q=${encodeURIComponent(q)}`, stop.signal)).items.filter((card) => card.id !== skip);
+      const found = (await get<Listing>(`/sources/${row.source.id}/search?q=${encodeURIComponent(q)}`, stop.signal)).items;
+      const skip = [away, ...(await readFrom())];
+      row.items = found.filter((card) => !skip.includes(card.id));
       row.state = 'done';
     } catch (e) {
       if (leaving.signal.aborted) return;
@@ -112,12 +118,11 @@
   async function addSource(card: Card) {
     if (!merge || merging) return;
     merging = true;
-    error = null;
     try {
       await send('POST', `/manga/${merge}/merge/${card.id}`);
       go(`/title/${merge}`, true);
     } catch (e) {
-      error = message(e);
+      fail(e);
     }
     merging = false;
   }
@@ -128,7 +133,7 @@
       await send('PUT', `/manga/${card.id}/library`, { inLibrary: card.inLibrary });
     } catch (e) {
       card.inLibrary = !card.inLibrary;
-      error = message(e);
+      fail(e);
     }
   }
 

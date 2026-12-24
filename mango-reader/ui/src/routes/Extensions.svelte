@@ -3,6 +3,8 @@
   import Icon from '../lib/Icon.svelte';
   import Notice from '../lib/Notice.svelte';
   import { route } from '../lib/router.svelte';
+  import Sure from '../lib/Sure.svelte';
+  import { fail } from '../lib/undoing.svelte';
   import { ago, langName, whenVisible } from '../lib/util';
 
   const PAGE = 60;
@@ -13,6 +15,8 @@
   let total = $state(0);
   let loading = $state(true);
   let error = $state<string | null>(null);
+  // How the last "Update all" ended, when some could not be updated.
+  let unfinished = $state<string | null>(null);
   let url = $state('');
   // Updates leads here with the name of a source whose extension is missing.
   let text = $state(route.query.get('q') ?? '');
@@ -20,32 +24,17 @@
   let nsfw = $state(false);
   // What is being worked on, by a key such as "install:pkg", so its button can say so.
   let busy = $state<Record<string, boolean>>({});
-  // A destructive button asks once more before it acts.
-  let sure = $state('');
-  let asked = 0;
 
   const updates = $derived(installed.filter((e) => e.updateAvailable).length);
 
   async function attempt(key: string, work: () => Promise<unknown>) {
     busy[key] = true;
-    error = null;
     try {
       await work();
     } catch (e) {
-      error = message(e);
+      fail(e);
     }
     busy[key] = false;
-  }
-
-  function confirmed(key: string): boolean {
-    if (sure === key) {
-      sure = '';
-      return true;
-    }
-    sure = key;
-    const mine = ++asked;
-    setTimeout(() => mine === asked && (sure = ''), 4000);
-    return false;
   }
 
   // The search the list shows, and a count of searches started. An answer to an older search,
@@ -73,7 +62,17 @@
     await loadCatalog(true);
   }
 
-  attempt('load', loadAll).then(() => (loading = false));
+  async function load() {
+    loading = true;
+    error = null;
+    try {
+      await loadAll();
+    } catch (e) {
+      error = message(e);
+    }
+    loading = false;
+  }
+  load();
 
   let typing: ReturnType<typeof setTimeout>;
   function filter() {
@@ -91,10 +90,10 @@
   }
 
   const refreshStore = (store: Store) => attempt(`refresh:${store.id}`, async () => { await send('POST', `/stores/${store.id}/refresh`); await loadAll(); });
-  const acceptKey = (store: Store) => confirmed(`key:${store.id}`) && attempt(`key:${store.id}`, async () => { await send('POST', `/stores/${store.id}/accept-key`); await loadAll(); });
-  const removeStore = (store: Store) => confirmed(`store:${store.id}`) && attempt(`store:${store.id}`, async () => { await send('DELETE', `/stores/${store.id}`); await loadAll(); });
+  const acceptKey = (store: Store) => attempt(`key:${store.id}`, async () => { await send('POST', `/stores/${store.id}/accept-key`); await loadAll(); });
+  const removeStore = (store: Store) => attempt(`store:${store.id}`, async () => { await send('DELETE', `/stores/${store.id}`); await loadAll(); });
   const install = (pkg: string, store?: number | null) => attempt(`install:${pkg}`, async () => { await send('POST', `/extensions/${pkg}/install${store ? `?store=${store}` : ''}`); await loadAll(); });
-  const remove = (pkg: string) => confirmed(`remove:${pkg}`) && attempt(`remove:${pkg}`, async () => { await send('DELETE', `/extensions/${pkg}`); await loadAll(); });
+  const remove = (pkg: string) => attempt(`remove:${pkg}`, async () => { await send('DELETE', `/extensions/${pkg}`); await loadAll(); });
 
   // Updating: the extensions still waiting their turn in "Update all", how far it got, the
   // version each one updated to, and why one could not be updated.
@@ -129,7 +128,7 @@
   async function updateAll() {
     const due = installed.filter((e) => e.updateAvailable);
     if (!due.length || progress) return;
-    error = null;
+    unfinished = null;
     failed = {};
     queued = due.map((e) => e.pkg);
     let done = 0;
@@ -142,7 +141,7 @@
     progress = null;
     await attempt('reload', loadAll);
     const failures = due.filter((e) => failed[e.pkg]).length;
-    if (failures) error = `${failures} of ${due.length} ${due.length === 1 ? 'extension' : 'extensions'} could not be updated. The reason is beside each one.`;
+    if (failures) unfinished = `${failures} of ${due.length} ${due.length === 1 ? 'extension' : 'extensions'} could not be updated. The reason is beside each one.`;
   }
 
   function langs(list: string[]): string {
@@ -157,9 +156,9 @@
     <strong>{installed.length} installed · {stores.length} {stores.length === 1 ? 'repository' : 'repositories'}</strong>
   </div>
 
-  <Notice {loading} {error} />
+  <Notice {loading} {error} retry={load} />
 
-  {#if !loading}
+  {#if !loading && !error}
     <section>
       <div class="section-head"><h2 class="display caps">Repositories</h2></div>
       <ul class="rows">
@@ -180,9 +179,9 @@
               >
                 {#if busy[`refresh:${store.id}`]}<span class="spinner" aria-hidden="true"></span>{:else}<Icon name="refresh" />{/if}
               </button>
-              <button class="btn" disabled={busy[`store:${store.id}`]} onclick={() => removeStore(store)}>
-                <Icon name="trash" size={18} />{sure === `store:${store.id}` ? 'Really remove?' : 'Remove'}
-              </button>
+              <Sure ask="Really remove?" label="Remove {store.name}" disabled={busy[`store:${store.id}`]} onsure={() => removeStore(store)}>
+                <Icon name="trash" size={18} />Remove
+              </Sure>
             </span>
             {#if store.keyChanged}
               <div class="panel warning" role="alert">
@@ -193,9 +192,7 @@
                 </span>
                 <code>pinned {store.signingKey}</code>
                 <code>offered {store.offeredKey}</code>
-                <button class="btn" disabled={busy[`key:${store.id}`]} onclick={() => acceptKey(store)}>
-                  {sure === `key:${store.id}` ? 'Really trust the new key?' : 'Accept the new key'}
-                </button>
+                <Sure ask="Really trust the new key?" disabled={busy[`key:${store.id}`]} onsure={() => acceptKey(store)}>Accept the new key</Sure>
               </div>
             {/if}
           </li>
@@ -225,6 +222,7 @@
             </button>
           {/if}
         </div>
+        <Notice error={unfinished} />
         {#if progress}
           <div class="working" role="status">
             <span class="bar" style:transform="scaleX({progress.done / progress.total})"></span>
@@ -250,9 +248,9 @@
                 {:else if ext.updateAvailable}
                   <button class="btn spot" disabled={!!progress} onclick={() => update(ext)}>Update to {ext.availableVersion}</button>
                 {/if}
-                <button class="btn" disabled={busy[`remove:${ext.pkg}`]} onclick={() => remove(ext.pkg)}>
-                  {sure === `remove:${ext.pkg}` ? 'Really remove?' : 'Remove'}
-                </button>
+                <Sure ask="Really remove?" label="Remove {ext.name}" disabled={busy[`remove:${ext.pkg}`]} onsure={() => remove(ext.pkg)}>
+                  <Icon name="trash" size={18} />Remove
+                </Sure>
               </span>
               {#if failed[ext.pkg]}<p class="failed">Could not update: {failed[ext.pkg]}</p>{/if}
             </li>

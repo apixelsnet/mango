@@ -55,3 +55,11 @@ Not verified: a real phone and a real e-ink device.
 Keeping chapters on the device fetches three pages at a time, where it fetched one. The first keep asks the browser to keep the site's storage for good (`navigator.storage.persist`), so a browser short of room does not clear kept chapters, and the title page says how much room Mango takes on the device and whether the browser may still clear it.
 
 **Fetch pages again** (a chapter's menu): Mango forgets the chapter's pages and their list, fetches them from the source, and the page asks for each one past what the browser keeps; a copy kept on the device takes the new one. For a source that fixed a page. A downloaded or local chapter is its file, and is refused.
+
+## Kept chapters are whole (2026-12-24)
+
+- A chapter counts as kept once every page of it is there. One that broke off half way used to count, and stopped in the middle when read with no connection. What was fetched of it is let go of, and the title's page says how many could not be kept.
+- Firefox asks the reader whether the site may store data for good. Keeping no longer waits for the answer: whoever did not see the question got no further than "Keeping…".
+- The kept copy is also used when what stands in front of Mango answers that Mango is down (502 to 504), as a tunnel or a proxy does, not only when nothing answers.
+
+Checked by `e2e/refused.spec.ts`.

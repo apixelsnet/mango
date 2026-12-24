@@ -7,6 +7,7 @@
   import Notice from '../lib/Notice.svelte';
   import { dayOf, wrong } from '../lib/problems';
   import { left, moving, queueOf, waiting, WHY, type Waits } from '../lib/queue';
+  import { fail } from '../lib/undoing.svelte';
   import { ago, dayKey, dayLabel, every } from '../lib/util';
 
   // What was here last time shows at once; the list is then asked for again.
@@ -77,7 +78,7 @@
     queued = found.entries;
     waits = found.waits;
     short = found.short;
-    if (gone) await load();
+    if (gone.length) await load();
   }
 
   async function download(items: UpdateItem[]) {
@@ -88,18 +89,23 @@
       const answer = await send<{ queued: number }>('POST', '/downloads', { chapters: list.map((i) => i.chapterId) });
       note = answer.queued ? '' : 'Already saved or queued.';
     } catch (e) {
-      error = message(e);
+      for (const item of list) delete queued[item.chapterId];
+      fail(e);
     }
     await loadQueue();
   }
 
   async function cancelDownload(item: UpdateItem) {
+    const was = queued[item.chapterId];
     delete queued[item.chapterId];
-    await send('DELETE', `/downloads/${item.chapterId}`).catch((e) => (error = message(e)));
+    await send('DELETE', `/downloads/${item.chapterId}`).catch((e) => {
+      queued[item.chapterId] = was;
+      fail(e);
+    });
   }
 
   async function retryDownload(item: UpdateItem) {
-    await send('POST', `/downloads/${item.chapterId}/retry`).catch((e) => (error = message(e)));
+    await send('POST', `/downloads/${item.chapterId}/retry`).catch(fail);
     await loadQueue();
   }
 
@@ -108,7 +114,7 @@
       const status = await send<Updates['status']>('DELETE', '/updates/run');
       if (data) data.status = status;
     } catch (e) {
-      error = message(e);
+      fail(e);
     }
   }
 
@@ -119,7 +125,7 @@
       const status = await send<Updates['status']>('POST', `/updates/run?failed=${problem.sourceId}`);
       if (data) data.status = status;
     } catch (e) {
-      error = message(e);
+      fail(e);
     }
   }
 
@@ -136,7 +142,7 @@
       const status = await send<Updates['status']>('POST', '/updates/run');
       if (data) data.status = status;
     } catch (e) {
-      error = message(e);
+      fail(e);
     }
   }
 </script>

@@ -1,9 +1,10 @@
 <script lang="ts">
   import { session } from '../lib/session.svelte';
-  import { ApiError, get, message, send } from '../lib/api';
+  import { api, ApiError, get, message, send } from '../lib/api';
   import { every } from '../lib/util';
   import Icon from '../lib/Icon.svelte';
   import Notice from '../lib/Notice.svelte';
+  import { fail } from '../lib/undoing.svelte';
 
   type Source = { id: string; name: string; titles: number; installed: boolean; pkg: string | null; storeId: number | null; extension: string | null };
   type Preview = { titles: number; inLibrary: number; chapters: number; readChapters: number; tracked: number; categories: string[]; sources: Source[]; unreadable: number; settings?: number };
@@ -37,12 +38,14 @@
   const MAX_BYTES = 128 << 20;
 
   /** The file goes up as it is, not as JSON. With `held`, nothing goes: Mango kept it from the preview. */
-  async function upload<T>(path: string, held = false): Promise<T> {
-    const response = await fetch('api' + path, { method: 'POST', body: held ? null : file });
-    const answer = await response.json().catch(() => null);
-    if (!response.ok) throw new ApiError(response.status, answer?.error?.code ?? 'error', answer?.error?.message ?? `Mango answered ${response.status}`);
-    return answer as T;
-  }
+  const upload = <T>(path: string, held = false) => api<T>(path, { method: 'POST', file: held ? undefined : (file ?? undefined) });
+
+  // An import goes on by itself: opened again while one runs, the screen follows that one.
+  get<Status>('/import')
+    .then((now) => {
+      if (now.running && !status) status = now;
+    })
+    .catch(() => {});
 
   async function choose(event: Event) {
     file = (event.currentTarget as HTMLInputElement).files?.[0] ?? null;
@@ -63,8 +66,11 @@
     busy = false;
   }
 
+  let starting = $state(false);
+
   async function start() {
     error = null;
+    starting = true;
     try {
       // Mango holds the file it previewed; it is sent again only when that copy is gone.
       status = await upload<Status>('/import', true).catch((e) => {
@@ -74,6 +80,7 @@
     } catch (e) {
       error = message(e);
     }
+    starting = false;
   }
 
   // While the import runs, the screen follows it.
@@ -86,12 +93,11 @@
   async function install(source: Source) {
     if (!source.pkg) return;
     installing[source.id] = true;
-    error = null;
     try {
       await send('POST', `/extensions/${source.pkg}/install${source.storeId ? `?store=${source.storeId}` : ''}`);
       for (const other of sources) if (other.pkg === source.pkg) other.installed = true;
     } catch (e) {
-      error = message(e);
+      fail(e);
     }
     installing[source.id] = false;
   }
@@ -109,9 +115,9 @@
     stays read.
   </p>
 
-  <label class="btn big pick">
+  <label class="btn big pick" class:off={busy || starting || status?.running}>
     <Icon name="plus" size={18} stroke={3} />{file ? file.name : 'Choose a backup file'}
-    <input class="sr" type="file" accept=".tachibk,.gz,application/gzip,application/octet-stream" onchange={choose} />
+    <input class="sr" type="file" disabled={busy || starting || status?.running} accept=".tachibk,.gz,application/gzip,application/octet-stream" onchange={choose} />
   </label>
 
   <Notice loading={busy} {error} />
@@ -127,7 +133,7 @@
         {#if preview.settings}<li><strong>{preview.settings}</strong> Mango {preview.settings === 1 ? 'setting' : 'settings'}; only those you have not set are taken</li>{/if}
         {#if preview.unreadable}<li><strong>{preview.unreadable}</strong> entries that cannot be read and will be skipped</li>{/if}
       </ul>
-      <button class="btn big spot" onclick={start}>Import<Icon name="arrow" size={18} stroke={3} /></button>
+      <button class="btn big spot" disabled={starting} onclick={start}>{starting ? 'Starting…' : 'Import'}<Icon name="arrow" size={18} stroke={3} /></button>
     </section>
   {/if}
 
