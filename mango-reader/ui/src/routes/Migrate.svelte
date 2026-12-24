@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Switch from '../lib/Switch.svelte';
   import { fail } from '../lib/undoing.svelte';
   import { get, message, send, type Comparison, type MigrateSide } from '../lib/api';
   import Cover from '../lib/Cover.svelte';
@@ -77,16 +78,16 @@
 {#snippet choice(key: Choice, label: string, about: string)}
   <li>
     <span class="main"><strong>{label}</strong><span>{about}</span></span>
-    <button class="btn" aria-pressed={options[key]} aria-label={label} onclick={() => (options[key] = !options[key])}>
-      {#if options[key]}<Icon name="check" size={18} stroke={3} />{/if}{options[key] ? 'Yes' : 'No'}
-    </button>
+    <Switch on={options[key]} {label} onflip={(on) => (options[key] = on)} />
   </li>
 {/snippet}
 
 <div class="page">
   <div class="page-head">
-    <h1 class="display caps">Move</h1>
-    <a class="btn" href="#/title/{from}"><Icon name="back" size={16} stroke={3} />Back to the title</a>
+    <div class="titled">
+      <a class="crumb" href="#/title/{from}"><Icon name="back" size={16} stroke={3} />The title</a>
+      <h1 class="display caps">Move</h1>
+    </div>
   </div>
 
   <Notice {loading} {error} retry={load} />
@@ -163,16 +164,5 @@
     flex-direction: column;
     gap: 16px;
     max-width: 760px;
-  }
-
-  ul {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-
-  .rows .btn {
-    flex: none;
-    min-width: 84px;
   }
 </style>

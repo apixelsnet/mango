@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../lib/Icon.svelte';
   import { get, message, type Count, type Stats } from '../lib/api';
   import Notice from '../lib/Notice.svelte';
 
@@ -9,7 +10,7 @@
   async function load() {
     error = null;
     try {
-      // Days and months as this device's clock has them, not UTC's.
+      // Days and months as this device’s clock has them, not UTC's.
       data = await get<Stats>(`/stats?tz=${-new Date().getTimezoneOffset()}`);
     } catch (e) {
       error = message(e);
@@ -46,8 +47,11 @@
 
 <div class="page">
   <div class="page-head">
-    <h1 class="display caps">Stats</h1>
-    <span class="muted">What your reading adds up to. Days follow this device's clock.</span>
+    <div class="titled">
+      <a class="crumb" href="#/"><Icon name="back" size={16} stroke={3} />Library</a>
+      <h1 class="display caps">Stats</h1>
+    </div>
+    <span class="muted">What your reading adds up to. Days follow this device’s clock.</span>
   </div>
 
   <Notice {loading} {error} retry={load} />
@@ -55,12 +59,12 @@
   {#if data}
     <div class="tiles">
       {#each [['Titles', data.titles], ['Begun', data.started], ['Read to the end', data.finished], ['Chapters read', data.read], ['Days with reading', data.days], ['Days in a row', data.streak], ['Chapters saved', data.downloaded], ['Bookmarks', data.bookmarks], ['Saved pages', data.pageMarks]] as [label, value] (label)}
-        <div class="panel tile"><span class="display">{value}</span><span>{label}</span></div>
+        <div class="panel tile"><span class="display">{value.toLocaleString()}</span><span>{label}</span></div>
       {/each}
     </div>
 
     <section class="panel block">
-      <h2 class="display">CHAPTERS READ, MONTH BY MONTH</h2>
+      <h2 class="display caps">Chapters read, month by month</h2>
       <div class="months">
         {#each data.months as month (month.name)}
           <div class="month" title="{month.count} in {month.name}">
@@ -113,10 +117,6 @@
     padding: 18px;
   }
 
-  .block h2 {
-    font-size: 18px;
-  }
-
   .months {
     display: grid;
     grid-template-columns: repeat(12, minmax(0, 1fr));
@@ -160,9 +160,6 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
   }
 
   li {

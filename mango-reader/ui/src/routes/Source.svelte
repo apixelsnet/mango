@@ -144,7 +144,7 @@
 
 <div class="page">
   <div class="page-head">
-    <div>
+    <div class="titled named">
       <a class="crumb" href="#/browse"><Icon name="back" size={16} stroke={3} />Browse</a>
       <h1 class="display">{source?.name ?? 'Source'}</h1>
       {#if source}<span class="tag">{langName(source.lang)}</span>{/if}
@@ -195,7 +195,7 @@
             <input type="text" bind:value={newName} placeholder="Name, e.g. Finished romance" maxlength="40" autofocus />
           </label>
           <button class="btn ink" disabled={!newName.trim()}>Save</button>
-          <button type="button" class="btn icon" aria-label="Don't save" onclick={() => (naming = false)}><Icon name="close" /></button>
+          <button type="button" class="btn icon" aria-label="Don’t save" onclick={() => (naming = false)}><Icon name="close" /></button>
         </form>
       {:else if tab === 'search' && !shownAs}
         <button class="btn" onclick={() => ((newName = query), (naming = true))}><Icon name="bookmark" size={18} />Save this search</button>
@@ -221,46 +221,7 @@
 </div>
 
 <style>
-  .page-head > div {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 8px;
-  }
-
-  .page-head h1 {
-    font-size: clamp(30px, 6vw, 52px);
-    overflow-wrap: anywhere;
-  }
-
-  .crumb {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    min-height: 32px;
-    font-size: 13px;
-    font-weight: 900;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-  }
-
   form[role='search'] {
     flex: 0 1 340px;
-  }
-
-  .chip {
-    display: inline-flex;
-    gap: 4px;
-  }
-
-  .naming {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-
-  .more {
-    display: flex;
-    justify-content: center;
   }
 </style>

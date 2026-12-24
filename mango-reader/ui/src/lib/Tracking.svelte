@@ -99,7 +99,7 @@
 
 {#if shown.length}
   <section class="tracking" aria-label="Tracking">
-    <h2 class="display caps">Tracking</h2>
+    <div class="section-head part"><h2 class="display caps">Tracking</h2></div>
     <Notice {error} />
     <ul class="rows">
       {#each shown as t (t.id)}
@@ -211,26 +211,6 @@
     gap: 12px;
   }
 
-  h2 {
-    padding-bottom: 10px;
-    border-bottom: 3px solid var(--ink);
-    font-size: 20px;
-  }
-
-  ul {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-
-  li {
-    flex-wrap: wrap;
-  }
-
-  .main {
-    flex-basis: 140px;
-  }
-
   .main a {
     font-size: 12.5px;
     text-decoration: underline;
@@ -285,7 +265,6 @@
   .bar .field {
     flex: 1;
     min-width: 0;
-    box-shadow: none;
   }
 
   .find ul {

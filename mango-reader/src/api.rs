@@ -511,7 +511,7 @@ async fn put_proxy(State(server): State<Spaces>, Me(app): Me, Json(mut proxy): J
     let before = app.host.proxy();
     if proxy.password.is_empty() && !before.password.is_empty() && !proxy.username.trim().is_empty() {
         if proxy.url.trim().trim_end_matches('/') != before.url || proxy.username.trim() != before.username {
-            return Err(AppError::bad_request("The proxy's address or name changed. Enter the password again: the saved one is not sent elsewhere."));
+            return Err(AppError::bad_request("The proxy’s address or name changed. Enter the password again: the saved one is not sent elsewhere."));
         }
         proxy.password = before.password;
     }
@@ -595,8 +595,10 @@ async fn catalog(Me(app): Me, Query(params): Query<CatalogParams>) -> Result<Jso
         limit: params.limit.unwrap_or(60),
         offset: params.offset.unwrap_or(0),
     };
+    // With the first page only: what there is to filter by does not change with the next ones.
+    let languages = if query.offset == 0 { Some(app.stores.languages().await?) } else { None };
     let (items, total) = app.stores.catalog(query).await?;
-    Ok(Json(json!({ "items": items, "total": total })))
+    Ok(Json(json!({ "items": items, "total": total, "languages": languages })))
 }
 
 async fn catalog_item(Me(app): Me, Path((store, pkg)): Path<(i64, String)>) -> Result<Json<CatalogItem>> {

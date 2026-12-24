@@ -96,7 +96,7 @@ impl Push {
     /// Keeps a device's subscription, in place of the one it had at that address.
     pub async fn add(&self, subscription: Subscription, origin: Option<String>) -> Result<()> {
         let endpoint = checked(&subscription.endpoint)?;
-        let bad = || AppError::bad_request("This browser's subscription is not one Mango can use");
+        let bad = || AppError::bad_request("This browser’s subscription is not one Mango can use");
         let p256dh = decode(&subscription.keys.p256dh).filter(|key| PublicKey::from_sec1_bytes(key).is_ok()).ok_or_else(bad)?;
         let auth = decode(&subscription.keys.auth).filter(|auth| auth.len() == 16).ok_or_else(bad)?;
         let origin = origin.filter(|origin| origin.starts_with("https://") && origin.len() < 300);
@@ -233,7 +233,7 @@ fn vapid(key: &SecretKey, audience: &str, contact: &str, at: i64) -> String {
 /// the salt, the record size, the key it was sealed with, then the sealed text.
 fn encrypt(device_key: &[u8], auth: &[u8], payload: &[u8], own: SecretKey, salt: [u8; 16]) -> Result<Vec<u8>> {
     let broken = |_| AppError::internal("could not encrypt a push message");
-    let device = PublicKey::from_sec1_bytes(device_key).map_err(|_| AppError::bad_request("a device's push key is broken"))?;
+    let device = PublicKey::from_sec1_bytes(device_key).map_err(|_| AppError::bad_request("a device’s push key is broken"))?;
     let shared = p256::ecdh::diffie_hellman(own.to_nonzero_scalar(), device.as_affine());
     let own_public = public(&own);
     let info = [b"WebPush: info\0".as_slice(), device_key, &own_public].concat();

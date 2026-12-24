@@ -213,7 +213,7 @@
       {#each folders as folder (folder.name)}
         {#if folder.sources.length}
           <section>
-            <div class="section-head"><h2 class="display">{folder.name.toUpperCase()}</h2></div>
+            <div class="section-head"><h2 class="display">{folder.name}</h2></div>
             <ul class="rows">
               {#each folder.sources as source (source.id)}{@render row(source)}{/each}
             </ul>
@@ -251,11 +251,5 @@
 
   .filing .field {
     flex: 1;
-  }
-
-  ul {
-    margin: 0;
-    padding: 0;
-    list-style: none;
   }
 </style>

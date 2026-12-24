@@ -106,7 +106,7 @@ impl Spaces {
     /// already was someone else's, and is not taken over.
     pub fn create(&self, id: i64) -> Result<()> {
         if id != OWNER && self.dir(id).exists() {
-            return Err(AppError::internal("there is a library under this account's number already"));
+            return Err(AppError::internal("there is a library under this account’s number already"));
         }
         self.open(id)
     }
@@ -175,7 +175,7 @@ impl Spaces {
     /// The library of the account a request comes from.
     pub fn of(&self, who: Who) -> Result<AppState> {
         let open = self.open.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let space = open.get(&who.id).ok_or_else(|| AppError::internal("This account's library could not be opened. Mango's log says why."))?;
+        let space = open.get(&who.id).ok_or_else(|| AppError::internal("This account’s library could not be opened. Mango’s log says why."))?;
         Ok(AppState { me: who, ..space.app.clone() })
     }
 

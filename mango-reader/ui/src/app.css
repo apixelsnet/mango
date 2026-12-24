@@ -28,6 +28,8 @@
   --cover-most: 42%;
   /* The room the menu takes along the bottom, when it is there. */
   --tabs: 0px;
+  /* Where what floats over the page stops, clear of what is held to its bottom. */
+  --foot: calc(16px + env(safe-area-inset-bottom, 0px));
   /* A device's own edges: a notch, a home bar. The app's frame is scaled by the size, so these are scaled back. */
   --safe-top: calc(env(safe-area-inset-top, 0px) / var(--zoom));
   --safe-right: calc(env(safe-area-inset-right, 0px) / var(--zoom));
@@ -72,6 +74,12 @@
 
 :root[data-dots='off'] {
   --dots: none;
+}
+
+/* Over the menu along the bottom, or the bar with a title's buttons. Both grow with the size picked. */
+:root[data-nav='tabs'],
+:root:has(.dock) {
+  --foot: calc(68px * var(--zoom) + 16px + env(safe-area-inset-bottom, 0px));
 }
 
 * {
@@ -155,6 +163,13 @@ p {
   margin: 0;
 }
 
+/* A list with a class is laid out as rows, tiles or tags. One without is text, and keeps its bullets. */
+:where(ul[class]) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 :focus-visible {
   outline: 3px solid var(--ink);
   outline-offset: 3px;
@@ -173,6 +188,18 @@ p {
 
 .muted {
   color: var(--muted);
+}
+
+/* A link in a sentence, or a button that reads as one. */
+.link {
+  text-decoration: underline;
+}
+
+button.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-weight: inherit;
 }
 
 .sr {
@@ -301,6 +328,22 @@ h1[tabindex='-1']:focus {
   opacity: 0.6;
 }
 
+.field select {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  border: 0;
+  outline: 0;
+  background: var(--surface);
+  color: inherit;
+  font-weight: 700;
+}
+
+/* A field stands out from the page. Inside a box or a row, the box does that. */
+:is(.panel, .card, .rows, .section-head) .field {
+  box-shadow: none;
+}
+
 /* A file is picked through its label: the real field is out of sight, so the label shows the ring. */
 .field:focus-within,
 .btn:has(> input[type='file']:focus-visible) {
@@ -317,6 +360,66 @@ select.btn {
   appearance: auto;
   padding: 0 10px;
   max-width: 100%;
+}
+
+/* One of a few, side by side: the one picked is ink. */
+.seg {
+  display: inline-flex;
+  border: 2px solid var(--ink);
+}
+
+.seg button {
+  flex: 1 0 auto;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 0;
+  border-right: 2px solid var(--ink);
+  background: var(--surface);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.seg button:last-child {
+  border-right: 0;
+}
+
+.seg button[aria-pressed='true'] {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.seg button:focus-visible {
+  outline-offset: -5px;
+}
+
+/* The way back to the screen this one belongs to, over its heading. */
+.crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  margin: -10px 0 -8px;
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* With the menu along the bottom, the arrow in the bar at the top is the way back. */
+:root[data-nav='tabs'] .crumb {
+  display: none;
+}
+
+/* A search or a view kept under a name: the name opens it, the cross beside it forgets it. */
+.chip {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.naming {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 /* ---------- small pieces ---------- */
@@ -403,7 +506,58 @@ select.btn {
   display: block;
   transform-origin: left;
   height: 100%;
-  background: var(--ink);
+  background: var(--spot);
+}
+
+/* Settings that belong together, one to a row, under a CardHead. */
+.card {
+  border: 3px solid var(--ink);
+  background: var(--surface);
+  box-shadow: var(--sh-5);
+}
+
+.set {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 24px;
+  padding: 14px 16px;
+  border-bottom: 2px solid var(--ink);
+}
+
+.set:last-child {
+  border-bottom: 0;
+}
+
+/* One form over several rows: Enter in any of them saves, and each field is checked. */
+.whole:not(:last-child) > .set:last-child {
+  border-bottom: 2px solid var(--ink);
+}
+
+.set.stack {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+
+.set .grow {
+  flex: 1 1 220px;
+}
+
+.card .rows > li {
+  padding: 6px 16px;
+}
+
+/* What comes up at the foot of the screen, over whatever is there: a word with Undo, word of new
+   chapters, the tour. */
+.afloat {
+  position: fixed;
+  bottom: var(--foot);
+  border: 3px solid var(--ink);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--sh-5);
 }
 
 /* ---------- layout ---------- */
@@ -427,6 +581,36 @@ select.btn {
   font-size: clamp(40px, 9vw, 68px);
 }
 
+/* The screen's name with the way back over it, or a line under it. */
+.page-head .titled {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* The name of one thing, a source or an extension, is set smaller than a screen's own. */
+.page-head .named h1 {
+  font-size: clamp(30px, 6vw, 52px);
+  overflow-wrap: anywhere;
+}
+
+/* The screen's name with a line beside it. */
+.page-head .heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 18px;
+}
+
+/* A part of a screen: its heading, then what is in it. */
+.page > section:not(.panel) {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .section-head {
   display: flex;
   flex-wrap: wrap;
@@ -439,6 +623,12 @@ select.btn {
 
 .section-head h2 {
   font-size: 24px;
+}
+
+/* A part of one list, such as a day or a source, and what stands inside a box. */
+.section-head.part h2,
+.panel h2 {
+  font-size: 20px;
 }
 
 .tools {
@@ -457,6 +647,7 @@ select.btn {
 
 .rows > * {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -465,9 +656,10 @@ select.btn {
   border-bottom: 2px solid var(--ink);
 }
 
+/* With less room than this for the words, the buttons beside them go to a line of their own. */
 .rows .main {
   display: flex;
-  flex: 1;
+  flex: 1 1 130px;
   flex-direction: column;
   min-width: 0;
 }
@@ -480,6 +672,51 @@ select.btn {
 
 .rows .main span {
   font-size: 12.5px;
+}
+
+/* A small cover beside a line of text. */
+.thumb {
+  flex: 0 0 44px;
+}
+
+.thumb .cover {
+  border-width: 2px;
+  box-shadow: var(--sh-3);
+}
+
+.thumb .cover .glyph {
+  font-size: 22px;
+}
+
+/* A wide window puts a name far from its button: the row under the pointer, or the one that holds
+   the keyboard's focus, is lit, so that the eye can follow it across. One with an open box in it needs no pointing out. */
+.rows > li:focus-within:where(:not(:has(.panel))) {
+  --lit: color-mix(in srgb, var(--spot) 30%, var(--surface));
+  background: var(--lit);
+  box-shadow:
+    -8px 0 0 var(--lit),
+    8px 0 0 var(--lit);
+}
+
+@media (hover: hover) {
+  .rows > li:hover:where(:not(:has(.panel))) {
+    --lit: color-mix(in srgb, var(--spot) 30%, var(--surface));
+    background: var(--lit);
+    box-shadow:
+      -8px 0 0 var(--lit),
+      8px 0 0 var(--lit);
+  }
+}
+
+/* These reach the edge of their box already. */
+.card .rows > li {
+  box-shadow: none;
+}
+
+/* The mark at the end of a list that brings the next part. */
+.more {
+  display: flex;
+  justify-content: center;
 }
 
 /* ---------- a phone ---------- */
@@ -507,6 +744,11 @@ select.btn {
 
   .section-head h2 {
     font-size: 20px;
+  }
+
+  .section-head.part h2,
+  .panel h2 {
+    font-size: 18px;
   }
 
   .grid {

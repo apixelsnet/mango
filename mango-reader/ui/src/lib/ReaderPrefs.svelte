@@ -1,6 +1,7 @@
 <script lang="ts">
   // The reader's settings as rows of controls. Settings shows them for a kind of
   // series, the reader for the chapter that is open: which, the caller decides.
+  import Switch from './Switch.svelte';
   import CardHead from './CardHead.svelte';
   import What from './What.svelte';
   import { BY_DEVICE, GROUPS, type Field, type Prefs } from './reader';
@@ -16,12 +17,12 @@
 {#each GROUPS as group (group.title)}
   {@const fields = group.fields.filter((field) => !field.when || field.when(value))}
   {#if fields.length}
-    <section class="group">
+    <section class="card group">
       <CardHead title={group.title}>
         <button class="reset" aria-label="Reset {group.title}" onclick={() => reset(group.fields)}>Reset</button>
       </CardHead>
       {#each fields as field (field.key)}
-        <div class="row" data-tips>
+        <div class="set" data-tips>
           <What label={field.label} tip={field.hint} tag={device && BY_DEVICE.includes(field.key) ? device : ''} />
           {#if field.type === 'choice'}
             <select class="btn" aria-label={field.label} value={value[field.key]} onchange={(e) => set(field.key, e.currentTarget.value)}>
@@ -41,9 +42,7 @@
               <output>{value[field.key]}{field.unit}</output>
             </span>
           {:else if field.type === 'switch'}
-            <button class="switch" role="switch" aria-checked={!!value[field.key]} aria-label={field.label} onclick={() => set(field.key, !value[field.key])}>
-              <span class="track"><span class="knob"></span></span>
-            </button>
+            <Switch on={!!value[field.key]} label={field.label} onflip={(on) => set(field.key, on)} />
           {:else}
             <input type="color" aria-label={field.label} value={value[field.key]} oninput={(e) => set(field.key, e.currentTarget.value)} />
           {/if}
@@ -54,12 +53,6 @@
 {/each}
 
 <style>
-  .group {
-    border: 3px solid var(--ink);
-    background: var(--surface);
-    box-shadow: var(--sh-5);
-  }
-
   .reset {
     min-height: 36px;
     margin: 0 -10px 0 auto;
@@ -76,20 +69,6 @@
   .reset:focus-visible {
     outline-color: var(--paper);
     outline-offset: -4px;
-  }
-
-  .row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px 20px;
-    padding: 12px 16px;
-    border-bottom: 2px solid var(--ink);
-  }
-
-  .row:last-child {
-    border-bottom: 0;
   }
 
   .dial {
@@ -120,47 +99,5 @@
     padding: 0;
     border: 2px solid var(--ink);
     background: none;
-  }
-
-  .switch {
-    display: inline-flex;
-    align-items: center;
-    min-height: 44px;
-    padding: 0;
-    border: 0;
-    background: none;
-  }
-
-  .track {
-    position: relative;
-    width: 52px;
-    height: 28px;
-    border: 2px solid var(--ink);
-    background: var(--paper);
-  }
-
-  .knob {
-    position: absolute;
-    top: 2px;
-    left: 2px;
-    width: 20px;
-    height: 20px;
-    background: var(--ink);
-    transition: transform 0.12s;
-  }
-
-  .switch[aria-checked='true'] .track {
-    background: var(--spot);
-  }
-
-  .switch[aria-checked='true'] .knob {
-    background: var(--on-spot);
-    transform: translateX(24px);
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .knob {
-      transition: none;
-    }
   }
 </style>

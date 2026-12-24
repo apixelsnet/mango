@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Logo from './lib/Logo.svelte';
   import { tick } from 'svelte';
   import { get } from './lib/api';
   import { named } from './lib/named.svelte';
@@ -217,11 +218,7 @@
         {#if deep}
           <button class="btn icon" aria-label="Back" onclick={() => back()}><Icon name="back" stroke={3} /></button>
         {/if}
-        <a class="logo" class:alone={deep} href="#/" aria-label="Mango home">
-          <span class="dot"></span>
-          <span class="display caps word">Mango</span>
-          <span class="kana" aria-hidden="true">マンゴー</span>
-        </a>
+        <a class="home" href="#/" aria-label="Mango home"><Logo alone={deep} /></a>
         {#if display.value.incognito}
           <a class="tag ink incognito" href="#/settings/appearance" title="Reading here leaves no trace. Turn it off in Settings.">Incognito</a>
         {/if}
@@ -330,7 +327,7 @@
 {/if}
 
 {#if word && session.signedIn && area !== 'read'}
-  <div class="heard rises" class:above={tabbed} role="status">
+  <div class="heard afloat rises" role="status">
     <strong class="display">{word.title}</strong>
     <span>{word.body}</span>
     <div class="acts">
@@ -349,24 +346,22 @@
 {/if}
 
 <style>
+  .home {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    color: inherit;
+    text-decoration: none;
+  }
+
   /* Word of new chapters while Mango is in front, in place of the system's notification. */
   .heard {
-    position: fixed;
-    right: calc(16px + var(--safe-right));
-    bottom: calc(16px + var(--safe-bottom));
+    right: calc(16px + env(safe-area-inset-right, 0px));
     z-index: 40;
     display: grid;
     gap: 8px;
     width: min(360px, calc(100vw - 32px));
     padding: 14px 16px;
-    background: var(--surface);
-    color: var(--ink);
-    border: 3px solid var(--ink);
-    box-shadow: var(--sh-5);
-  }
-
-  .heard.above {
-    bottom: calc(75px + var(--safe-bottom));
   }
 
   .heard span {
@@ -401,35 +396,6 @@
     gap: 12px 28px;
     padding: 14px var(--gutter);
     border-bottom: 3px solid var(--ink);
-  }
-
-  .logo {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    min-height: 44px;
-  }
-
-  .dot {
-    flex: none;
-    width: 30px;
-    height: 30px;
-    border: 3px solid var(--ink);
-    border-radius: 50%;
-    background: var(--spot);
-  }
-
-  .word {
-    font-size: 28px;
-    line-height: 1;
-  }
-
-  .kana {
-    padding: 3px 6px;
-    border: 2px solid var(--ink);
-    font-size: 11px;
-    font-weight: 900;
-    letter-spacing: 0.18em;
   }
 
   .incognito {
@@ -490,9 +456,6 @@
   }
 
   @media (max-width: 640px) {
-    .kana {
-      display: none;
-    }
 
     nav {
       order: 3;
@@ -509,30 +472,6 @@
     flex-wrap: nowrap;
     gap: 10px;
     padding: 10px var(--gutter);
-  }
-
-  .tabbed .logo {
-    gap: 8px;
-  }
-
-  .tabbed .dot {
-    width: 26px;
-    height: 26px;
-  }
-
-  .tabbed .word {
-    font-size: 20px;
-  }
-
-  .tabbed .kana,
-  .tabbed .alone .word {
-    display: none;
-  }
-
-  @media (max-width: 359px) {
-    .tabbed .word {
-      display: none;
-    }
   }
 
   .tabs {

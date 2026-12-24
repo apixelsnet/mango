@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Switch from '../lib/Switch.svelte';
   import AccountLimits from '../lib/AccountLimits.svelte';
   import { get, message, send, type Backup, type Category, type Orphan, type ReadFiles, type Tracker } from '../lib/api';
   import { COVERS, detectDevice, DEVICES, display, MENUS, PAGES, setDisplay, SIZES, thisDevice, type Device } from '../lib/display.svelte';
@@ -23,7 +24,7 @@
   import { allReleases, changes, worthShowing } from '../lib/releases';
   import { againTour } from '../lib/guide.svelte';
   import { fail, tell } from '../lib/undoing.svelte';
-  import { ago, copyText } from '../lib/util';
+  import { ago, copyText, sized } from '../lib/util';
   import { checkVersion, version as about } from '../lib/version.svelte';
   import { activeName, contrast, isHex, palette, PRESETS, saveTheme, sound, SPOTS, theme, type Theme } from '../lib/theme.svelte';
 
@@ -667,7 +668,6 @@
       .catch(() => (files = null));
   });
   const counted = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
-  const sized = (bytes: number) => (bytes >= 1 << 30 ? `${(bytes / (1 << 30)).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / (1 << 20)))} MB`);
 
   // ---------- titles left behind with files ----------
 
@@ -931,10 +931,7 @@
 <svelte:window onkeydown={takeKey} />
 
 {#snippet toggle(on: boolean, label: string, press: () => void)}
-  <button class="switch" role="switch" aria-checked={on} aria-label={label} onclick={press}>
-    <span class="track"><span class="knob"></span></span>
-    <span class="state">{on ? 'On' : 'Off'}</span>
-  </button>
+  <Switch {on} {label} onflip={press} />
 {/snippet}
 
 {#snippet swatches(slot: 'light' | 'dark', label: string)}
@@ -976,7 +973,7 @@
 
     <div class="pane">
       <div class="section-head">
-        <h2 class="display">{tab.label.toUpperCase()}</h2>
+        <h2 class="display caps">{tab.label}</h2>
       </div>
 
       {#if tab.id === 'appearance'}
@@ -1430,7 +1427,7 @@
           {/if}
           <div class="set" data-tips>
             {#if session.limited}
-              <What label="Extensions and repositories"><span>Managed by an administrator</span></What>
+              <What label="Extensions and repositories"><span>Managed by an admin</span></What>
             {:else}
               <What label="Extensions and repositories" />
               <div class="how"><a class="btn" href="#/extensions"><Icon name="puzzle" size={18} />Manage extensions</a></div>
@@ -1998,7 +1995,7 @@
                     required
                   />
                 </label>
-                <label class="check"><input type="checkbox" bind:checked={newcomer.admin} />Admin</label>
+                <span class="check"><span aria-hidden="true">Admin</span><Switch on={newcomer.admin} label="Admin" onflip={(on) => (newcomer.admin = on)} /></span>
                 <button class="btn ink">Add account</button>
               </form>
               {#if usersError}
@@ -2191,12 +2188,6 @@
 
   /* ---------- a card of settings, one per row ---------- */
 
-  .card {
-    border: 3px solid var(--ink);
-    background: var(--surface);
-    box-shadow: var(--sh-5);
-  }
-
   @media (prefers-reduced-motion: no-preference) {
     .pane > :global(.card),
     .pane > :global(.group) {
@@ -2216,31 +2207,6 @@
     }
   }
 
-  .set {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px 24px;
-    padding: 14px 16px;
-    border-bottom: 2px solid var(--ink);
-  }
-
-  .set:last-child {
-    border-bottom: 0;
-  }
-
-  /* One form over several rows: Enter in any of them saves, and each field is checked. */
-  .whole:not(:last-child) > .set:last-child {
-    border-bottom: 2px solid var(--ink);
-  }
-
-  .set.stack {
-    flex-direction: column;
-    flex-wrap: nowrap;
-    align-items: flex-start;
-  }
-
   .how {
     display: flex;
     flex-wrap: wrap;
@@ -2254,86 +2220,6 @@
   }
 
   /* ---------- controls ---------- */
-
-  .switch {
-    display: inline-flex;
-    align-items: center;
-    gap: 10px;
-    min-height: 44px;
-    padding: 0;
-    border: 0;
-    background: none;
-    font-size: 12px;
-    font-weight: 900;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-  }
-
-  .track {
-    position: relative;
-    width: 52px;
-    height: 28px;
-    border: 2px solid var(--ink);
-    background: var(--paper);
-  }
-
-  .knob {
-    position: absolute;
-    top: 2px;
-    left: 2px;
-    width: 20px;
-    height: 20px;
-    background: var(--ink);
-    transition: transform 0.12s;
-  }
-
-  .switch[aria-checked='true'] .track {
-    background: var(--spot);
-  }
-
-  .switch[aria-checked='true'] .knob {
-    background: var(--on-spot);
-    transform: translateX(24px);
-  }
-
-  .state {
-    min-width: 2.4em;
-    text-align: left;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .knob {
-      transition: none;
-    }
-  }
-
-  .seg {
-    display: inline-flex;
-    border: 2px solid var(--ink);
-  }
-
-  .seg button {
-    min-height: 40px;
-    padding: 0 16px;
-    border: 0;
-    border-right: 2px solid var(--ink);
-    background: var(--surface);
-    font-size: 14px;
-    font-weight: 700;
-  }
-
-  .seg button:last-child {
-    border-right: 0;
-  }
-
-  .seg button[aria-pressed='true'] {
-    background: var(--ink);
-    color: var(--paper);
-  }
-
-  .seg button:focus-visible {
-    outline-offset: -5px;
-  }
 
   .swatch[aria-pressed='true'] {
     box-shadow: var(--sh-4);
@@ -2412,14 +2298,7 @@
     height: auto;
   }
 
-
   /* ---------- lists inside a card ---------- */
-
-  ul {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
 
   li {
     flex-wrap: wrap;
@@ -2499,15 +2378,12 @@
     border-top: 2px solid var(--ink);
   }
 
-  .rename .field,
-  .grow {
+  .rename .field {
     flex: 1 1 220px;
-    box-shadow: none;
   }
 
   .seconds {
     flex: 0 0 96px;
-    box-shadow: none;
   }
 
   .check {

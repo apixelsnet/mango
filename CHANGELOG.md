@@ -2,7 +2,7 @@
 
 What changed for people who read with Mango, in plain words. Changes to how Mango is built and tested are left out; the release pages list every pull request. Versions follow `MAJOR.MINOR.PATCH`. Notes for versions before 1.5.2 are on the [releases page](https://github.com/apixelsnet/mango/releases).
 
-## Unreleased
+## 1.8.2 — 2026-12-24
 
 ### Fixed
 - **Pages cut off half way are no longer kept.** When a source broke off in the middle of a page, half a picture could end up in your downloads for good. Mango now asks for it again.
@@ -27,6 +27,8 @@ What changed for people who read with Mango, in plain words. Changes to how Mang
 - An emptied field no longer sets a tracker to chapter 0. Search results are no longer cut to a third of their height. The Import screen follows an import that is running.
 - Covers no title uses any more are deleted. Titles past an account's limits are no longer offered to go on with. Chapters with 1,000 pages or more are read in the right order.
 - One account's damaged library no longer stops Mango from starting for everyone.
+- **The same things look and work the same on every screen**: one switch for on and off, one way back, headings and buttons of one size, rows that light up under the pointer. On a phone, a row with many buttons puts them under its text rather than squeezing it.
+- **Available extensions are narrowed to a language from a list**, instead of by typing its code.
 
 ## 1.8.1 — 2026-12-23
 

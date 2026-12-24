@@ -118,7 +118,7 @@
 <svelte:window onkeydown={key} />
 
 <!-- Not modal: the screen behind it is the point, and stays usable. -->
-<div bind:this={panel} class="tour" class:tabbed={display.tabs} role="dialog" aria-modal="false" aria-labelledby="tour-title">
+<div bind:this={panel} class="tour afloat" class:tabbed={display.tabs} role="dialog" aria-modal="false" aria-labelledby="tour-title">
   <div class="head">
     <span class="mark"><Icon name={card.icon} size={22} stroke={2.5} /></span>
     <span class="step">{at + 1} / {cards.length}{#if card.where}<span class="where">{' · '}{card.where}</span>{/if}</span>
@@ -127,9 +127,9 @@
   <h2 id="tour-title" class="display" tabindex="-1">{card.title}</h2>
   <p>{card.text}</p>
   {#if card.link}
-    <p><a class="link" href={card.link.href} target="_blank" rel="noopener">{card.link.label}<Icon name="arrow" size={16} stroke={3} /></a></p>
+    <p><a class="link more-on" href={card.link.href} target="_blank" rel="noopener">{card.link.label}<Icon name="arrow" size={16} stroke={3} /></a></p>
   {/if}
-  <div class="bar" aria-hidden="true"><span style:transform="scaleX({(at + 1) / cards.length})"></span></div>
+  <div class="meter" aria-hidden="true"><span style:transform="scaleX({(at + 1) / cards.length})"></span></div>
   <div class="foot">
     {#if at > 0}
       <button class="btn" onclick={() => move(-1)}><Icon name="back" size={16} stroke={3} />Back</button>
@@ -146,18 +146,12 @@
 
 <style>
   .tour {
-    position: fixed;
-    right: calc(20px + var(--safe-right));
-    bottom: calc(20px + var(--safe-bottom));
+    right: calc(16px + env(safe-area-inset-right, 0px));
     z-index: 30;
     width: min(380px, calc(100vw - 32px));
     max-height: calc(100dvh - 40px);
     padding: 18px;
     overflow: auto;
-    border: 3px solid var(--ink);
-    background: var(--surface);
-    color: var(--ink);
-    box-shadow: var(--sh-8);
     animation: rise 0.18s ease-out;
   }
 
@@ -165,7 +159,6 @@
   .tour.tabbed {
     right: calc(12px + var(--safe-right));
     left: calc(12px + var(--safe-left));
-    bottom: calc(84px + var(--safe-bottom));
     width: auto;
     max-height: calc(100dvh - 120px);
   }
@@ -206,7 +199,7 @@
 
   h2 {
     margin: 14px 0 6px;
-    font-size: 22px;
+    font-size: 20px;
     line-height: 1.15;
     outline: none;
   }
@@ -216,27 +209,17 @@
     line-height: 1.5;
   }
 
-  .link {
+  .meter {
+    height: 8px;
+    margin: 4px 0 14px;
+  }
+
+  .more-on {
     display: inline-flex;
     align-items: center;
     gap: 6px;
     font-weight: 900;
-    text-decoration: underline;
     text-underline-offset: 3px;
-  }
-
-  .bar {
-    height: 6px;
-    margin: 4px 0 14px;
-    border: 2px solid var(--ink);
-  }
-
-  .bar span {
-    display: block;
-    height: 100%;
-    background: var(--spot);
-    transform-origin: left;
-    transition: transform 0.2s ease-out;
   }
 
   .foot {

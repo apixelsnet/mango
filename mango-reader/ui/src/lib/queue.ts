@@ -12,7 +12,7 @@ export const WHY: Record<Waits, string> = { '': '', paused: ', paused', stopped:
 /** What to say of the chapters waiting when there is not room for all of them: `fits` is about how many there is room for. */
 export function shortOf(waiting: number, fits: number | null | undefined): string {
   if (fits == null || fits >= waiting) return '';
-  const n = (count: number) => count.toLocaleString('en-US');
+  const n = (count: number) => count.toLocaleString();
   if (!fits) return `Your storage has no room for ${waiting === 1 ? 'it' : `the ${n(waiting)} chapters waiting`}.`;
   return `Your storage has room for about ${n(fits)} of the ${n(waiting)} chapters waiting. The rest wait until you make more.`;
 }

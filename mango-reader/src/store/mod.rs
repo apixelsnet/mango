@@ -311,7 +311,7 @@ impl Stores {
         }
         let pulled = self.decode(&index_url, &bytes, etag).await?;
         if repo_key.is_some_and(|key| index::normalize_key(&key).as_deref() != Some(pulled.key.as_str())) {
-            return Err(AppError::new(422, "signing_key_mismatch", "The repository's repo.json and its index name different signing keys"));
+            return Err(AppError::new(422, "signing_key_mismatch", "The repository’s repo.json and its index name different signing keys"));
         }
 
         let id = self
@@ -457,6 +457,11 @@ impl Stores {
         self.db.call(move |conn| query_catalog(conn, &query)).await
     }
 
+    /// Every language the repositories have something in.
+    pub async fn languages(&self) -> Result<Vec<String>> {
+        self.db.call(|conn| read_languages(conn)).await
+    }
+
     /// One catalog entry with its sources.
     pub async fn catalog_item(&self, store: i64, pkg: String) -> Result<CatalogItem> {
         self.db
@@ -494,7 +499,7 @@ impl Stores {
     pub async fn set_source(&self, id: i64, pinned: Option<bool>, hidden: Option<bool>, folder: Option<String>) -> Result<()> {
         let folder = folder.map(|name| name.trim().to_owned());
         if folder.as_ref().is_some_and(|name| name.chars().count() > 60) {
-            return Err(AppError::bad_request("A folder's name has 60 characters at most"));
+            return Err(AppError::bad_request("A folder’s name has 60 characters at most"));
         }
         self.db
             .call(move |conn| {
@@ -950,11 +955,11 @@ fn check_jar(bytes: &[u8], key: &str, expected: Option<&str>) -> Result<String> 
         return Err(AppError::new(422, "sha256_mismatch", "The downloaded extension does not match the hash the repository publishes"));
     }
     verify::verify_jar(bytes, key).map_err(|e| match e {
-        VerifyError::Unsigned => AppError::new(422, "unsigned_extension", "The extension is not signed, so it cannot be checked against the repository's key"),
+        VerifyError::Unsigned => AppError::new(422, "unsigned_extension", "The extension is not signed, so it cannot be checked against the repository’s key"),
         VerifyError::WrongKey(found) => {
-            AppError::new(422, "signing_key_mismatch", format!("The extension is signed by another key than the repository's: {}", found.join(", ")))
+            AppError::new(422, "signing_key_mismatch", format!("The extension is signed by another key than the repository’s: {}", found.join(", ")))
         }
-        VerifyError::Invalid(why) => AppError::new(422, "signature_invalid", format!("The extension's signature does not hold: {why}")),
+        VerifyError::Invalid(why) => AppError::new(422, "signature_invalid", format!("The extension’s signature does not hold: {why}")),
     })?;
     Ok(sha256)
 }
@@ -1088,6 +1093,13 @@ fn query_catalog(conn: &Connection, query: &CatalogQuery) -> Result<(Vec<Catalog
     let mut stmt = conn.prepare(&format!("{CATALOG_COLUMNS}{filter} ORDER BY c.name COLLATE NOCASE, c.pkg, c.store_id LIMIT ? OFFSET ?"))?;
     let items = stmt.query_map(params_from_iter(args.iter()), catalog_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok((items, total))
+}
+
+fn read_languages(conn: &Connection) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare("SELECT DISTINCT langs FROM catalog")?;
+    let lists = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let found: BTreeSet<&str> = lists.iter().flat_map(|langs| langs.split(',')).filter(|lang| !lang.is_empty()).collect();
+    Ok(found.into_iter().map(str::to_owned).collect())
 }
 
 fn read_sources(conn: &Connection) -> Result<Vec<SourceInfo>> {
@@ -1248,6 +1260,7 @@ mod tests {
         assert_eq!(names(&conn, CatalogQuery { text: "%".into(), ..Default::default() }), [] as [&str; 0]);
         assert_eq!(names(&conn, CatalogQuery { langs: vec!["es".into(), "ja".into()], ..Default::default() }), ["Alpha", "Gamma_x"]);
         assert_eq!(names(&conn, CatalogQuery { langs: vec!["e".into()], ..Default::default() }), [] as [&str; 0]);
+        assert_eq!(read_languages(&conn).unwrap(), ["en", "es", "ja"], "each once, in order");
 
         let (items, _) = query_catalog(&conn, &CatalogQuery { limit: 1, offset: 1, ..Default::default() }).unwrap();
         assert_eq!(items[0].name, "Gamma_x");

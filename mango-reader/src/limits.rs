@@ -163,7 +163,7 @@ fn past() -> AppError {
 }
 
 fn admins() -> AppError {
-    AppError::new(403, "limited", "An admin looks after this account's sources")
+    AppError::new(403, "limited", "An admin looks after this account’s sources")
 }
 
 /// An installed extension with its sources, on its way from one account to another.

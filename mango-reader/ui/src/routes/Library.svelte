@@ -437,7 +437,7 @@
                   <input type="text" bind:value={newName} placeholder="Name, e.g. New this week" maxlength="40" autofocus />
                 </label>
                 <button class="btn ink" disabled={!newName.trim()}>Save</button>
-                <button type="button" class="btn icon" aria-label="Don't save" onclick={() => ((naming = false), (newName = ''))}><Icon name="close" /></button>
+                <button type="button" class="btn icon" aria-label="Don’t save" onclick={() => ((naming = false), (newName = ''))}><Icon name="close" /></button>
               </form>
             {:else}
               <button class="btn" onclick={() => (naming = true)}><Icon name="bookmark" size={18} />Save this view</button>
@@ -511,9 +511,9 @@
         {/if}
         {#if pages > 1}
           <nav class="pager" aria-label="Pages of the library">
-            <button class="btn" disabled={page === 0} onclick={() => turn(page - 1)}><Icon name="back" size={18} stroke={3} />Before</button>
+            <button class="btn" disabled={page === 0} onclick={() => turn(page - 1)}><Icon name="back" size={18} stroke={3} />Previous</button>
             <strong>Page {Math.min(page, pages - 1) + 1} of {pages}</strong>
-            <button class="btn" disabled={page >= pages - 1} onclick={() => turn(page + 1)}>After<Icon name="forward" size={18} stroke={3} /></button>
+            <button class="btn" disabled={page >= pages - 1} onclick={() => turn(page + 1)}>Next<Icon name="forward" size={18} stroke={3} /></button>
           </nav>
         {/if}
       </section>
@@ -522,13 +522,6 @@
 </div>
 
 <style>
-  .heading {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 6px 18px;
-  }
-
   .resume {
     position: relative;
     display: flex;
@@ -588,26 +581,9 @@
     border-width: 3px;
   }
 
-  .progress .meter span {
-    border-right: 3px solid var(--ink);
-    background: var(--spot);
-  }
-
   .progress strong {
     font-size: 13px;
     font-weight: 900;
-  }
-
-  /* A saved view: its name opens it, the cross beside it forgets it. */
-  .chip {
-    display: inline-flex;
-    gap: 4px;
-  }
-
-  .naming {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
   }
 
   .shelf {
@@ -618,7 +594,6 @@
 
   .find {
     flex: 1 1 200px;
-    box-shadow: none;
   }
 
   /* Beside each other on a wide screen, in the order they have always had. */
@@ -733,12 +708,6 @@
     border: 3px solid var(--ink);
     background: var(--spot);
     color: var(--on-spot);
-  }
-
-  ul {
-    margin: 0;
-    padding: 0;
-    list-style: none;
   }
 
   .pager {

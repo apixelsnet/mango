@@ -147,7 +147,10 @@
 
 <div class="page">
   <div class="page-head">
-    <h1 class="display caps">{from ? 'Move' : merge ? 'Add a source' : 'Search'}</h1>
+    <div class="titled">
+      <a class="crumb" href={away ? `#/title/${away}` : '#/browse'}><Icon name="back" size={16} stroke={3} />{away ? 'The title' : 'Browse'}</a>
+      <h1 class="display caps">{from ? 'Move' : merge ? 'Add a source' : 'Search'}</h1>
+    </div>
     <strong>“{q}” in {scope || '…'}</strong>
   </div>
 
@@ -175,7 +178,6 @@
         </button>
       </div>
     {/if}
-    {#if away}<a class="btn" href="#/title/{away}"><Icon name="back" size={16} stroke={3} />Back to the title</a>{/if}
   </div>
 
   <Notice {error} />
@@ -188,7 +190,7 @@
 
   {#each rows as row (row.source.id)}
     <section>
-      <div class="section-head">
+      <div class="section-head part">
         <h2 class="display"><a href="#/source/{row.source.id}">{row.source.name}</a></h2>
         <span class="tag">{langName(row.source.lang)}</span>
       </div>
@@ -231,10 +233,6 @@
     display: flex;
     flex-direction: column;
     gap: 14px;
-  }
-
-  .section-head h2 {
-    font-size: 20px;
   }
 
   .quiet {

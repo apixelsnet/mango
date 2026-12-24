@@ -60,8 +60,6 @@ export const lacks = (what: 'opds' | 'trackers' | 'autoDownload' | 'proxy') => p
 /** Whether an automatic check this many hours apart is more often than the plan allows. */
 export const tooOften = (hours: number) => hours > 0 && plan.is?.updatesEvery != null && hours < plan.is.updatesEvery;
 
-export const sized = (bytes: number) =>
-  bytes >= 1 << 30 ? `${(bytes / (1 << 30)).toFixed(1).replace(/\.0$/, '')} GB` : `${Math.max(bytes ? 1 : 0, Math.round(bytes / (1 << 20)))} MB`;
 
 gate.plan = (code) => {
   if (!session.account) return;

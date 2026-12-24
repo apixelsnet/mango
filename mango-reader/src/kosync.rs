@@ -95,7 +95,7 @@ struct Report {
 
 fn check_document(document: &str) -> Result<()> {
     if document.is_empty() || document.len() > MAX_DOCUMENT || !document.bytes().all(|b| b.is_ascii_graphic()) {
-        return Err(AppError::bad_request("Not a document's mark"));
+        return Err(AppError::bad_request("Not a document’s mark"));
     }
     Ok(())
 }

@@ -4,7 +4,8 @@
   import { onMount } from 'svelte';
   import { get, message, send, type Orphan, type ReadFiles } from './api';
   import Icon from './Icon.svelte';
-  import { loadPlan, plan, sized } from './plan.svelte';
+  import { loadPlan, plan } from './plan.svelte';
+  import { sized } from './util';
   import { go } from './router.svelte';
   import { session } from './session.svelte';
   import Storage from './Storage.svelte';
@@ -95,7 +96,7 @@
     {/if}
     <button class="btn way" onclick={manage}>
       <Icon name="sliders" size={18} />
-      <span><strong>Choose what to delete</strong><small>Downloads in Settings, or a title's own page.</small></span>
+      <span><strong>Choose what to delete</strong><small>Downloads in Settings, or a title’s own page.</small></span>
     </button>
   </div>
 

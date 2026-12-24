@@ -44,5 +44,5 @@ test('a limited account is not sent to the extensions', async ({ page }) => {
   await expect(page.getByText('An admin of this Mango picks yours.')).toBeVisible();
   await expect(page.locator('a[href="#/extensions"]')).toHaveCount(0);
   await page.goto('/#/settings/sources');
-  await expect(page.getByText('Managed by an administrator')).toBeVisible();
+  await expect(page.getByText('Managed by an admin')).toBeVisible();
 });

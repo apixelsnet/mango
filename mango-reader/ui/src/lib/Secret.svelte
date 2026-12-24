@@ -54,12 +54,6 @@
     align-self: stretch;
   }
 
-  ul {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-
   /* A row that wraps: a grid of filled columns takes the height of one column in a stacked setting. */
   .many {
     display: flex;
@@ -79,11 +73,5 @@
 
   .hidden {
     user-select: none;
-  }
-
-  .tools {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
   }
 </style>

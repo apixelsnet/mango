@@ -18,7 +18,7 @@
   import Similar from '../lib/Similar.svelte';
   import Sure from '../lib/Sure.svelte';
   import Tracking from '../lib/Tracking.svelte';
-  import { ago, chapterRange, chapterShort, copyText, runs, every, langName, STATUS } from '../lib/util';
+  import { ago, chapterRange, chapterShort, copyText, runs, every, langName, sized, STATUS } from '../lib/util';
   import { markdown } from '../lib/markdown';
 
   const WEEK = 7 * 86400;
@@ -528,7 +528,7 @@
       if (done < list.length) keeping += ` ${list.length - done} could not be kept.`;
       // How much room that takes, and whether the browser may clear it when short of room.
       const room = await roomTaken().catch(() => null);
-      if (room) keeping += ` Mango takes ${(room.bytes / (1 << 20)).toFixed(1)} MB here${room.lasting ? '.' : '; the browser may clear it when the device runs short of room.'}`;
+      if (room) keeping += ` Mango takes ${sized(room.bytes)} here${room.lasting ? '.' : '; the browser may clear it when the device runs short of room.'}`;
     } catch (e) {
       keeping = `Not all of it was kept: ${message(e)}`;
     }
@@ -820,7 +820,7 @@
               <span class="tag ink">{STATUS[title.status] ?? 'Unknown'}</span>
               {#if title.sourceLang}<span class="tag">{langName(title.sourceLang)}</span>{/if}
               {#if title.releaseDays && title.status !== 2 && title.status !== 4}
-                <span class="tag" title="How often it gets a chapter, going by the source's dates">{pace(title.releaseDays)}</span>
+                <span class="tag" title="How often it gets a chapter, going by the source’s dates">{pace(title.releaseDays)}</span>
               {/if}
             </div>
             <div class="named">
@@ -876,7 +876,7 @@
 
         {#if panel === 'edit'}
           <form class="panel editor" onsubmit={saveEdit}>
-            <strong class="display caps">Edit details</strong>
+            <h2 class="display caps">Edit details</h2>
             <p class="muted">What you change stays as you wrote it; refreshing from the source leaves it alone.</p>
             <label class="field"><span>Name</span><input bind:value={form.title} required maxlength="300" /></label>
             <label class="field"><span>Author</span><input bind:value={form.author} maxlength="300" /></label>
@@ -903,7 +903,7 @@
           </form>
         {:else if panel === 'groups'}
           <div class="panel editor">
-            <strong class="display caps">Scanlation groups</strong>
+            <h2 class="display caps">Scanlation groups</h2>
             <p class="muted">The groups whose uploads you want first. With one upload per chapter, the others are hidden from the list.</p>
             <p class="muted">The next chapter comes from the group you are reading. When it has not uploaded one, the group that goes on longest fills in, and reading goes back once yours has the next. Stay with one group to pass over those chapters instead.</p>
             {#if merged}
@@ -985,11 +985,11 @@
       </div>
 
       <div class="chapters">
-        <div class="section-head">
+        <div class="section-head part">
           <h2 class="display caps">Chapters</h2>
           <div class="tools">
             <button class="btn" aria-expanded={filters} onclick={() => (filters = !filters)}>
-              <Icon name="filter" size={18} />Sort &amp; filter{filtering ? ' · on' : ''}
+              <Icon name="filter" size={18} />Sort &amp; filter{filtering ? ' on' : ''}
             </button>
             <button class="btn" aria-pressed={picking} onclick={() => (picking ? stopPicking() : startPicking())}>Select</button>
             <button
@@ -1184,7 +1184,7 @@
         <a class="btn big" href="#/read/{chapters[chapters.length - 1].id}">Read again<Icon name="arrow" size={18} stroke={3} /></a>
       {/if}
       {#if title.webUrl}
-        <a class="btn big icon" href={title.webUrl} target="_blank" rel="noreferrer noopener" aria-label="Open on the source's site" title="Open on the source's site">
+        <a class="btn big icon" href={title.webUrl} target="_blank" rel="noreferrer noopener" aria-label="Open on the source’s site" title="Open on the source’s site">
           <Icon name="globe" />
         </a>
       {/if}
@@ -1244,10 +1244,6 @@
 
   .sheet .btn:last-child {
     border-bottom: 0;
-  }
-
-  .link {
-    text-decoration: underline;
   }
 
   .own-word {
@@ -1464,16 +1460,6 @@
     min-width: 0;
   }
 
-  .chapters h2 {
-    font-size: 20px;
-  }
-
-  ul {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-
   .done .main {
     color: var(--muted);
   }
@@ -1540,7 +1526,6 @@
     flex-direction: column;
     align-items: stretch;
     gap: 6px;
-    box-shadow: none;
   }
 
   .editor .field span {
@@ -1565,6 +1550,10 @@
 
   .editor .field > span {
     padding-top: 8px;
+  }
+
+  .editor .field > :is(input, select) {
+    padding-bottom: 10px;
   }
 
   .picker {

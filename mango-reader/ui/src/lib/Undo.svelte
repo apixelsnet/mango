@@ -13,7 +13,7 @@
 <svelte:window onkeydown={key} />
 
 <!-- Always in the page, so a screen reader hears each new word as it comes. -->
-<div class="word" class:up={word.text} role="status" aria-live="polite">
+<div class="word afloat" class:up={word.text} role="status" aria-live="polite">
   {#if word.text}
     {#key word.turn}
       <span>{word.text}</span>
@@ -24,9 +24,7 @@
 
 <style>
   .word {
-    position: fixed;
     left: 50%;
-    bottom: calc(16px + env(safe-area-inset-bottom));
     z-index: 60;
     display: flex;
     align-items: center;
@@ -34,10 +32,6 @@
     width: max-content;
     max-width: min(560px, calc(100vw - 32px));
     padding: 10px 10px 10px 18px;
-    border: 3px solid var(--ink);
-    background: var(--paper);
-    color: var(--ink);
-    box-shadow: var(--sh-4);
     font-weight: 700;
     transform: translateX(-50%);
     opacity: 0;
@@ -52,11 +46,6 @@
   .word span {
     flex: 1;
     min-width: 0;
-  }
-
-  /* Over the tabs along the bottom of a narrow screen. */
-  :global(.shell.tabbed) ~ .word {
-    bottom: calc(84px + env(safe-area-inset-bottom));
   }
 
   @media (prefers-reduced-motion: no-preference) {
