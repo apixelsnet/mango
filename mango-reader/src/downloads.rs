@@ -69,6 +69,8 @@ pub struct Queued {
 #[derive(Serialize)]
 pub struct QueueView {
     pub paused: bool,
+    /// Why nothing is fetched although chapters wait: the disk is nearly full.
+    pub stopped: Option<String>,
     /// The queue waits for room: the reader's storage is used up, or the next chapter does not fit.
     pub held: bool,
     /// There is room again, and the queue waits to be told to go on (`POST /api/downloads/resume`).
@@ -202,6 +204,7 @@ impl Downloads {
         let look = if waiting > 0 { self.room.look(false).await } else { None };
         view.held = self.room.told_full() || look.is_some_and(|look| missing.is_some_and(|missing| look.left < missing));
         view.asks = missing.is_some() && waiting > 0 && !view.held;
+        view.stopped = if waiting > 0 { self.short_of_disk() } else { None };
         view.fits = match look {
             Some(look) => Some((look.left / look.chapter(self.saved().await?)) as i64).filter(|fits| *fits < waiting),
             None => None,
@@ -227,6 +230,13 @@ impl Downloads {
     /// How many chapters this account has saved.
     async fn saved(&self) -> Result<i64> {
         self.db.call(|conn| Ok(conn.query_row("SELECT COUNT(*) FROM chapters WHERE download_path IS NOT NULL", [], |r| r.get(0))?)).await
+    }
+
+    /// What to say when the disk has too little free to go on. A disk that fills up takes the
+    /// database's next write with it.
+    fn short_of_disk(&self) -> Option<String> {
+        let short = self.keep_free > 0 && free_space(&self.data_dir).is_some_and(|free| free < self.keep_free);
+        short.then(|| format!("Less than {} MB is free on the disk. Delete some downloads to make room.", self.keep_free >> 20))
     }
 
     /// Stops the queue until the reader has made room, `missing` bytes of it, and says to go on.
@@ -350,6 +360,11 @@ impl Downloads {
         Ok(chapters.len())
     }
 
+    /// Deletes the covers nothing shows any more; see `Images::tidy_covers`.
+    pub async fn tidy_covers(&self) -> Result<usize> {
+        self.images.tidy_covers().await
+    }
+
     /// The saved chapters already read, with what their files take.
     pub async fn read_files(&self) -> Result<ReadFiles> {
         let files = self.db.call(|conn| saved_read(conn)).await?;
@@ -468,7 +483,22 @@ impl Downloads {
             Ok(renamed) => tracing::info!("saved chapter files given their plain names back: {renamed}"),
             Err(e) => tracing::warn!("could not tidy the names of saved chapters: {e}"),
         }
+        // What a full disk had stopped before the restart is looked at again.
+        let mut was_short = true;
         loop {
+            // A disk with too little free stops the whole queue. No chapter is tried, so none
+            // runs out of tries, and it goes on by itself when there is room.
+            let short = self.short_of_disk();
+            if short.is_some() || was_short {
+                was_short = short.is_some();
+                if let Err(e) = self.db.call(move |conn| note_disk(conn, short.as_deref())).await {
+                    tracing::warn!("could not note that the disk is full: {e}");
+                }
+            }
+            if was_short {
+                let _ = tokio::time::timeout(Duration::from_secs(30), self.wake.notified()).await;
+                continue;
+            }
             // Held: nothing is handed out, and the queue stays as it is until the hold goes.
             if self.room.told_full() {
                 if let Err(e) = self.told_full().await {
@@ -507,11 +537,6 @@ impl Downloads {
 
     /// Fetches a chapter and writes its CBZ. None when it was canceled or paused part way.
     async fn save(&self, job: &Job) -> Result<Option<(String, i64)>> {
-        // A disk that fills up takes the database's next write with it.
-        if self.keep_free > 0 && free_space(&self.data_dir).is_some_and(|free| free < self.keep_free) {
-            let why = format!("Less than {} MB is free on the disk. Delete some downloads to make room.", self.keep_free >> 20);
-            return Err(AppError::new(507, "disk_full", why));
-        }
         // Short of the reader's storage, not past it: when it is told that it is full, minutes later,
         // a quick source has long gone on.
         let look = self.room.look(true).await;
@@ -702,8 +727,10 @@ fn add(conn: &mut Connection, chapters: &[i64]) -> Result<usize> {
     for chapter in chapters {
         added += tx.execute(
             "INSERT OR IGNORE INTO downloads (chapter_id, position, added_at)
-             SELECT id, (SELECT COALESCE(MAX(position), 0) + 1 FROM downloads), ?2 FROM chapters WHERE id = ?1 AND download_path IS NULL",
-            params![chapter, now()],
+             SELECT c.id, (SELECT COALESCE(MAX(position), 0) + 1 FROM downloads), ?2 FROM chapters c JOIN manga m ON m.id = c.manga_id
+             WHERE c.id = ?1 AND c.download_path IS NULL AND m.source_id != ?3",
+            // A local title is a file here already.
+            params![chapter, now(), crate::local::SOURCE],
         )?;
     }
     tx.commit()?;
@@ -745,9 +772,12 @@ fn orphaned(conn: &Connection) -> Result<Vec<(i64, String, Option<String>, Vec<S
     Ok(found)
 }
 
-/// Every saved chapter already read, with its file.
+/// Every saved chapter already read, with its file. Those past the account's limits are left out.
 fn saved_read(conn: &Connection) -> Result<Vec<(i64, String)>> {
-    let mut stmt = conn.prepare("SELECT id, download_path FROM chapters WHERE download_path IS NOT NULL AND read ORDER BY id")?;
+    let mut stmt = conn.prepare(
+        "SELECT c.id, c.download_path FROM chapters c JOIN manga m ON m.id = c.manga_id
+         WHERE c.download_path IS NOT NULL AND c.read AND m.barred = 0 ORDER BY c.id",
+    )?;
     let files = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(files)
 }
@@ -778,7 +808,7 @@ fn read_queue(conn: &Connection, held_back: &HashMap<i64, i64>) -> Result<QueueV
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(QueueView { paused: settings::get::<bool>(conn, PAUSED).unwrap_or(false), held: false, asks: false, fits: None, queue })
+    Ok(QueueView { paused: settings::get::<bool>(conn, PAUSED).unwrap_or(false), stopped: None, held: false, asks: false, fits: None, queue })
 }
 
 /// The next chapter that is due, marked as being fetched. None while paused or out of room, or when nothing is due.
@@ -890,6 +920,23 @@ fn record(conn: &Connection, chapter: i64, attempts: i64, outcome: Result<Option
     Ok(())
 }
 
+/// Writes on the queue's first chapter that the disk is full, which is where `problems` looks,
+/// or with None takes that away again: chapters given up on over it get their tries back.
+fn note_disk(conn: &Connection, why: Option<&str>) -> Result<()> {
+    match why {
+        Some(why) => conn.execute(
+            "UPDATE downloads SET error = ?1, kind = ?2 WHERE NOT EXISTS (SELECT 1 FROM downloads WHERE kind = ?2)
+                 AND chapter_id = (SELECT chapter_id FROM downloads WHERE state = 'queued' ORDER BY position, chapter_id LIMIT 1)",
+            params![why, problems::DISK],
+        )?,
+        None => conn.execute(
+            "UPDATE downloads SET state = CASE state WHEN 'failed' THEN 'queued' ELSE state END, attempts = 0, retry_at = NULL, error = NULL, kind = NULL WHERE kind = ?1",
+            [problems::DISK],
+        )?,
+    };
+    Ok(())
+}
+
 /// Queues again the chapters of a source that were given up on while it was down.
 fn revive(conn: &Connection, source: i64) -> Result<usize> {
     Ok(conn.execute(
@@ -922,7 +969,10 @@ fn free_space(_: &Path) -> Option<u64> {
 pub(crate) fn clean(name: &str) -> String {
     let safe: String = name.chars().map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '_' } else { c }).collect();
     let safe: String = safe.trim().trim_end_matches('.').trim().chars().take(120).collect();
-    let reserved = ["CON", "PRN", "AUX", "NUL"].iter().any(|word| safe.eq_ignore_ascii_case(word));
+    // Windows keeps these for devices, with or without an ending after them.
+    let stem = safe.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
+    let port = stem.strip_prefix("COM").or_else(|| stem.strip_prefix("LPT")).is_some_and(|n| n.len() == 1 && ("1"..="9").contains(&n));
+    let reserved = port || matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL");
     match safe.as_str() {
         "" | "." | ".." => "_".into(),
         _ if reserved => format!("_{safe}"),
@@ -1201,5 +1251,44 @@ mod tests {
         assert!(inside("Src/Title/Ch 1") && inside("Src/Title/Ch 1.cbz"));
         assert!(!inside("") && !inside("../x") && !inside("Src/../../x") && !inside("/etc"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_full_disk_costs_no_tries() {
+        let mut conn = database();
+        add(&mut conn, &[12, 10]).unwrap();
+        for _ in 0..3 {
+            note_disk(&conn, Some("Less than 500 MB is free")).unwrap();
+        }
+        let errors =
+            |conn: &Connection| read_queue(conn, &HashMap::new()).unwrap().queue.into_iter().map(|q| (q.chapter_id, q.attempts, q.error)).collect::<Vec<_>>();
+        assert_eq!(errors(&conn), [(12, 0, Some("Less than 500 MB is free".into())), (10, 0, None)], "said once, on the first");
+        // One given up on over it, by a Mango from before, comes back too.
+        conn.execute("UPDATE downloads SET state = 'failed', attempts = 5, kind = 'disk' WHERE chapter_id = 10", []).unwrap();
+        note_disk(&conn, None).unwrap();
+        assert_eq!(states(&conn), [(12, "queued".into(), 0), (10, "queued".into(), 0)]);
+        assert!(errors(&conn).iter().all(|(.., error)| error.is_none()));
+    }
+
+    #[test]
+    fn what_is_not_downloads_to_touch() {
+        let mut conn = database();
+        conn.execute_batch(
+            "INSERT INTO manga (id, source_id, url, title, in_library) VALUES (2, 0, 'Local', 'Local', 1), (3, 8, '/c', 'Past the limits', 0);
+             UPDATE manga SET barred = 2 WHERE id = 3;
+             INSERT INTO chapters (id, manga_id, url, name, source_order, fetched_at, read, download_path) VALUES
+                 (20, 2, 'Local/1.cbz', 'One', 0, 0, 0, NULL), (30, 3, '/c/1', 'One', 0, 0, 1, 'c.cbz');
+             UPDATE chapters SET download_path = 'a.cbz' WHERE id = 11;",
+        )
+        .unwrap();
+        assert_eq!(add(&mut conn, &[20]).unwrap(), 0, "a local chapter is a file already");
+        assert_eq!(saved_read(&conn).unwrap(), [(11, "a.cbz".to_owned())], "what the account may not see is not counted or deleted");
+    }
+
+    #[test]
+    fn names_windows_keeps_for_devices() {
+        for (name, safe) in [("COM1", "_COM1"), ("lpt9", "_lpt9"), ("Con. Artist", "_Con. Artist"), ("COM10", "COM10"), ("Comet", "Comet"), ("COM0", "COM0")] {
+            assert_eq!(clean(name), safe);
+        }
     }
 }

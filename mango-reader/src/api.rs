@@ -504,11 +504,15 @@ async fn get_proxy(Me(app): Me) -> Result<Json<serde_json::Value>> {
 
 /// The proxy the sources reach sites through, all of them or those named. The extension
 /// host is restarted to learn of it, at its next call. A password left empty keeps the one
-/// already there, for the same name: it is never sent back to be sent again.
+/// already there, for the same address and name: it is never sent back to be sent again, and
+/// never given to another proxy than the one it was entered for.
 async fn put_proxy(State(server): State<Spaces>, Me(app): Me, Json(mut proxy): Json<Proxy>) -> Result<Json<serde_json::Value>> {
     may_set_proxy(&app)?;
     let before = app.host.proxy();
-    if proxy.password.is_empty() && proxy.username.trim() == before.username {
+    if proxy.password.is_empty() && !before.password.is_empty() && !proxy.username.trim().is_empty() {
+        if proxy.url.trim().trim_end_matches('/') != before.url || proxy.username.trim() != before.username {
+            return Err(AppError::bad_request("The proxy's address or name changed. Enter the password again: the saved one is not sent elsewhere."));
+        }
         proxy.password = before.password;
     }
     let proxy = proxy.checked()?;
@@ -624,8 +628,14 @@ async fn update_all(State(server): State<Spaces>, Me(app): Me) -> Result<Json<Va
     Ok(Json(json!({ "results": results })))
 }
 
-async fn remove_extension(Me(app): Me, Path(pkg): Path<String>) -> Result<Json<Value>> {
-    app.stores.remove(&pkg).await?;
+/// Takes an extension out of the account. A limited account that had it from the admins loses
+/// it with them, and the host lets go of it once no account is left that uses it.
+async fn remove_extension(State(server): State<Spaces>, Me(app): Me, Path(pkg): Path<String>) -> Result<Json<Value>> {
+    let shared = app.stores.remove(&pkg).await?;
+    server.follow_extensions().await;
+    if shared {
+        app.stores.let_go(&pkg).await?;
+    }
     Ok(Json(json!({ "removed": true })))
 }
 
@@ -988,7 +998,6 @@ async fn stop_updates(Me(app): Me) -> Json<Status> {
     Json(app.updates.stop())
 }
 
-/// Sends a message to the address set for notifications, so it can be tried.
 /// Whether a header goes with notifications, and its name. Its value is never sent back.
 async fn notify_header(Me(app): Me) -> Result<Json<Value>> {
     let set = app.db.call(|conn| Ok(settings::get::<String>(conn, notify::HEADER))).await?;
@@ -1169,16 +1178,16 @@ async fn migrate_title(Me(app): Me, Path((id, to)): Path<(i64, i64)>, Json(optio
         app.titles.fetch(to, !target.initialized, true).await?;
     }
     // A cover set by hand is a file of the old title's: the new one gets a copy before it is named there.
-    let custom = app
+    let (title, custom) = app
         .db
         .call(move |conn| {
-            Ok(rusqlite::OptionalExtension::optional(conn.query_row("SELECT thumbnail_url FROM manga WHERE id = ?1", [id], |r| r.get::<_, Option<String>>(0)))?
-                .flatten())
+            let title = migrate::lands_on(conn, id, to)?;
+            Ok((title, conn.query_row("SELECT thumbnail_url FROM manga WHERE id = ?1", [id], |r| r.get::<_, Option<String>>(0))?))
         })
         .await?;
-    if let Some(mark) = custom.as_deref().and_then(|url| url.strip_prefix(crate::titles::CUSTOM_COVER)).filter(|_| id != to) {
+    if let Some(mark) = custom.as_deref().and_then(|url| url.strip_prefix(crate::titles::CUSTOM_COVER)) {
         // A cover file that is gone does not stop the move; the new title shows it gone too.
-        if let Err(e) = app.images.copy_cover(id, to, mark).await {
+        if let Err(e) = app.images.copy_cover(id, title, mark).await {
             tracing::warn!("moving title {id}: its cover set by hand was not copied: {}", e.message);
         }
     }
@@ -1396,7 +1405,7 @@ async fn bulk(Me(app): Me, Json(body): Json<BulkChange>) -> Result<Json<Value>> 
         "unread" => Bulk::Unread,
         "remove" => Bulk::Remove,
         "categories" => Bulk::Categories { ids: body.categories, replace: body.replace },
-        _ => return Err(AppError::bad_request("action takes read, unread, remove or categories")),
+        _ => return Err(AppError::bad_request("action takes download, read, unread, remove or categories")),
     };
     let (ids, read) = (body.ids.clone(), matches!(action, Bulk::Read));
     app.db.call(move |conn| library::bulk(conn, &body.ids, &action)).await?;

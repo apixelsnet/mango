@@ -82,6 +82,9 @@ const AHEAD_CHAPTERS: usize = 2;
 /// A chapter with no page asked for in this long is no longer fetched ahead.
 const AHEAD_IDLE: Duration = Duration::from_secs(120);
 
+/// How old a cover's file is before `tidy_covers` may take it.
+const COVER_SETTLED: Duration = Duration::from_secs(24 * 3600);
+
 /// A picture, shared rather than copied between the cache, the disk and the answer.
 pub struct Image {
     pub bytes: Bytes,
@@ -89,7 +92,7 @@ pub struct Image {
 }
 
 impl Image {
-    /// Accepts only what is recognisably an image, so a source cannot hand the browser a page of its own.
+    /// Accepts only what is recognizably an image, so a source cannot hand the browser a page of its own.
     fn checked(bytes: impl Into<Bytes>) -> Result<Self> {
         let bytes = bytes.into();
         match sniff(&bytes) {
@@ -113,7 +116,7 @@ impl Archives {
             }
         }
         let mut names: Vec<String> = list().into_iter().filter(|name| !name.ends_with('/') && !name.eq_ignore_ascii_case("ComicInfo.xml")).collect();
-        names.sort();
+        names.sort_by(|a, b| local::natural_cmp(a, b));
         let names = Arc::new(names);
         if held.len() >= ARCHIVES_KEPT {
             held.clear();
@@ -318,7 +321,12 @@ impl Images {
             Some(bytes) => Image::checked(bytes)?,
             None => {
                 let _once = self.locks.lock(format!("cover:{name}")).await;
-                let (bytes, fetched) = match read(cached.clone()).await {
+                // Whoever held the lock before may have kept it by now.
+                let held = match read(kept.clone()).await {
+                    Some(bytes) => Some(bytes),
+                    None => read(cached.clone()).await,
+                };
+                let (bytes, fetched) = match held {
                     Some(bytes) => (bytes, false),
                     None => {
                         let opts = Call { source: Some(source), ..Call::default() };
@@ -373,12 +381,58 @@ impl Images {
     }
 
     /// Where a library title's cover is kept once it was shown.
-    pub fn kept_cover(&self, manga: i64, url: &str) -> PathBuf {
+    fn kept_cover(&self, manga: i64, url: &str) -> PathBuf {
         self.covers.join(format!("{manga}-{:08x}", fnv(url)))
     }
 
+    /// A cover given by hand. The mark is made here and is hexadecimal; anything else in its
+    /// place names no file, so it cannot lead out of the folder.
     fn custom_cover(&self, manga: i64, mark: &str) -> PathBuf {
+        let mark = if mark.bytes().all(|b| b.is_ascii_hexdigit()) { mark } else { "none" };
         self.covers.join(format!("{manga}-custom-{mark}"))
+    }
+
+    /// The file of a library title's cover, by the address the title carries.
+    pub fn cover_file(&self, manga: i64, url: &str) -> PathBuf {
+        match url.strip_prefix(CUSTOM_COVER) {
+            Some(mark) => self.custom_cover(manga, mark),
+            None => self.kept_cover(manga, url),
+        }
+    }
+
+    /// Deletes the covers nothing shows any more: of titles that are gone, and those a source
+    /// has since given another address. One written lately stays, as its title may not name
+    /// it yet. Answers how many files went.
+    pub async fn tidy_covers(&self) -> Result<usize> {
+        let titles: HashMap<i64, String> = self
+            .db
+            .call(|conn| {
+                let mut stmt = conn.prepare("SELECT id, thumbnail_url FROM manga WHERE thumbnail_url IS NOT NULL")?;
+                let titles = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+                Ok(titles)
+            })
+            .await?;
+        let images = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut gone = 0;
+            for entry in fs::read_dir(&images.covers).into_iter().flatten().flatten() {
+                let name = entry.file_name();
+                let Some(name) = name.to_str() else { continue };
+                let Some(title) = name.split('-').next().and_then(|id| id.parse::<i64>().ok()) else { continue };
+                let shown = titles.get(&title).map(|url| images.cover_file(title, url));
+                let own = |file: &Path| file.file_name().and_then(|file| file.to_str()) == Some(name);
+                if shown.is_some_and(|file| own(&file) || own(&small_copy(&file))) {
+                    continue;
+                }
+                let old = entry.metadata().and_then(|meta| meta.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age > COVER_SETTLED));
+                if old && fs::remove_file(entry.path()).is_ok() {
+                    gone += 1;
+                }
+            }
+            gone
+        })
+        .await
+        .map_err(|e| AppError::internal(e.to_string()))
     }
 
     /// Copies a title's cover set by hand to another title, for a title moved to another
@@ -1307,5 +1361,45 @@ mod tests {
         budget.leave(&two);
         assert_eq!(*budget.dirs.lock().unwrap(), [one]);
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_thousand_pages_stay_in_order() {
+        let names = vec!["1000.jpg".to_owned(), "101.jpg".into(), "100.jpg".into(), "ComicInfo.xml".into(), "999.jpg".into()];
+        let listed = Archives::default().names(Path::new("x.cbz"), SystemTime::now(), || names);
+        assert_eq!(*listed, ["100.jpg", "101.jpg", "999.jpg", "1000.jpg"]);
+    }
+
+    #[tokio::test]
+    async fn covers_nothing_shows_are_let_go() {
+        let dir = std::env::temp_dir().join(format!("mango-covers-{:08x}", fnv(&format!("{:?}", Instant::now()))));
+        let covers = dir.join("covers");
+        fs::create_dir_all(&covers).unwrap();
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        db.now(|conn| {
+            conn.execute_batch(
+                "INSERT INTO manga (id, source_id, url, title, in_library, thumbnail_url) VALUES
+                     (1, 7, '/a', 'Alpha', 1, 'https://example.org/new.jpg'), (2, 7, '/b', 'Beta', 1, 'custom:abcd')",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let host = Host::new(crate::config::HostConfig::default(), dir.clone(), &dir).unwrap();
+        let images = Images::new(db, host, Local::new(dir.join("local")), &dir, CacheBudget::new(1));
+        let file = |id: i64, url: &str| images.cover_file(id, url).file_name().unwrap().to_str().unwrap().to_owned();
+        let (new, old) = (file(1, "https://example.org/new.jpg"), file(1, "https://example.org/old.jpg"));
+        let kept = [new.clone(), format!("{new}-small"), "2-custom-abcd".into(), "notes.txt".into()];
+        let gone = [old.clone(), format!("{old}-small"), "2-custom-ffff".into(), "9-00000000".into()];
+        let long_ago = SystemTime::now() - Duration::from_secs(3 * 24 * 3600);
+        for name in kept.iter().chain(&gone) {
+            fs::write(covers.join(name), b"x").unwrap();
+            fs::OpenOptions::new().write(true).open(covers.join(name)).unwrap().set_modified(long_ago).unwrap();
+        }
+        fs::write(covers.join("1-11111111"), b"x").unwrap();
+        assert_eq!(images.tidy_covers().await.unwrap(), 4);
+        assert!(kept.iter().all(|name| covers.join(name).exists()) && !gone.iter().any(|name| covers.join(name).exists()));
+        assert!(covers.join("1-11111111").exists(), "one written just now may not be named yet");
+        assert_eq!(images.custom_cover(1, "../../mango.db").parent(), Some(covers.as_path()), "a mark leads nowhere else");
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

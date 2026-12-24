@@ -452,7 +452,7 @@ export function zone(p: Prefs, x: number, y: number): 'next' | 'prev' | 'menu' {
   return hit;
 }
 
-/** The kernel of the sharpening filter: the center pixel against its four neighbours. */
+/** The kernel of the sharpening filter: the center pixel against its four neighbors. */
 export function sharpenKernel(amount: number): string {
   const k = (amount / 100) * 1.2;
   return `0 ${-k} 0 ${-k} ${1 + 4 * k} ${-k} 0 ${-k} 0`;

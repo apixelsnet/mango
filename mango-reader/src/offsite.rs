@@ -22,6 +22,10 @@ use std::time::Duration;
 pub const KEY: &str = "backup.remote";
 /// How the last sending went. Kept apart, so a backup never carries it.
 pub const LAST: &str = "backup.remoteLast";
+/// The backups let go of here that are still to be deleted there.
+pub const GONE: &str = "backup.remoteGone";
+/// The most of them remembered.
+const GONE_KEPT: usize = 200;
 /// The file written to check a place before it is kept, and deleted after.
 const CHECK: &str = "mango-check.txt";
 
@@ -99,24 +103,34 @@ impl Offsite {
     }
 
     /// Keeps a place once a file could be written there and deleted again. An empty secret
-    /// keeps the one set before, so the browser never has to hold it.
+    /// keeps the one set before, so the browser never has to hold it. It is kept for the same
+    /// address and user only: another address is not sent a password meant for this one.
     pub async fn set(&self, mut place: Place) -> Result<()> {
         place.url = place.url.trim().trim_end_matches('/').to_owned();
         place.bucket = place.bucket.trim().to_owned();
         place.region = place.region.trim().to_owned();
         place.prefix = place.prefix.trim().trim_start_matches('/').to_owned();
         place.user = place.user.trim().to_owned();
-        if place.secret.is_empty() {
-            if let Some(old) = self.place().await? {
-                place.secret = old.secret;
+        let old = self.place().await?;
+        if let Some(old) = old.as_ref().filter(|old| place.secret.is_empty() && !old.secret.is_empty()) {
+            if (place.kind, &place.url, &place.user) == (old.kind, &old.url, &old.user) {
+                place.secret = old.secret.clone();
+            } else if !place.user.is_empty() {
+                let what = if place.kind == Kind::S3 { "secret key" } else { "password" };
+                return Err(AppError::bad_request(format!("The address or the user changed. Enter the {what} again: the saved one is not sent elsewhere.")));
             }
         }
+        // Another place never had the backups still to be deleted at this one.
+        let moved = old.is_none_or(|old| (old.kind, old.url, old.bucket, old.prefix) != (place.kind, place.url.clone(), place.bucket.clone(), place.prefix.clone()));
         self.checked(&place)?;
         self.put(&place, CHECK, b"Mango checks that it can keep backups here.".to_vec()).await?;
         self.delete(&place, CHECK).await?;
         self.db
             .call(move |conn| {
                 settings::set(conn, KEY, &serde_json::to_value(&place).map_err(|e| AppError::internal(e.to_string()))?)?;
+                if moved {
+                    settings::forget(conn, GONE)?;
+                }
                 settings::forget(conn, LAST)
             })
             .await
@@ -126,6 +140,7 @@ impl Offsite {
         self.db
             .call(|conn| {
                 settings::forget(conn, KEY)?;
+                settings::forget(conn, GONE)?;
                 settings::forget(conn, LAST)
             })
             .await
@@ -136,13 +151,7 @@ impl Offsite {
     pub async fn send(&self, name: &str, file: Vec<u8>, gone: &[String]) -> Option<Sent> {
         let place = self.place().await.ok().flatten()?;
         let outcome = self.put(&place, name, file).await;
-        if outcome.is_ok() {
-            for old in gone {
-                if let Err(e) = self.delete(&place, old).await {
-                    tracing::warn!("backup: could not delete {old} where backups are copied: {e}");
-                }
-            }
-        }
+        self.let_go(&place, gone, outcome.is_ok()).await;
         let sent = Sent { at: now(), ok: outcome.is_ok(), name: Some(name.to_owned()), error: outcome.err().map(|e| e.message) };
         if let Some(error) = &sent.error {
             tracing::warn!("backup: could not copy {name} off this server: {error}");
@@ -150,6 +159,43 @@ impl Offsite {
         let kept = sent.clone();
         let _ = self.db.call(move |conn| settings::set(conn, LAST, &serde_json::to_value(&kept).unwrap_or_default())).await;
         Some(sent)
+    }
+
+    /// Deletes there the backups let go of here, when nothing new is to be sent.
+    pub async fn clear(&self, gone: &[String]) {
+        if let Ok(Some(place)) = self.place().await {
+            self.let_go(&place, gone, true).await;
+        }
+    }
+
+    /// Deletes backups at `place`, with those that could not be deleted before. While it does
+    /// not answer, and for the ones it will not delete, their names are kept for the next time.
+    async fn let_go(&self, place: &Place, gone: &[String], answers: bool) {
+        let mut names = self.db.call(|conn| Ok(settings::get::<Vec<String>>(conn, GONE))).await.ok().flatten().unwrap_or_default();
+        names.extend(gone.iter().filter(|name| !names.contains(name)).cloned().collect::<Vec<_>>());
+        if names.is_empty() {
+            return;
+        }
+        let mut left = Vec::new();
+        for name in names {
+            if !answers {
+                left.push(name);
+            } else if let Err(e) = self.delete(place, &name).await {
+                tracing::warn!("backup: could not delete {name} where backups are copied, trying again with the next backup: {e}");
+                left.push(name);
+            }
+        }
+        left.drain(..left.len().saturating_sub(GONE_KEPT));
+        let kept = self
+            .db
+            .call(move |conn| match left.is_empty() {
+                true => settings::forget(conn, GONE),
+                false => settings::set(conn, GONE, &json!(left)),
+            })
+            .await;
+        if let Err(e) = kept {
+            tracing::warn!("backup: could not note what is still to be deleted: {e}");
+        }
     }
 
     /// Whether `name` is the backup last sent, and it went.
@@ -366,5 +412,36 @@ mod tests {
         assert!(offsite.checked(&no_key).is_err());
         let local = Offsite::new(Db::open(std::path::Path::new(":memory:")).unwrap(), true).unwrap();
         assert!(local.checked(&bucket("http://10.0.0.2:9000")).is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_secret_stays_with_the_address_it_was_given_for() {
+        let db = Db::open(std::path::Path::new(":memory:")).unwrap();
+        let offsite = Offsite::new(db.clone(), false).unwrap();
+        db.now(|conn| settings::set(conn, KEY, &serde_json::to_value(bucket("https://s3.example.org")).unwrap())).unwrap();
+        let mut elsewhere = bucket("https://s3.example.com");
+        elsewhere.secret.clear();
+        let refused = offsite.set(elsewhere).await.unwrap_err();
+        assert!(refused.message.contains("secret key again"), "{}", refused.message);
+        assert_eq!(offsite.place().await.unwrap().unwrap().url, "https://s3.example.org", "the place before stands");
+    }
+
+    #[tokio::test]
+    async fn what_could_not_be_deleted_is_tried_again() {
+        let db = Db::open(std::path::Path::new(":memory:")).unwrap();
+        let offsite = Offsite::new(db.clone(), true).unwrap();
+        let names = |list: &[&str]| list.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
+        let waiting = |db: &Db| db.now(|conn| Ok(settings::get::<Vec<String>>(conn, GONE))).unwrap();
+        offsite.clear(&names(&["a"])).await;
+        assert_eq!(waiting(&db), None, "with no place set there is nothing to delete");
+
+        // A port nothing listens at.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let closed = format!("http://{}", listener.local_addr().unwrap());
+        drop(listener);
+        db.now(|conn| settings::set(conn, KEY, &serde_json::to_value(bucket(&closed)).unwrap())).unwrap();
+        assert!(!offsite.send("c", b"x".to_vec(), &names(&["a"])).await.unwrap().ok);
+        offsite.clear(&names(&["b", "a"])).await;
+        assert_eq!(waiting(&db), Some(names(&["a", "b"])));
     }
 }

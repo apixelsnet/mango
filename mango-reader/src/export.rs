@@ -45,6 +45,10 @@ fn viewer_flags(mode: Option<&str>) -> Option<i32> {
 /// Mango's keys in as theirs.
 pub(crate) const SETTINGS_FIELD: u32 = 7001;
 
+/// The titles a backup holds, for a query that names them `m`: the library's, the ones an
+/// account's limits keep out of its sight for now, and what is merged into either.
+const HELD: &str = "(m.in_library OR m.barred = 2 OR EXISTS (SELECT 1 FROM manga hd WHERE hd.id = m.merged_into AND (hd.in_library OR hd.barred = 2)))";
+
 /// The library as a backup file.
 pub fn write(conn: &Connection) -> Result<Vec<u8>> {
     let mut out = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
@@ -68,10 +72,10 @@ pub fn write(conn: &Connection) -> Result<Vec<u8>> {
         "SELECT tracker, library_id, media_id, url, title, last_chapter_read, total_chapters, score, status, started_at, finished_at
          FROM tracks WHERE manga_id = ?1 ORDER BY tracker",
     )?;
-    let mut titles = conn.prepare(
+    let mut titles = conn.prepare(&format!(
         "SELECT id, source_id, url, title, artist, author, description, genre, status, thumbnail_url, added_at, reader_mode, update_strategy, note, rating
-         FROM manga WHERE in_library OR merged_into IS NOT NULL ORDER BY id",
-    )?;
+         FROM manga m WHERE {HELD} ORDER BY id",
+    ))?;
     let mut rows = titles.query([])?;
     while let Some(r) = rows.next()? {
         let id: i64 = r.get(0)?;
@@ -165,8 +169,7 @@ pub fn write(conn: &Connection) -> Result<Vec<u8>> {
     }
 
     // The names of the sources the titles come from, so a reader can say which are missing.
-    let mut sources =
-        conn.prepare("SELECT s.id, s.name FROM sources s WHERE s.id IN (SELECT source_id FROM manga WHERE in_library OR merged_into IS NOT NULL) ORDER BY s.id")?;
+    let mut sources = conn.prepare(&format!("SELECT s.id, s.name FROM sources s WHERE s.id IN (SELECT source_id FROM manga m WHERE {HELD}) ORDER BY s.id"))?;
     let mut rows = sources.query([])?;
     while let Some(r) = rows.next()? {
         let source = BackupSource { source_id: r.get(0)?, name: r.get(1)? };
@@ -363,5 +366,25 @@ mod tests {
         assert_eq!(date(951_782_400), (2000, 2, 29));
         assert_eq!(viewer_flags(Some("rtl")), Some(2));
         assert_eq!(viewer_flags(None), None);
+    }
+
+    #[test]
+    fn only_what_the_library_holds_goes_out() {
+        let conn = database();
+        // Beta is merged into Alpha; Delta into Gamma, which left the library; the limits of
+        // the account hide Epsilon, with Zeta merged into it, and bar Eta, which was only browsed.
+        conn.execute_batch(
+            "INSERT INTO manga (id, source_id, url, title, in_library) VALUES
+                 (1, 7, 'alpha', 'Alpha', 1), (2, 7, 'beta', 'Beta', 0), (3, 7, 'gamma', 'Gamma', 0), (4, 7, 'delta', 'Delta', 0),
+                 (5, 7, 'epsilon', 'Epsilon', 0), (6, 7, 'zeta', 'Zeta', 0), (7, 7, 'eta', 'Eta', 0);
+             UPDATE manga SET merged_into = 1 WHERE id = 2; UPDATE manga SET merged_into = 3 WHERE id = 4; UPDATE manga SET merged_into = 5 WHERE id = 6;
+             UPDATE manga SET barred = 2 WHERE id = 5; UPDATE manga SET barred = 1 WHERE id IN (6, 7);",
+        )
+        .unwrap();
+        let mut fresh = database();
+        import::run(&mut fresh, &write(&conn).unwrap(), &|_, _| {}).unwrap();
+        let mut stmt = fresh.prepare("SELECT url FROM manga ORDER BY url").unwrap();
+        let got = stmt.query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<Vec<String>>>().unwrap();
+        assert_eq!(got, ["alpha", "beta", "epsilon", "zeta"]);
     }
 }

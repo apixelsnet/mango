@@ -260,3 +260,11 @@ Since the same day the host writes the stack of a source call that failed in an 
 ## Covers at public addresses only (2026-11-14)
 
 A cover's address comes from the source's site and was fetched as given, with the source's client. It is now held to public addresses: the socket refuses to connect to this machine, a private network or a shared one, before anything is sent, after each redirect too, and for a name that resolves to such an address (`PublicSockets` in `Main.kt`). The source's own site is let through, since a source that reads a server on the owner's own network has its covers there, and so is the proxy the owner set. Checked on Linux: covers named at 127.0.0.1, 169.254.169.254 and 10.0.0.1 were refused with "Not a public address", and real covers still came.
+
+## Whole pictures, and a list that survives (2026-12-24)
+
+- **A picture is read in full before it is sent on**, up to 64 MB, and goes out with its length. It used to be passed on as it came in, and a source that broke off half way still ended as a complete answer: the core kept the cut page, in the page cache and in downloads, for good (reproduced on Java 24). Now such a page is an error and is asked for again.
+- **`installed.json` is written beside its place and renamed into it.** If it cannot be read all the same, the host makes it anew from the jars it holds, rather than not starting. Installing and removing no longer write it at the same time.
+- **A host that dies soon after it started counts as failed wherever that is noticed**, so the wait before the next start grows as it was meant to. Its child processes go with it.
+
+Checked on Linux: `smoke.py` of the host and of the core; a picture cut off half way asked of eight sources, an error from each; and a list cut in half, after which the extension still answered.

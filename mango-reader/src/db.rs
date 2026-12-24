@@ -34,6 +34,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/021_notes.sql"),
     include_str!("../migrations/022_limits.sql"),
     include_str!("../migrations/023_sign_in.sql"),
+    include_str!("../migrations/024_merged_tracks.sql"),
 ];
 
 /// Now, in epoch seconds: the unit of every time the database stores.
@@ -196,5 +197,22 @@ mod tests {
         let owner: (i64, String, i64) = conn.query_row("SELECT id, password, admin FROM users", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
         assert_eq!(owner, (1, "hash".into(), 1));
         assert_eq!(state(&conn, "auth.password").unwrap(), None);
+    }
+
+    #[test]
+    fn links_of_merged_titles_move_up() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(&MIGRATIONS[..23].concat()).unwrap();
+        conn.execute_batch(
+            "PRAGMA user_version = 23;
+             INSERT INTO manga (id, source_id, url, title, in_library) VALUES (1, 7, '/a', 'A', 1), (2, 7, '/b', 'B', 0), (3, 7, '/c', 'C', 0), (4, 7, '/d', 'D', 1);
+             UPDATE manga SET merged_into = 1, merged_at = id WHERE id IN (2, 3);
+             INSERT INTO tracks (manga_id, tracker, media_id) VALUES (1, 1, 10), (2, 1, 20), (2, 2, 21), (3, 2, 21), (3, 3, 30), (4, 1, 40);",
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let mut stmt = conn.prepare("SELECT manga_id, tracker, media_id FROM tracks ORDER BY 1, 2").unwrap();
+        let links = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().collect::<rusqlite::Result<Vec<(i64, i64, i64)>>>().unwrap();
+        assert_eq!(links, [(1, 1, 10), (1, 2, 21), (1, 3, 30), (2, 1, 20), (4, 1, 40)]);
     }
 }

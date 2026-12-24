@@ -4,7 +4,7 @@ Add stores, browse the catalog, install, update and remove extensions.
 
 ## MVP
 
-- Add a store by URL (`repo.json` or `index.pb`). More than one store allowed. A store that is there already under another address is recognised by its signing key and not added twice.
+- Add a store by URL (`repo.json` or `index.pb`). More than one store allowed. A store that is there already under another address is recognized by its signing key and not added twice.
 - Parse the index in Rust. Browsing the catalog never starts the JVM.
 - List with search, language filter and content-warning filter. NSFW hidden by default.
 - Install: download the JAR (APK as fallback), check sha256 and signing key, hand to the host.

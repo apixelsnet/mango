@@ -2,6 +2,23 @@
 
 What changed for people who read with Mango, in plain words. Changes to how Mango is built and tested are left out; the release pages list every pull request. Versions follow `MAJOR.MINOR.PATCH`. Notes for versions before 1.5.2 are on the [releases page](https://github.com/apixelsnet/mango/releases).
 
+## Unreleased
+
+### Fixed
+- **Pages cut off half way are no longer kept.** When a source broke off in the middle of a page, half a picture could end up in your downloads for good. Mango now asks for it again.
+- **Moving a title that is merged from several sources** takes all of them along, with what you read on each. The others used to disappear from the library.
+- **Downloaded chapters a source has removed** stay in their place in the list, so next and previous lead to the right chapter.
+- **Refresh from the source** asks every source of a merged title.
+- **Merging titles keeps their tracker links.** The tracker stopped moving when only the merged title was linked. Titles merged before are put right too.
+- **A full disk holds the download queue** and says so, rather than giving up on every chapter.
+- **Restoring a backup** leaves merged titles merged, and no longer brings back titles you had removed.
+- **Removing an extension** as an admin also removes it from accounts with limits.
+- **Kept passwords stay with their address**: when you change the address or user name of the proxy or of the remote backup, its password is asked for again.
+- **`mango reset-password`** also removes app passwords and API tokens.
+- **Backups let go of are deleted from the remote place** also when it could not be reached the first time.
+- Covers no title uses any more are deleted. Titles past an account's limits are no longer offered to go on with. Chapters with 1,000 pages or more are read in the right order.
+- One account's damaged library no longer stops Mango from starting for everyone.
+
 ## 1.8.1 — 2026-12-23
 
 ### Fixed

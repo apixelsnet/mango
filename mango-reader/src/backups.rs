@@ -101,6 +101,8 @@ impl Backups {
         let (mut saved, file, gone) = outcome?;
         if !(saved.unchanged && self.offsite.sent_last(&saved.name).await) {
             saved.sent = self.offsite.send(&saved.name, file, &gone).await;
+        } else {
+            self.offsite.clear(&gone).await;
         }
         Ok(saved)
     }

@@ -32,7 +32,8 @@ const CHUNK: usize = 256 << 10;
 /// Names are UTF-8: bit 11 of the flags.
 const UTF8: u16 = 1 << 11;
 const MAX32: u64 = u32::MAX as u64;
-/// The local source's words for a title's status, by Mango's number for it.
+/// The local source's words for a title's status, by Mango's number for it. They are the
+/// format's, spelled as the apps that read it expect.
 const STATUS: [&str; 7] = ["Unknown", "Ongoing", "Completed", "Licensed", "Publishing finished", "Cancelled", "On hiatus"];
 
 /// One title's folder in the zip.
@@ -101,7 +102,7 @@ pub async fn plan(db: &Db, images: &Images, downloads: &Path) -> Result<Vec<Titl
             }
             taken.insert(folder.to_lowercase());
             let info = comic_info(&name, [author.as_deref(), artist.as_deref(), summary.as_deref(), genre.as_deref()], status);
-            let cover = cover.map(|url| images.kept_cover(id, &url)).filter(|kept| kept.is_file());
+            let cover = cover.map(|url| images.cover_file(id, &url)).filter(|kept| kept.is_file());
             titles.push(Title { folder, info, cover, chapters: Vec::new() });
         }
         if let Some(title) = titles.last_mut() {

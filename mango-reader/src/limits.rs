@@ -213,6 +213,15 @@ pub fn give(conn: &mut Connection, offered: &[Given]) -> Result<()> {
         return Ok(());
     }
     let tx = conn.transaction()?;
+    // What was given here and no admin has any more goes. What the account installed itself,
+    // before it had limits, came from a repository of its own and stays.
+    let given = tx
+        .prepare("SELECT pkg FROM extensions WHERE store_id IS NULL AND pkg != ?1")?
+        .query_map([LOCAL_PKG], |r| r.get(0))?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
+    for pkg in given.iter().filter(|pkg| !offered.iter().any(|ext| ext.pkg == **pkg)) {
+        tx.execute("DELETE FROM extensions WHERE pkg = ?1", [pkg])?;
+    }
     for ext in offered.iter().filter(|ext| ext.pkg != LOCAL_PKG && ext.sources.iter().any(|s| limits.allow(s.id, Some(ext.rating)))) {
         let (version_name, version_code, lib) = &ext.version;
         let fresh = tx.execute(
@@ -343,5 +352,36 @@ mod tests {
         let conn = database();
         db::set_state(&conn, KEY, "{oops").unwrap();
         assert!(!read(&conn).unwrap().allows(&conn, 1).unwrap());
+    }
+
+    #[test]
+    fn what_the_admins_take_out_goes_from_a_limited_account() {
+        let admin = database();
+        let mut kid = Connection::open_in_memory().unwrap();
+        kid.execute_batch("PRAGMA foreign_keys = ON").unwrap();
+        db::migrate(&mut kid).unwrap();
+        crate::local::Local::register(&kid).unwrap();
+        // One of its own, from before it had limits.
+        kid.execute_batch(
+            "INSERT INTO stores (id, url, index_url, name, signing_key, added_at) VALUES (1, 'u', 'i', 'n', 'k', 0);
+             INSERT INTO extensions (pkg, store_id, name, version_name, version_code, lib, content_warning, installed_at, updated_at) VALUES ('own', 1, 'Own', '1', 1, '1.6', 1, 0, 0);",
+        )
+        .unwrap();
+        limit(&mut kid, Content::Mixed, None);
+        give(&mut kid, &extensions(&admin).unwrap()).unwrap();
+        let names = |conn: &Connection| -> Vec<String> {
+            conn.prepare("SELECT pkg FROM extensions WHERE pkg != ?1 ORDER BY pkg")
+                .unwrap()
+                .query_map([LOCAL_PKG], |r| r.get(0))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect()
+        };
+        assert_eq!(names(&kid), ["mixed", "own", "safe"]);
+        admin.execute("DELETE FROM extensions WHERE pkg = 'mixed'", []).unwrap();
+        give(&mut kid, &extensions(&admin).unwrap()).unwrap();
+        assert_eq!(names(&kid), ["own", "safe"]);
+        assert_eq!(ids(&kid, "SELECT id FROM sources WHERE id IN (1, 2)"), [1], "its sources go with it");
+        assert_eq!(ids(&kid, "SELECT id FROM sources WHERE id = 0"), [0], "the local source is nobody's to take");
     }
 }

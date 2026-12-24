@@ -239,7 +239,7 @@ fn reset_password() -> Result<(), String> {
     // A database from before there were accounts learns of them first.
     db::migrate(&mut conn).map_err(|e| e.to_string())?;
     auth::reset(&conn).map_err(|e| e.to_string())?;
-    println!("The first account's password is removed and it is signed out.\nRestart Mango, then open it to set a new one.");
+    println!("The first account's password and its other ways in are removed, and it is signed out.\nRestart Mango, then open it to set a new one.");
     Ok(())
 }
 

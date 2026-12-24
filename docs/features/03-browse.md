@@ -24,7 +24,7 @@ Code: `mango-reader/src/titles.rs`, `images.rs`; UI in `mango-reader/ui/src/rout
 - Every title a source shows is stored, in the library or not, so it has an id, a cached cover and a place for chapters. A title page opens from the database; details and chapters are fetched the first time and on request.
 - Global search asks each source on its own, five at a time, with a 30 s limit each. It covers pinned sources if there are any, else the sources in the languages picked on Browse. Until 2026-11-12 it stopped at 20 sources; see "Global search: pinned or all" below. It starts from the field at the top of Browse, and its results carry the field for another try. Until 2026-10-13 the field was in the header of every screen, where it stood beside the library's own and was taken for it.
 - The source list keeps to English until other languages are picked, or to every language when no source is English. The language pills sit behind a small button in the page head; "All" lifts the limit.
-- Covers and pages go through the host and are kept on disk. Only what is recognisably an image is passed on to the browser.
+- Covers and pages go through the host and are kept on disk. Only what is recognizably an image is passed on to the browser.
 - A JPEG cover over 256 KB is decoded at a half, quarter or eighth of its size (no smaller than 600×900) and saved again before it is kept or sent, one at a time; some sources hand out 10 to 20 MB scans. Other formats, progressive JPEGs over 16 MP and covers with an EXIF turn are left as they came.
 - Checked on Linux and Windows by `smoke.py` (popular 0.3 to 0.7 s, title with chapters 0.9 s, cover 0.1 to 0.3 s) and by hand in a browser.
 
@@ -126,3 +126,7 @@ Checked by `svelte-check`, by the renderer run on plain text, every kind of Mark
 A search on a source, its words and its filters, can be kept under a name ("Save this search", there once a search is on show). Kept ones show as chips over the results on every visit; one tap asks the source again, and the filter panel shows what the search is narrowed by. Each has a Forget button. They are kept for each source by itself in the account's settings (`searches.<source>`), so they follow the account to other devices and into backups. Filters are named by their place in the source's list, as in any search; when a source moves its filters, those that no longer fit are left out of the panel. Code: `routes/Source.svelte`, `lib/SourceFilters.svelte`.
 
 Checked by `e2e/searches.spec.ts` and in a browser against a real source.
+
+## Covers let go of (2026-12-24)
+
+A cover is kept under its title's number and a mark of its address. When a source gave a title another address, or the title was let go of, the old file stayed in `covers/` for good. After each library update, files nothing names any more are deleted once they are a day old. A source or a backup can no longer name one of Mango's own covers as a title's cover. Checked by unit tests.

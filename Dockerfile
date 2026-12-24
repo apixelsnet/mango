@@ -7,7 +7,7 @@
 #   docker buildx build --target jars -o out .     the host's two jars alone
 #   docker build --target host -t mango-host .     the extension host on its own
 #   docker buildx build --target shell -o out .    the desktop shell for Linux
-#   docker buildx build --target notices -o out .  the licences of what Mango is built from
+#   docker buildx build --target notices -o out .  the licenses of what Mango is built from
 #
 # The host is three jars:
 #   mango-host.jar    our code (mango-extension-host/src)
@@ -137,8 +137,8 @@ RUN --mount=type=cache,id=mango-registry-$TARGETARCH,target=/usr/local/cargo/reg
  && cargo build --release --locked --target "$triple" \
  && cp "target/$triple/release/mango" /mango
 
-# ---------- other people's licences ----------
-# One text file: the licence of every crate in the server and in the desktop shell,
+# ---------- other people's licenses ----------
+# One text file: the license of every crate in the server and in the desktop shell,
 # then those of what the web UI carries. Only the manifests are read, so the two
 # programs' sources are stood in for by empty files.
 
@@ -154,7 +154,7 @@ COPY --from=ui /ui/node_modules/@fontsource/zen-kaku-gothic-new/LICENSE ui/zen-k
 RUN --mount=type=cache,id=mango-notices-registry,target=/usr/local/cargo/registry \
     mkdir mango-reader/src mango-desktop/src && touch mango-reader/src/main.rs mango-desktop/src/main.rs \
  && rule=-------------------------------------------------------------------------------- \
- && { echo "Mango is built from the work of others. Their licences follow: first the Rust" \
+ && { echo "Mango is built from the work of others. Their licenses follow: first the Rust" \
    && echo "crates in the server, then those in the desktop shell, then what the web UI carries." \
    && for part in "mango, the server:mango-reader" "mango-desktop, the desktop shell:mango-desktop"; do \
         printf '\n\n%s\n%s\n%s\n\n' "$rule" "${part%%:*}" "$rule" \
@@ -171,7 +171,7 @@ RUN --mount=type=cache,id=mango-notices-registry,target=/usr/local/cargo/registr
 FROM scratch AS notices
 COPY --from=notices-build /THIRD-PARTY-LICENSES.txt /
 
-# What a release archive holds: the binary, the host beside it, and the licences.
+# What a release archive holds: the binary, the host beside it, and the licenses.
 FROM scratch AS dist
 COPY --from=core /mango /mango
 COPY --from=host-build /build/out /host

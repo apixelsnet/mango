@@ -26,6 +26,7 @@ MANGO_HOST_PROXY_URL=socks5://127.0.0.1:<that port>, MANGO_HOST_PROXY_SITES=prox
 MANGO_HOST_PROXY_USERNAME=smoke and MANGO_HOST_PROXY_PASSWORD=smoke-secret: it stands in
 for that proxy, checks the host signs in to it, and that a refused sign-in is told.
 """
+import hashlib
 import http.server
 import json
 import os
@@ -80,7 +81,14 @@ by_pkg = {e["packageName"]: e for e in index}
 
 
 def install(pkg):
-    return call("POST", "/extensions/install", {"url": by_pkg[pkg]["resources"]["jarUrl"], "sha256": hashes[pkg]["jar"]["sha256"]})
+    url, listed = by_pkg[pkg]["resources"]["jarUrl"], hashes.get(pkg)
+    if isinstance(listed, dict) and listed.get("jar"):
+        sha256 = listed["jar"]["sha256"]
+    else:
+        # Not every store publishes the hashes of its files.
+        with urllib.request.urlopen(url, timeout=60) as res:
+            sha256 = hashlib.sha256(res.read()).hexdigest()
+    return call("POST", "/extensions/install", {"url": url, "sha256": sha256})
 
 
 ext, ms = install(TEST_PKG)

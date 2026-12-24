@@ -54,7 +54,7 @@ const OPEN_ARCHIVES: usize = 8;
 pub struct Local {
     root: PathBuf,
     /// Archives read lately, the latest first; see `Opened`.
-    open: Arc<Mutex<VecDeque<Arc<Mutex<Opened>>>>>,
+    open: Arc<Mutex<VecDeque<(PathBuf, Stamp, Arc<Mutex<Opened>>)>>>,
     /// Each archive's ComicInfo.xml, or that it has none, with the size and time of change
     /// of the file it was read from.
     infos: Arc<Mutex<HashMap<PathBuf, (Stamp, Option<String>)>>>,
@@ -68,10 +68,9 @@ const KNOWN_INFOS: usize = 20_000;
 
 /// An archive kept open, so that a chapter read page by page is opened and its names sorted
 /// once.
-/// It is opened again when its file changed since: another size or time of change.
+/// It is opened again when its file changed since: another size or time of change. Both are
+/// kept beside it rather than in it, so looking through the open ones waits for none of them.
 struct Opened {
-    path: PathBuf,
-    stamp: Stamp,
     archive: Archive,
     /// Its pages' names, in reading order.
     names: Vec<String>,
@@ -186,36 +185,36 @@ impl Local {
     fn archive<T>(&self, path: &Path, work: impl FnOnce(&mut Opened) -> Result<T>) -> Result<T> {
         let meta = fs::metadata(path).map_err(|_| AppError::not_found("This chapter is no longer in the local folder"))?;
         let stamp = (meta.len(), meta.modified().ok());
-        let held = {
+        let known = {
             let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
-            let at = open.iter().position(|one| {
-                let one = one.lock().unwrap_or_else(|e| e.into_inner());
-                one.path == path && one.stamp == stamp
-            });
-            match at.and_then(|at| open.remove(at)) {
-                Some(found) => {
-                    open.push_front(found.clone());
-                    found
-                }
-                None => {
-                    let mut archive = Archive::open(path)?;
-                    let mut names: Vec<String> = archive
-                        .names()
-                        .into_iter()
-                        .filter(|name| is_image(name) && !name.starts_with("__MACOSX/") && !name.rsplit('/').next().is_some_and(|file| file.starts_with('.')))
-                        .collect();
-                    names.sort_by(|a, b| natural_cmp(a, b));
-                    if is_epub(path) {
-                        if let Some(ordered) = epub_pages(&mut archive, &names) {
-                            names = ordered;
-                        }
+            let at = open.iter().position(|(at, seen, _)| at == path && *seen == stamp);
+            at.and_then(|at| open.remove(at)).map(|found| {
+                open.push_front(found.clone());
+                found.2
+            })
+        };
+        let held = match known {
+            Some(held) => held,
+            None => {
+                // Opened without the list held: a big archive on a slow disk keeps no other waiting.
+                let mut archive = Archive::open(path)?;
+                let mut names: Vec<String> = archive
+                    .names()
+                    .into_iter()
+                    .filter(|name| is_image(name) && !name.starts_with("__MACOSX/") && !name.rsplit('/').next().is_some_and(|file| file.starts_with('.')))
+                    .collect();
+                names.sort_by(|a, b| natural_cmp(a, b));
+                if is_epub(path) {
+                    if let Some(ordered) = epub_pages(&mut archive, &names) {
+                        names = ordered;
                     }
-                    let fresh = Arc::new(Mutex::new(Opened { path: path.to_path_buf(), stamp, archive, names }));
-                    open.retain(|one| one.lock().unwrap_or_else(|e| e.into_inner()).path != path);
-                    open.push_front(fresh.clone());
-                    open.truncate(OPEN_ARCHIVES);
-                    fresh
                 }
+                let fresh = Arc::new(Mutex::new(Opened { archive, names }));
+                let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
+                open.retain(|(at, ..)| at != path);
+                open.push_front((path.to_path_buf(), stamp, fresh.clone()));
+                open.truncate(OPEN_ARCHIVES);
+                fresh
             }
         };
         let mut held = held.lock().unwrap_or_else(|e| e.into_inner());

@@ -350,7 +350,8 @@ Mango's address with `/opds` at the end is an OPDS 1.2 catalog, for example
 `http://localhost:8787/opds`. An app signs in with an account's name and
 password and sees that account's library: its categories, its titles, their
 chapters. A chapter comes as a CBZ, downloaded or not, and page by page once
-Mango knows how many pages it has.
+Mango knows how many pages it has. An account with 2FA on needs an app password
+here, made under **Settings › Account**: an app has no place for the code.
 
 ### Settings
 
@@ -391,7 +392,7 @@ folder is left alone either way.
 If you have a suggestion that would make Mango better, fork the repository and
 open a pull request, or [open an issue](https://github.com/apixelsnet/mango/issues/new/choose).
 Issues start from a form (bug report, feature request, extension problem,
-documentation or question) and are labelled by type, status and area. The labels
+documentation or question) and are labeled by type, status and area. The labels
 are listed in [.github/labels.yml](.github/labels.yml).
 
 1. Fork the Project
@@ -401,9 +402,12 @@ are listed in [.github/labels.yml](.github/labels.yml).
 5. Open a Pull Request
 
 Every pull request is checked: `npm run check` and `npm run build` for the UI,
-`npm run e2e` for the UI in Chromium against a stand-in API (run
-`npx playwright install chromium` once first), `cargo test` for the core,
+`npm run e2e` for the UI in Chromium and Firefox against a stand-in API (run
+`npx playwright install chromium firefox` once first), `cargo test` for the core,
 `cargo check` for the desktop shell.
+
+[docs/conventions.md](docs/conventions.md) says what a change keeps to, on the
+screens and in the server, with a checklist for before you open the pull request.
 
 What you send in goes under the same [license](LICENSE) as the rest. A security
 problem does not go in an issue: [SECURITY.md](SECURITY.md) says where it goes.

@@ -59,7 +59,7 @@ Not checked: weeks of real runs. A series that changes its rhythm is found late 
 
 ## Keeping room
 
-`MANGO_KEEP_FREE_MB` (off by default, 2026-10-18): while the disk under the data directory has less free than that, a chapter is not fetched; it fails with 507 `disk_full` "Less than N MB is free on the disk…" and takes the usual retries. A full disk would take the database's next write with it. Linux and macOS only. Checked on Linux with a real chapter: it was held back with that message and nothing was written.
+`MANGO_KEEP_FREE_MB` (off by default, 2026-10-18): while the disk under the data directory has less free than that, nothing is fetched and the queue is held (since 2026-12-24; before, each chapter used up its tries on it). `GET /api/downloads` says why in `stopped`, and it goes on by itself once there is room. A full disk would take the database's next write with it. Linux and macOS only. Checked on Linux with a real chapter: it was held back with that message and nothing was written.
 
 ## Keeping within the storage (2026-12-23)
 
@@ -201,3 +201,12 @@ Code: `gaps.rs`, `titles.rs`; migration 019; UI in `routes/Title.svelte` and `ro
 - **When numbers mislead.** Only whole numbers count, whatever upload or season has them, so numbering that starts again each season names only what every season lacks. "Ch. 41-43" stands for three. A gap is not named when a chapter without a number stands in it, when more than a quarter of the chapters have none, or when it is longer than 50 and than the title's own list (numbers made of dates). Chapter 0 is never missed.
 - **Removed.** For a title in the library, a note says how many chapters its source stopped listing, which, and when, from what is remembered for 90 days in `chapters_left`. A chapter whose number is still listed, by another group or another merged source, does not count. OK puts the note away until more are removed.
 - Both come with `GET /api/manga/{id}` (`gaps`, `removed`), worked out from chapters it reads anyway; `GET /api/chapters/{id}` has `skipped`. No page makes another request.
+
+## Put right (2026-12-24)
+
+- **Chapters a source no longer lists keep their place.** A downloaded chapter that left the source's list kept its old number in the order while the others moved on, so it drifted up the list, and the reader's next and previous went wrong with it. It now stays between the chapters it stood between.
+- **"Refresh from the source" asks every source** of a title merged from several, not only the first.
+- Chapters of the local source are not queued: they are files already. What an account's limits hide is not counted or deleted with "Read chapters".
+- File names Windows keeps for devices (`COM1`, `LPT1`, `con.txt`) get a `_` before them.
+
+Checked by unit tests.
