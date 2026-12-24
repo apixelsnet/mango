@@ -40,6 +40,12 @@ export function tell(text: string) {
   show(text, false, 4000);
 }
 
+/** Says why something did not work, where it is seen however far down the screen the reader is. */
+export function fail(error: unknown) {
+  settle();
+  show(`That did not work: ${message(error)}`, false, 6000);
+}
+
 /** Shows `text` with Undo. `commit` is sent a few seconds later unless Undo is pressed. */
 export function offer(text: string, action: Held) {
   settle();

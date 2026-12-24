@@ -15,12 +15,14 @@
   import { route } from '../lib/router.svelte';
   import { session, signOut } from '../lib/session.svelte';
   import Storage from '../lib/Storage.svelte';
+  import Sure from '../lib/Sure.svelte';
   import WaysIn from '../lib/WaysIn.svelte';
   import What from '../lib/What.svelte';
   import { savingData, savingForBrowser, setSavingData } from '../lib/saver';
   import { markdown } from '../lib/markdown';
   import { allReleases, changes, worthShowing } from '../lib/releases';
   import { againTour } from '../lib/guide.svelte';
+  import { fail, tell } from '../lib/undoing.svelte';
   import { ago, copyText } from '../lib/util';
   import { checkVersion, version as about } from '../lib/version.svelte';
   import { activeName, contrast, isHex, palette, PRESETS, saveTheme, sound, SPOTS, theme, type Theme } from '../lib/theme.svelte';
@@ -61,7 +63,9 @@
     ['dark', 'Dark'],
   ];
 
-  let error = $state<string | null>(null);
+  /** Saves a setting. One Mango refuses goes back to what it was, and the reader is told why. */
+  const save = (key: string, value: unknown) => setPref(key, value).catch(fail);
+
   let version = $state('');
 
   const t = $derived(theme.value);
@@ -69,7 +73,7 @@
   const names = [...Object.keys(PRESETS), 'Custom'];
 
   function change(patch: Partial<Theme>) {
-    saveTheme({ ...t, ...patch }).catch((e) => (error = message(e)));
+    saveTheme({ ...t, ...patch }).catch(fail);
   }
 
   // ---------- custom colors ----------
@@ -97,13 +101,14 @@
   // ---------- import and export ----------
 
   let pasted = $state('');
+  let importError = $state<string | null>(null);
   let copied = $state(false);
   const exported = $derived(JSON.stringify(t, null, 2));
 
   async function copy() {
     // The browser's clipboard is offered over HTTPS only; copyText also copies the old way.
     if (!(await copyText(exported))) {
-      error = 'Could not copy the theme. Select the text and copy it manually.';
+      tell('Could not copy the theme. Select the text and copy it manually.');
       return;
     }
     copied = true;
@@ -111,35 +116,35 @@
   }
 
   function importTheme() {
-    error = null;
+    importError = null;
     let raw: unknown;
     try {
       raw = JSON.parse(pasted);
     } catch {
-      error = 'Invalid theme: the text is not valid JSON.';
+      importError = 'Invalid theme: the text is not valid JSON.';
       return;
     }
     const next = sound(raw);
     const worst = Math.min(...[next.light, next.dark].map((name) => contrast(palette(next, name).paper, palette(next, name).ink)));
     if (worst < ENOUGH && !agreed) {
       agreed = true;
-      error = `This theme has a contrast ratio of ${worst.toFixed(1)}:1, below the recommended ${ENOUGH}:1. Select Import again to use it anyway.`;
+      importError = `This theme has a contrast ratio of ${worst.toFixed(1)}:1, below the recommended ${ENOUGH}:1. Select Import again to use it anyway.`;
       return;
     }
     agreed = false;
     paper = next.custom.paper;
     ink = next.custom.ink;
     pasted = '';
-    saveTheme(next).catch((e) => (error = message(e)));
+    saveTheme(next).catch(fail);
   }
 
   // ---------- switches kept as settings ----------
 
-  const flip = (key: string) => setPref(key, !pref(key, false)).catch((e) => (error = message(e)));
+  const flip = (key: string) => save(key, !pref(key, false));
 
   function toggleIn(key: string, id: number) {
     const list = pref<number[]>(key, []);
-    setPref(key, list.includes(id) ? list.filter((other) => other !== id) : [...list, id]).catch((e) => (error = message(e)));
+    save(key, list.includes(id) ? list.filter((other) => other !== id) : [...list, id]);
   }
 
   // ---------- categories ----------
@@ -148,19 +153,23 @@
   let fresh = $state('');
   let editing = $state<number | null>(null);
   let renamed = $state('');
-  let doomed = $state<number | null>(null);
+  let categoriesError = $state<string | null>(null);
 
   async function loadCategories() {
-    categories = (await get<{ categories: Category[] }>('/categories')).categories;
+    categoriesError = null;
+    try {
+      categories = (await get<{ categories: Category[] }>('/categories')).categories;
+    } catch (e) {
+      categoriesError = message(e);
+    }
   }
 
   async function attempt(work: () => Promise<unknown>) {
-    error = null;
     try {
       await work();
       await loadCategories();
     } catch (e) {
-      error = message(e);
+      fail(e);
     }
   }
 
@@ -187,21 +196,12 @@
     attempt(() => send('PUT', '/categories', { ids }));
   }
 
-  function remove(id: number) {
-    if (doomed !== id) {
-      doomed = id;
-      return;
-    }
-    doomed = null;
-    attempt(() => send('DELETE', `/categories/${id}`));
-  }
-
   // Only the Library group shows categories, so they are read when it first opens.
   let asked = false;
   $effect(() => {
     if (tab.id !== 'library' || asked) return;
     asked = true;
-    attempt(async () => {});
+    loadCategories();
   });
 
   // ---------- trackers ----------
@@ -216,22 +216,28 @@
   let typed = $state<Record<number, { name: string; secret: string }>>({});
 
   const clientOf = (t: Tracker) => pref(`trackers.client.${t.id}`, '');
-  const setClient = (t: Tracker, value: string) => setPref(`trackers.client.${t.id}`, value.trim()).catch((e) => (error = message(e)));
+  const setClient = (t: Tracker, value: string) => save(`trackers.client.${t.id}`, value.trim());
+
+  let trackersError = $state<string | null>(null);
 
   async function loadTrackers() {
-    const answer = (await get<{ trackers: Tracker[] }>('/trackers')).trackers;
-    for (const t of answer) typed[t.id] ??= { name: '', secret: '' };
-    trackers = answer;
+    trackersError = null;
+    try {
+      const answer = (await get<{ trackers: Tracker[] }>('/trackers')).trackers;
+      for (const t of answer) typed[t.id] ??= { name: '', secret: '' };
+      trackers = answer;
+    } catch (e) {
+      trackersError = message(e);
+    }
   }
 
   async function tracking(t: Tracker, work: () => Promise<unknown>) {
     working = t.id;
-    error = null;
     try {
       await work();
       await loadTrackers();
     } catch (e) {
-      error = message(e);
+      fail(e);
     }
     working = null;
   }
@@ -276,9 +282,9 @@
         // Only MyAnimeList signs in this way.
         if (landed) await send('POST', '/trackers/1/login', JSON.parse(landed));
       } catch (e) {
-        error = message(e);
+        fail(e);
       }
-      await loadTrackers().catch((e) => (error = message(e)));
+      await loadTrackers();
     })();
   });
 
@@ -309,7 +315,7 @@
 
   let twoStep = $state<TwoStep | null>(null);
   /** The authenticator being set up: its key, its link, and the link as a picture to scan. */
-  let enrolment = $state<{ secret: string; uri: string; picture: string } | null>(null);
+  let enrollment = $state<{ secret: string; uri: string; picture: string } | null>(null);
   let twoStepCode = $state('');
   let twoStepPassword = $state('');
   /** Recovery codes, shown once, just after they were made. */
@@ -370,7 +376,7 @@
       const qr = qrcode(0, 'M');
       qr.addData(offer.uri);
       qr.make();
-      enrolment = { ...offer, picture: qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true }) };
+      enrollment = { ...offer, picture: qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true }) };
       twoStepCode = '';
       recovery = [];
     });
@@ -380,7 +386,7 @@
     event.preventDefault();
     withTwoStep(async () => {
       recovery = (await send<{ codes: string[] }>('PUT', '/auth/two-step', { code: twoStepCode })).codes;
-      enrolment = null;
+      enrollment = null;
     });
   }
 
@@ -446,10 +452,9 @@
   let users = $state<Account[]>([]);
   let usersError = $state<string | null>(null);
   let newcomer = $state({ name: '', password: '', admin: false });
-  /** The account whose new password is being typed, and the one about to be removed. */
+  /** The account whose new password is being typed. */
   let rekeyed = $state<number | null>(null);
   let rekey = $state('');
-  let leaving = $state<number | null>(null);
   /** The account whose limits are open. */
   let limiting = $state<number | null>(null);
 
@@ -478,15 +483,6 @@
       rekeyed = null;
       rekey = '';
     });
-  }
-
-  function removeUser(id: number) {
-    if (leaving !== id) {
-      leaving = id;
-      return;
-    }
-    leaving = null;
-    withUsers(() => send('DELETE', `/users/${id}`));
   }
 
   // What a hosted reader's plan leaves out, said in words on the account group.
@@ -604,9 +600,16 @@
   /** The password itself never comes back, only whether there is one. */
   type ProxyKept = { url: string; sites: string[]; username: string; hasPassword: boolean };
 
-  const shownProxy = (kept: ProxyKept) => ({ ...kept, sites: kept.sites.join(', '), password: '' });
+  const shownProxy = (kept: ProxyKept) => {
+    proxyKept = kept;
+    return { ...kept, sites: kept.sites.join(', '), password: '' };
+  };
 
+  /** What is saved. Its password stays with the address and the name it was entered for. */
+  let proxyKept = $state<ProxyKept | null>(null);
   let proxy = $state({ url: '', sites: '', username: '', password: '', hasPassword: false });
+  const bare = (address: string) => address.trim().replace(/\/+$/, '');
+  const proxyMoved = $derived(proxy.hasPassword && (bare(proxy.url) !== proxyKept?.url || proxy.username.trim() !== proxyKept?.username));
   let proxyError = $state<string | null>(null);
   // Who sets the proxy here: an admin, every account (a Mango run for each reader), or no one.
   let proxySetting = $state<'admin' | 'anyone' | 'off' | null>(null);
@@ -669,7 +672,6 @@
   // ---------- titles left behind with files ----------
 
   let orphans = $state<Orphan[]>([]);
-  let clearing = $state(false);
   $effect(() => {
     if (tab.id !== 'downloads') return;
     get<Orphan[]>('/downloads/orphans')
@@ -678,17 +680,11 @@
   });
 
   async function clearOrphans() {
-    if (!clearing) {
-      clearing = true;
-      return;
-    }
-    clearing = false;
-    error = null;
     try {
       await send('DELETE', '/downloads/orphans');
       orphans = [];
     } catch (e) {
-      error = message(e);
+      fail(e);
     }
   }
 
@@ -712,19 +708,17 @@
   });
 
   async function clearCache() {
-    error = null;
     try {
       await send('DELETE', '/cache');
       cachedBytes = 0;
     } catch (e) {
-      error = message(e);
+      fail(e);
     }
   }
 
   // ---------- files of chapters already read ----------
 
   let readFiles = $state<ReadFiles | null>(null);
-  let clearingRead = $state(false);
   $effect(() => {
     if (tab.id !== 'downloads') return;
     get<ReadFiles>('/downloads/read')
@@ -733,18 +727,12 @@
   });
 
   async function clearRead() {
-    if (!clearingRead) {
-      clearingRead = true;
-      return;
-    }
-    clearingRead = false;
-    error = null;
     try {
       await send('DELETE', '/downloads/read');
       readFiles = { chapters: 0, bytes: 0 };
       loadPlan(true);
     } catch (e) {
-      error = message(e);
+      fail(e);
     }
   }
 
@@ -849,23 +837,17 @@
 
   async function backUpNow() {
     backingUp = true;
-    error = null;
     try {
       const made = await send<{ unchanged?: boolean }>('POST', '/backups');
       backupNote = made.unchanged ? 'No changes since the last backup.' : null;
       await loadBackups();
     } catch (e) {
-      error = message(e);
+      fail(e);
     }
     backingUp = false;
   }
 
-  function removeBackup(name: string) {
-    attempt(async () => {
-      await send('DELETE', `/backups/${name}`);
-      await loadBackups();
-    });
-  }
+  const removeBackup = (name: string) => send('DELETE', `/backups/${name}`).then(loadBackups).catch(fail);
 
   // ---------- backups copied off this server ----------
 
@@ -878,9 +860,15 @@
   let remoteError = $state<string | null>(null);
   let remoteBusy = $state(false);
 
+  /** Where the saved password or secret key belongs: any other place or name has to be given it again. */
+  let secretFor = $state('');
+  const placeOf = (place: { kind: string; url: string; user: string }) => JSON.stringify([place.kind, bare(place.url), place.user.trim()]);
+  const remoteMoved = $derived(remote.secretSet && placeOf(remote) !== secretFor);
+
   function shownRemote(kept: { place: RemotePlace | null; last: RemoteSent | null }) {
     remote = kept.place ? { ...kept.place, secret: '' } : { ...NO_PLACE };
     remoteKept = kept.place !== null;
+    secretFor = placeOf(remote);
     remoteLast = kept.last;
   }
 
@@ -936,7 +924,7 @@
       next[action.id] = action.id === listening ? [key] : kept;
     }
     listening = null;
-    setPref('reader.keys', next).catch((e) => (error = message(e)));
+    save('reader.keys', next);
   }
 </script>
 
@@ -990,8 +978,6 @@
       <div class="section-head">
         <h2 class="display">{tab.label.toUpperCase()}</h2>
       </div>
-
-      <Notice {error} />
 
       {#if tab.id === 'appearance'}
         <section class="card">
@@ -1122,9 +1108,10 @@
           <div class="set stack" data-tips>
             <label class="swap">
               <span>Import theme</span>
-              <textarea rows="6" bind:value={pasted} oninput={() => (agreed = false)} placeholder="Paste theme JSON"></textarea>
+              <textarea rows="6" bind:value={pasted} oninput={() => ((agreed = false), (importError = null))} placeholder="Paste theme JSON"></textarea>
             </label>
             <button class="btn ink" disabled={!pasted.trim()} onclick={importTheme}>Import</button>
+            <Notice error={importError} />
           </div>
         </section>
       {:else if tab.id === 'reader'}
@@ -1134,7 +1121,7 @@
           <CardHead title="Devices" />
           <div class="set" data-tips>
             <What label="Separate settings per device" tip="Keeps page fit, tap zones, scrolling and preloading separate for phones, tablets and computers. When off, all devices share the same settings." />
-            <div class="how">{@render toggle(apart, 'Separate settings per device', () => setPref('reader.byDevice', !apart).catch((e) => (error = message(e))))}</div>
+            <div class="how">{@render toggle(apart, 'Separate settings per device', () => save('reader.byDevice', !apart))}</div>
           </div>
           <div class="set" data-tips>
             <What label="Device type" tip="Detected from the screen. Change it if the detection is wrong." />
@@ -1172,7 +1159,7 @@
           </div>
           <div class="set" data-tips>
             <What label="Restore defaults" />
-            <div class="how"><button class="btn" onclick={() => setProfile(kind, null)}>Reset {name}</button></div>
+            <div class="how"><Sure ask="Really reset {name}?" onsure={() => setProfile(kind, null)}>Reset {name}</Sure></div>
           </div>
         </section>
         <ReaderPrefs value={profile(kind, forDevice)} onchange={(patch) => setProfile(kind, patch, forDevice)} device={apart ? deviceName(forDevice) : undefined} />
@@ -1188,7 +1175,7 @@
           <div class="set" data-tips>
             <What label="Download ahead" tip="Downloads the next chapters when you open a chapter of a library title." />
             <div class="how">
-              <select class="btn" aria-label="Chapters downloaded ahead" value={String(pref('reader.downloadAhead', 0))} onchange={(e) => setPref('reader.downloadAhead', Number(e.currentTarget.value))}>
+              <select class="btn" aria-label="Chapters downloaded ahead" value={String(pref('reader.downloadAhead', 0))} onchange={(e) => save('reader.downloadAhead', Number(e.currentTarget.value))}>
                 <option value="0">Off</option>
                 {#each [1, 2, 3, 5, 10] as n (n)}<option value={String(n)}>Next {n}</option>{/each}
               </select>
@@ -1215,7 +1202,7 @@
           </ul>
           <div class="set" data-tips>
             <What label="Restore defaults" />
-            <div class="how"><button class="btn" onclick={() => setPref('reader.keys', null)}>Reset shortcuts</button></div>
+            <div class="how"><Sure ask="Really reset the shortcuts?" onsure={() => save('reader.keys', null)}>Reset shortcuts</Sure></div>
           </div>
         </section>
       {:else if tab.id === 'library'}
@@ -1245,12 +1232,13 @@
                     <button class="btn icon" aria-label="Move {c.name} up" disabled={index === 0} onclick={() => move(index, -1)}><Icon name="up" /></button>
                     <button class="btn icon" aria-label="Move {c.name} down" disabled={index === categories.length - 1} onclick={() => move(index, 1)}><Icon name="down" /></button>
                     <button class="btn" onclick={() => ((editing = c.id), (renamed = c.name))}>Rename</button>
-                    <button class="btn" onclick={() => remove(c.id)}><Icon name="trash" size={18} />{doomed === c.id ? 'Confirm removal' : 'Remove'}</button>
+                    <Sure ask="Really remove?" label="Remove {c.name}" onsure={() => attempt(() => send('DELETE', `/categories/${c.id}`))}><Icon name="trash" size={18} />Remove</Sure>
                   </span>
                 {/if}
               </li>
             {/each}
           </ul>
+          {#if categoriesError}<div class="set stack"><Notice error={categoriesError} retry={loadCategories} /></div>{/if}
           <form class="set" data-tips onsubmit={add}>
             <label class="field grow"><span class="sr">Name of a new category</span><Icon name="plus" size={18} stroke={3} /><input bind:value={fresh} placeholder="New category" required maxlength="60" /></label>
             <button class="btn ink">Add category</button>
@@ -1271,7 +1259,7 @@
             <What label="Update frequency" tip="How often Mango checks for new chapters." />
             <div class="how">
               {#if plan.is?.updatesEvery && tooOften(6)}<Locked label="Minimum {plan.is.updatesEvery} h" />{/if}
-              <select class="btn" aria-label="Update frequency" value={String(pref('updates.hours', 12))} onchange={(e) => setPref('updates.hours', Number(e.currentTarget.value))}>
+              <select class="btn" aria-label="Update frequency" value={String(pref('updates.hours', 12))} onchange={(e) => save('updates.hours', Number(e.currentTarget.value))}>
                 {#each CHECKS as [hours, label] (hours)}
                   <option value={String(hours)} disabled={tooOften(hours)}>{label}{tooOften(hours) ? ' (not in your plan)' : ''}</option>
                 {/each}
@@ -1315,9 +1303,9 @@
             <div class="how wide">
               <label class="field grow">
                 <span class="sr">Notification address</span>
-                <input type="url" value={pref('notify.url', '')} placeholder="https://ntfy.sh/your-topic" autocomplete="off" onchange={(e) => setPref('notify.url', e.currentTarget.value.trim() || null)} />
+                <input type="url" value={pref('notify.url', '')} placeholder="https://ntfy.sh/your-topic" autocomplete="off" onchange={(e) => save('notify.url', e.currentTarget.value.trim() || null)} />
               </label>
-              <select class="btn" aria-label="Address type" value={pref('notify.kind', 'ntfy')} onchange={(e) => setPref('notify.kind', e.currentTarget.value)}>
+              <select class="btn" aria-label="Address type" value={pref('notify.kind', 'ntfy')} onchange={(e) => save('notify.kind', e.currentTarget.value)}>
                 <option value="ntfy">ntfy</option>
                 <option value="discord">Discord</option>
                 <option value="webhook">Webhook (JSON)</option>
@@ -1331,7 +1319,7 @@
             {#if notifyHeader}
               <div class="how">
                 <span>Saved: <strong>{notifyHeader}</strong></span>
-                <button class="btn" onclick={() => saveHeader(null, '')}>Remove</button>
+                <Sure ask="Really remove?" label="Remove the authentication header" onsure={() => saveHeader(null, '')}>Remove</Sure>
               </div>
             {:else}
               <form class="how wide" onsubmit={(e) => saveHeader(e, headerText)}>
@@ -1368,7 +1356,7 @@
           <div class="set" data-tips>
             <What label="File format" tip="Applies to new downloads only." />
             <div class="how">
-              <select class="btn" aria-label="File format" value={pref('downloads.format', 'cbz')} onchange={(e) => setPref('downloads.format', e.currentTarget.value).catch((er) => (error = message(er)))}>
+              <select class="btn" aria-label="File format" value={pref('downloads.format', 'cbz')} onchange={(e) => save('downloads.format', e.currentTarget.value)}>
                 <option value="cbz">CBZ</option>
                 <option value="folder">Image folder</option>
               </select>
@@ -1381,7 +1369,7 @@
           <div class="set" data-tips>
             <What label="Parallel page downloads" tip="Use fewer for sources that limit requests, more for fast ones." />
             <div class="how">
-              <select class="btn" aria-label="Parallel page downloads" value={String(pref('downloads.pagesAtOnce', 2))} onchange={(e) => setPref('downloads.pagesAtOnce', Number(e.currentTarget.value)).catch((er) => (error = message(er)))}>
+              <select class="btn" aria-label="Parallel page downloads" value={String(pref('downloads.pagesAtOnce', 2))} onchange={(e) => save('downloads.pagesAtOnce', Number(e.currentTarget.value))}>
                 {#each [1, 2, 3, 4, 6] as n (n)}<option value={String(n)}>{n}</option>{/each}
               </select>
             </div>
@@ -1419,7 +1407,7 @@
               <span>{readFiles?.chapters ? `${counted(readFiles.chapters, 'downloaded chapter')}, ${sized(readFiles.bytes)}` : 'None'}</span>
             </What>
             <div class="how">
-              <button class="btn" disabled={!readFiles?.chapters} onclick={clearRead}><Icon name="trash" size={18} />{clearingRead ? 'Confirm deletion' : 'Delete files'}</button>
+              <Sure ask="Really delete?" label="Delete the files of read chapters" disabled={!readFiles?.chapters} onsure={clearRead}><Icon name="trash" size={18} />Delete files</Sure>
             </div>
           </div>
           <div class="set" data-tips>
@@ -1427,7 +1415,7 @@
               <span>{orphans.length ? orphans.map((o) => `${o.title} (${counted(o.chapters, 'chapter')}, ${sized(o.bytes)})`).join(', ') : 'None'}</span>
             </What>
             <div class="how">
-              <button class="btn" disabled={!orphans.length} onclick={clearOrphans}><Icon name="trash" size={18} />{clearing ? 'Confirm deletion' : 'Delete files'}</button>
+              <Sure ask="Really delete?" label="Delete the files of removed titles" disabled={!orphans.length} onsure={clearOrphans}><Icon name="trash" size={18} />Delete files</Sure>
             </div>
           </div>
         </section>
@@ -1485,35 +1473,43 @@
         {:else if proxyOpen}
           <section class="card">
             <CardHead title="Proxy" />
-            <form class="set" data-tips onsubmit={saveProxy}>
-              <What label="Proxy address" tip="HTTP or SOCKS5 proxy for sources that block this server’s address. Leave empty to disable." />
-              <label class="field grow">
-                <span class="sr">Proxy address</span>
-                <input type="text" bind:value={proxy.url} placeholder="http://proxy:8888 or socks5://proxy:1080" autocomplete="off" spellcheck="false" />
-              </label>
-            </form>
-            <form class="set" data-tips onsubmit={saveProxy}>
-              <What label="Sites" tip="Only these domains and their subdomains use the proxy. Leave empty to include all sites." />
-              <label class="field grow">
-                <span class="sr">Sites</span>
-                <input type="text" bind:value={proxy.sites} placeholder="example.org, example.net" autocomplete="off" spellcheck="false" />
-              </label>
-              {#if !signsIn}<button class="btn ink">Save</button>{/if}
-            </form>
-            {#if signsIn}
-              <form class="set" data-tips onsubmit={saveProxy}>
-                <What label="Credentials" tip="Only if the SOCKS5 proxy requires authentication." />
+            <form class="whole" onsubmit={saveProxy}>
+              <div class="set" data-tips>
+                <What label="Proxy address" tip="HTTP or SOCKS5 proxy for sources that block this server’s address. Leave empty to disable." />
                 <label class="field grow">
-                  <span class="sr">Proxy user name</span>
-                  <input type="text" bind:value={proxy.username} placeholder="User name" autocomplete="off" spellcheck="false" />
+                  <span class="sr">Proxy address</span>
+                  <input type="text" bind:value={proxy.url} placeholder="http://proxy:8888 or socks5://proxy:1080" autocomplete="off" spellcheck="false" />
                 </label>
+              </div>
+              <div class="set" data-tips>
+                <What label="Sites" tip="Only these domains and their subdomains use the proxy. Leave empty to include all sites." />
                 <label class="field grow">
-                  <span class="sr">Proxy password</span>
-                  <input type="password" bind:value={proxy.password} placeholder={proxy.hasPassword ? 'Saved' : 'Password'} autocomplete="new-password" />
+                  <span class="sr">Sites</span>
+                  <input type="text" bind:value={proxy.sites} placeholder="example.org, example.net" autocomplete="off" spellcheck="false" />
                 </label>
-                <button class="btn ink">Save</button>
-              </form>
-            {/if}
+                {#if !signsIn}<button class="btn ink">Save</button>{/if}
+              </div>
+              {#if signsIn}
+                <div class="set" data-tips>
+                  <What label="Credentials" tip="Only if the SOCKS5 proxy requires authentication." />
+                  <label class="field grow">
+                    <span class="sr">Proxy user name</span>
+                    <input type="text" bind:value={proxy.username} placeholder="User name" autocomplete="off" spellcheck="false" />
+                  </label>
+                  <label class="field grow">
+                    <span class="sr">Proxy password</span>
+                    <input
+                      type="password"
+                      bind:value={proxy.password}
+                      placeholder={proxyMoved && proxy.username.trim() ? 'Enter the password again' : proxy.hasPassword && !proxyMoved ? 'Saved' : 'Password'}
+                      required={proxyMoved && !!proxy.username.trim()}
+                      autocomplete="new-password"
+                    />
+                  </label>
+                  <button class="btn ink">Save</button>
+                </div>
+              {/if}
+            </form>
             {#if proxyError || proxySaved}
               <div class="set stack" data-tips>
                 <Notice error={proxyError} />
@@ -1543,7 +1539,7 @@
             {/if}
             <div class="set" data-tips>
               <What label="Track progress from reading apps" tip="Updates progress as pages are opened. Apps that preload pages may mark chapters as read early." />
-              <div class="how">{@render toggle(pref('opds.progress', true), 'Track progress from reading apps', () => setPref('opds.progress', !pref('opds.progress', true)).catch((e) => (error = message(e))))}</div>
+              <div class="how">{@render toggle(pref('opds.progress', true), 'Track progress from reading apps', () => save('opds.progress', !pref('opds.progress', true)))}</div>
             </div>
           {/if}
         </section>
@@ -1564,13 +1560,13 @@
               {#if backupNote}<span role="status">{backupNote}</span>{/if}
             </What>
             <div class="how">
-              <select class="btn" aria-label="Backup frequency" value={String(pref('backup.hours', 0))} onchange={(e) => setPref('backup.hours', Number(e.currentTarget.value))}>
+              <select class="btn" aria-label="Backup frequency" value={String(pref('backup.hours', 0))} onchange={(e) => save('backup.hours', Number(e.currentTarget.value))}>
                 <option value="0">Off</option>
                 <option value="24">Daily</option>
                 <option value="72">Every 3 days</option>
                 <option value="168">Weekly</option>
               </select>
-              <select class="btn" aria-label="Backups to keep" value={String(pref('backup.keep', 3))} onchange={(e) => setPref('backup.keep', Number(e.currentTarget.value))}>
+              <select class="btn" aria-label="Backups to keep" value={String(pref('backup.keep', 3))} onchange={(e) => save('backup.keep', Number(e.currentTarget.value))}>
                 {#each [1, 3, 7, 14, 30] as n (n)}<option value={String(n)}>Keep {n}</option>{/each}
               </select>
               <button class="btn" disabled={backingUp} onclick={backUpNow}>{backingUp ? 'Backing up…' : 'Back up now'}</button>
@@ -1583,7 +1579,7 @@
                   <span class="main"><strong>{new Date(backup.madeAt * 1000).toLocaleString()}</strong><span>{sized(backup.bytes)}</span></span>
                   <span class="tools">
                     <a class="btn" href="api/backups/{backup.name}" download><Icon name="download" size={18} />Download</a>
-                    <button class="btn icon" aria-label="Delete the backup of {new Date(backup.madeAt * 1000).toLocaleString()}" onclick={() => removeBackup(backup.name)}><Icon name="trash" /></button>
+                    <Sure icon ask="Really delete?" label="Delete the backup of {new Date(backup.madeAt * 1000).toLocaleString()}" onsure={() => removeBackup(backup.name)}><Icon name="trash" /></Sure>
                   </span>
                 </li>
               {/each}
@@ -1592,7 +1588,7 @@
         </section>
         <section class="card">
           <CardHead title="Remote backups" />
-          <form class="set" data-tips onsubmit={saveRemote}>
+          <div class="set" data-tips>
             <What label="Destination" tip="Copies each new backup to a WebDAV folder, such as Nextcloud or a NAS, or to S3-compatible storage. Backups deleted here are also deleted there.">
               {#if remoteKept && remoteLast}
                 <span role="status" class:bad={!remoteLast.ok}>
@@ -1609,51 +1605,65 @@
                 <option value="s3">S3-compatible storage</option>
               </select>
             </div>
-          </form>
+          </div>
           {#if remote.kind}
-            <form class="set" data-tips onsubmit={saveRemote}>
-              <What label={remote.kind === 'webdav' ? 'Folder' : 'Bucket'} tip={remote.kind === 'webdav' ? 'Created automatically if it does not exist.' : 'If your provider has no region, use us-east-1 or auto. The folder is optional.'} />
-              <label class="field grow">
-                <span class="sr">{remote.kind === 'webdav' ? 'Folder URL' : 'Endpoint URL'}</span>
-                <input type="url" bind:value={remote.url} placeholder={remote.kind === 'webdav' ? 'https://cloud.example.org/remote.php/dav/files/me/Mango' : 'https://s3.example.org'} autocomplete="off" spellcheck="false" required />
-              </label>
-              {#if remote.kind === 's3'}
+            <form class="whole" onsubmit={saveRemote}>
+              <div class="set" data-tips>
+                <What label={remote.kind === 'webdav' ? 'Folder' : 'Bucket'} tip={remote.kind === 'webdav' ? 'Created automatically if it does not exist.' : 'If your provider has no region, use us-east-1 or auto. The folder is optional.'} />
                 <label class="field grow">
-                  <span class="sr">Bucket name</span>
-                  <input type="text" bind:value={remote.bucket} placeholder="Bucket" autocomplete="off" spellcheck="false" required />
+                  <span class="sr">{remote.kind === 'webdav' ? 'Folder URL' : 'Endpoint URL'}</span>
+                  <input type="url" bind:value={remote.url} placeholder={remote.kind === 'webdav' ? 'https://cloud.example.org/remote.php/dav/files/me/Mango' : 'https://s3.example.org'} autocomplete="off" spellcheck="false" required />
                 </label>
-                <label class="field">
-                  <span class="sr">Bucket region</span>
-                  <input type="text" bind:value={remote.region} placeholder="Region" autocomplete="off" spellcheck="false" />
+                {#if remote.kind === 's3'}
+                  <label class="field grow">
+                    <span class="sr">Bucket name</span>
+                    <input type="text" bind:value={remote.bucket} placeholder="Bucket" autocomplete="off" spellcheck="false" required />
+                  </label>
+                  <label class="field">
+                    <span class="sr">Bucket region</span>
+                    <input type="text" bind:value={remote.region} placeholder="Region" autocomplete="off" spellcheck="false" />
+                  </label>
+                  <label class="field">
+                    <span class="sr">Bucket folder</span>
+                    <input type="text" bind:value={remote.prefix} placeholder="Folder (optional)" autocomplete="off" spellcheck="false" />
+                  </label>
+                {/if}
+              </div>
+              <div class="set" data-tips>
+                <What label="Credentials" tip={`${remote.kind === 'webdav' ? 'Use an app password if your provider supports it.' : 'Use an access key with write permission to the bucket.'} Saving tests the connection with a temporary file.`} />
+                <label class="field grow">
+                  <span class="sr">{remote.kind === 'webdav' ? 'User name' : 'Access key'}</span>
+                  <input type="text" bind:value={remote.user} placeholder={remote.kind === 'webdav' ? 'User name' : 'Access key'} autocomplete="off" spellcheck="false" />
                 </label>
-                <label class="field">
-                  <span class="sr">Bucket folder</span>
-                  <input type="text" bind:value={remote.prefix} placeholder="Folder (optional)" autocomplete="off" spellcheck="false" />
+                <label class="field grow">
+                  <span class="sr">{remote.kind === 'webdav' ? 'Password' : 'Secret key'}</span>
+                  <input
+                    type="password"
+                    bind:value={remote.secret}
+                    placeholder={remoteMoved && remote.user.trim()
+                      ? `Enter the ${remote.kind === 'webdav' ? 'password' : 'secret key'} again`
+                      : remote.secretSet && !remoteMoved
+                        ? 'Saved'
+                        : remote.kind === 'webdav'
+                          ? 'Password'
+                          : 'Secret key'}
+                    required={remoteMoved && !!remote.user.trim()}
+                    autocomplete="new-password"
+                  />
                 </label>
-              {/if}
-            </form>
-            <form class="set" data-tips onsubmit={saveRemote}>
-              <What label="Credentials" tip={`${remote.kind === 'webdav' ? 'Use an app password if your provider supports it.' : 'Use an access key with write permission to the bucket.'} Saving tests the connection with a temporary file.`} />
-              <label class="field grow">
-                <span class="sr">{remote.kind === 'webdav' ? 'User name' : 'Access key'}</span>
-                <input type="text" bind:value={remote.user} placeholder={remote.kind === 'webdav' ? 'User name' : 'Access key'} autocomplete="off" spellcheck="false" />
-              </label>
-              <label class="field grow">
-                <span class="sr">{remote.kind === 'webdav' ? 'Password' : 'Secret key'}</span>
-                <input type="password" bind:value={remote.secret} placeholder={remote.secretSet ? 'Saved' : remote.kind === 'webdav' ? 'Password' : 'Secret key'} autocomplete="new-password" />
-              </label>
-              <button class="btn ink" disabled={remoteBusy}>{remoteBusy ? 'Checking…' : 'Save'}</button>
+                <button class="btn ink" disabled={remoteBusy}>{remoteBusy ? 'Checking…' : 'Save'}</button>
+              </div>
             </form>
           {/if}
           {#if remoteKept && !remote.kind}
             <div class="set" data-tips>
               <What label="Still copying to the previous destination" />
-              <div class="how"><button class="btn" onclick={stopRemote}>Disable</button></div>
+              <div class="how"><Sure ask="Really disable?" label="Disable remote backups" onsure={stopRemote}>Disable</Sure></div>
             </div>
           {:else if remoteKept}
             <div class="set" data-tips>
               <What label="Disable remote backups" tip="Existing copies are not deleted." />
-              <div class="how"><button class="btn" onclick={stopRemote}>Disable</button></div>
+              <div class="how"><Sure ask="Really disable?" label="Disable remote backups" onsure={stopRemote}>Disable</Sure></div>
             </div>
           {/if}
           {#if remoteError}
@@ -1677,6 +1687,7 @@
             <div class="how">{@render toggle(pref('trackers.pull', false), 'Import progress from trackers', () => flip('trackers.pull'))}</div>
           </div>
         </section>
+        <Notice error={trackersError} retry={loadTrackers} />
         {#each trackers as t (t.id)}
           <section class="card">
             <CardHead title={t.name} />
@@ -1786,7 +1797,7 @@
           <section class="card">
             <CardHead title="Password" />
             <form class="set" data-tips onsubmit={changePassword}>
-              <input class="sr" type="text" name="username" autocomplete="username" value="mango" tabindex="-1" aria-hidden="true" readonly />
+              <input class="sr" type="text" name="username" autocomplete="username" value={session.name ?? 'mango'} tabindex="-1" aria-hidden="true" readonly />
               {#if session.password}
                 <label class="field grow">
                   <span class="sr">Current password</span>
@@ -1828,13 +1839,13 @@
                   <button class="btn">New recovery codes</button>
                   <button class="btn" type="button" onclick={leaveTwoStep}>Turn off</button>
                 </form>
-              {:else if enrolment}
+              {:else if enrollment}
                 <div class="set stack" data-tips>
                   <What label="Add Mango to your authenticator app"><span>Scan the QR code, open the link on your phone or enter the key manually. Then enter the 6-digit code.</span></What>
                   <!-- The picture is drawn here from Mango's own link, never from what a page sent. -->
-                  <div class="qr">{@html enrolment.picture}</div>
-                  <a href={enrolment.uri}>Open in authenticator app</a>
-                  <Secret values={[enrolment.secret]} label="Setup key" />
+                  <div class="qr">{@html enrollment.picture}</div>
+                  <a href={enrollment.uri}>Open in authenticator app</a>
+                  <Secret values={[enrollment.secret]} label="Setup key" />
                 </div>
                 <form class="set" data-tips onsubmit={confirmTwoStep}>
                   <label class="field grow">
@@ -1842,7 +1853,7 @@
                     <input type="text" bind:value={twoStepCode} placeholder="6-digit code" inputmode="numeric" autocomplete="one-time-code" required />
                   </label>
                   <button class="btn ink">Turn on</button>
-                  <button class="btn" type="button" onclick={() => (enrolment = null)}>Cancel</button>
+                  <button class="btn" type="button" onclick={() => (enrollment = null)}>Cancel</button>
                 </form>
               {:else}
                 <div class="set" data-tips>
@@ -1898,7 +1909,7 @@
                 {#each apps as app (app.id)}
                   <li>
                     <span class="main"><strong>{app.name}{app.readOnly ? ' · API token, read only' : app.api ? ' · API token' : ''}</strong><span>Created {ago(app.createdAt)} · {app.usedAt ? `last used ${ago(app.usedAt)}` : 'never used'}</span></span>
-                    <span class="tools"><button class="btn" onclick={() => removeApp(app.id)}>Revoke</button></span>
+                    <span class="tools"><Sure ask="Really revoke?" label="Revoke {app.name}" onsure={() => removeApp(app.id)}>Revoke</Sure></span>
                   </li>
                 {/each}
               </ul>
@@ -1925,7 +1936,7 @@
             <CardHead title="Current session" />
             <div class="set" data-tips>
               <What label={`Signed in as ${session.name}`} />
-              <div class="how"><button class="btn" onclick={() => signOut().catch((e) => (accountError = message(e)))}>Sign out</button></div>
+              <div class="how"><button class="btn" onclick={() => signOut().catch(fail)}>Sign out</button></div>
             </div>
           </section>
 
@@ -1951,18 +1962,20 @@
                       <button class="btn" onclick={() => ((rekeyed = user.id), (rekey = ''))}>Reset password</button>
                       {#if user.twoStep}
                         <!-- For a holder who lost both the phone and the recovery codes. -->
-                        <button class="btn" onclick={() => withUsers(() => send('PUT', `/users/${user.id}`, { twoStep: false }))}>Turn off 2FA</button>
+                        <Sure ask="Really turn off 2FA?" label="Turn off 2FA for {user.name}" onsure={() => withUsers(() => send('PUT', `/users/${user.id}`, { twoStep: false }))}>Turn off 2FA</Sure>
                       {/if}
                       {#if !user.admin}
                         <button class="btn" aria-expanded={limiting === user.id} onclick={() => (limiting = limiting === user.id ? null : user.id)}>Limits</button>
                       {/if}
                       {#if user.id !== 1}
-                        <button class="btn" onclick={() => withUsers(() => send('PUT', `/users/${user.id}`, { admin: !user.admin }))}>
+                        <Sure
+                          ask={user.admin ? 'Really make reader?' : 'Really make admin?'}
+                          label="{user.admin ? 'Make reader' : 'Make admin'}: {user.name}"
+                          onsure={() => withUsers(() => send('PUT', `/users/${user.id}`, { admin: !user.admin }))}
+                        >
                           {user.admin ? 'Make reader' : 'Make admin'}
-                        </button>
-                        <button class="btn" class:ink={leaving === user.id} onclick={() => removeUser(user.id)}>
-                          {leaving === user.id ? 'Delete account and library?' : 'Delete'}
-                        </button>
+                        </Sure>
+                        <Sure ask="Really delete the account and its library?" label="Delete {user.name}" onsure={() => withUsers(() => send('DELETE', `/users/${user.id}`))}>Delete</Sure>
                       {/if}
                     </div>
                   {/if}
@@ -2014,7 +2027,11 @@
                       <span>{inviteState(invite)}</span>
                     </What>
                     <div class="how">
-                      <button class="btn" onclick={() => removeInvite(invite.id)}>{invite.usedAt ? 'Remove' : 'Revoke'}</button>
+                      {#if invite.usedAt}
+                        <button class="btn" onclick={() => removeInvite(invite.id)}>Remove</button>
+                      {:else}
+                        <Sure ask="Really revoke?" onsure={() => removeInvite(invite.id)}>Revoke</Sure>
+                      {/if}
                     </div>
                   </div>
                 {/each}
@@ -2211,6 +2228,11 @@
 
   .set:last-child {
     border-bottom: 0;
+  }
+
+  /* One form over several rows: Enter in any of them saves, and each field is checked. */
+  .whole:not(:last-child) > .set:last-child {
+    border-bottom: 2px solid var(--ink);
   }
 
   .set.stack {

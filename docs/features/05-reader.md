@@ -167,3 +167,11 @@ Checked on Linux against real sources (pages 1 to 10 asked for one a second, aft
 - The reader times the pages it gets (`lib/pace.svelte.ts`), from asking for a page to the image having loaded, leaving out pages that come in under 25 ms (the browser's own copy). The browser's resource timings were tried first; Firefox leaves them blank for images, so the reader never sped up there. When the median of the last eight takes over a second, it loads two more pages ahead than the reader's own number, four more over 2.5 s, up to ten; a long strip starts loading pages from further away. A fast link changes nothing.
 - A page whose smaller copy came out no smaller is noted once on the server (a one-byte marker in the cache), so the next request for the smaller copy is answered with the page itself, without making it again.
 - Checked by `e2e/pace.spec.ts` (pages delayed by the stand-in API; three runs in each of Chrome, a phone and Firefox), then in a browser against a server build behind a proxy holding each page 1.5 s: the reader asked as far as page 6, against page 3 with no delay. A long strip at desktop width loaded every page with no broken images.
+
+## Small things put right (2026-12-24)
+
+- With the settings open, keys leave the pages behind them alone; the key that opened them closes them. Any key puts away the drawing of the tap zones, as a tap does.
+- "This is the first chapter." shows when turning back from the very first page; it was only said where nobody saw it.
+- The key for two pages names what is on screen after it. It used to say the opposite.
+- The key that saves a page does not let go of one with a note on it: it opens the note, which can be removed there.
+- A place that could not be saved because the session had ended is kept on the device and sent later, as one read with no connection is. One refused for good no longer holds back the rest.

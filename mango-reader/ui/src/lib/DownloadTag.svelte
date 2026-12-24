@@ -9,6 +9,7 @@
   function says(entry: Queued): string {
     if (entry.state === 'downloading') return entry.total ? `${Math.min(100, Math.round((entry.done / entry.total) * 100))}%` : 'Downloading';
     if (entry.state === 'failed') return 'Failed';
+    if (waits === 'stopped') return 'On hold';
     if (entry.error) return 'Retrying';
     return waits === 'held' || waits === 'asks' ? 'On hold' : waits === 'paused' ? 'Paused' : 'Queued';
   }

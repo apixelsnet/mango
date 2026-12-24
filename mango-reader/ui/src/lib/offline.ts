@@ -20,8 +20,9 @@ export function startWorker() {
 
 /** Puts a title's page and chapters on this device. `done` hears of each page saved. Answers how many chapters were kept. */
 export async function keep(title: number, chapters: number[], done?: (pages: number) => void): Promise<number> {
-  // Kept chapters are only safe from a browser short of room once it was asked to keep them.
-  await navigator.storage?.persist?.().catch(() => false);
+  // Kept chapters are only safe from a browser short of room once it was asked to keep them. Its
+  // answer is not waited for: Firefox puts the question to the reader, who may never answer it.
+  navigator.storage?.persist?.().catch(() => false);
   const cache = await caches.open(cacheName());
   const put = async (path: string) => {
     const answer = await fetch(path);
@@ -35,26 +36,41 @@ export async function keep(title: number, chapters: number[], done?: (pages: num
   await put('api/settings');
   await put(`api/manga/${title}`);
   await put(`api/manga/${title}/cover`).catch(() => {});
+  const before = await keptChapters();
   let saved = 0;
   let pages = 0;
   for (const chapter of chapters) {
-    await put(`api/chapters/${chapter}`);
-    const counted = await fetch(`api/chapters/${chapter}/pages`);
-    if (!counted.ok) continue;
-    const { count } = (await counted.clone().json()) as { count: number };
-    await cache.put(`api/chapters/${chapter}/pages`, counted);
-    // A few pages at a time, as the reader asks for them.
-    let next = 0;
-    const worker = async () => {
-      while (next < count) {
-        const page = next++;
-        // With the account's number, as the reader asks: the browser's own cache keeps pages apart by it.
-        await put(`api/chapters/${chapter}/pages/${page}?a=${session.id ?? 0}`);
-        done?.(++pages);
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(PAGES_AT_ONCE, count) }, worker));
-    saved++;
+    try {
+      await put(`api/chapters/${chapter}`);
+      const counted = await fetch(`api/chapters/${chapter}/pages`);
+      if (!counted.ok) continue;
+      const { count } = (await counted.clone().json()) as { count: number };
+      // A few pages at a time, as the reader asks for them.
+      let next = 0;
+      let broke: unknown = null;
+      const worker = async () => {
+        while (next < count && !broke) {
+          const page = next++;
+          try {
+            // With the account's number, as the reader asks: the browser's own cache keeps pages apart by it.
+            await put(`api/chapters/${chapter}/pages/${page}?a=${session.id ?? 0}`);
+            if (!broke) done?.(++pages);
+          } catch (e) {
+            broke ??= e;
+          }
+        }
+      };
+      // All of them are waited for, so that none adds a page after the chapter was let go of.
+      await Promise.all(Array.from({ length: Math.min(PAGES_AT_ONCE, count) }, worker));
+      if (broke) throw broke;
+      // Last, since this is what says the chapter is kept (keptChapters): it is once every page is.
+      await cache.put(`api/chapters/${chapter}/pages`, counted);
+      saved++;
+    } catch (e) {
+      // Half a chapter only takes room. One kept whole before stays as it was.
+      if (!before.has(chapter)) await forget([chapter]).catch(() => {});
+      throw e;
+    }
   }
   return saved;
 }

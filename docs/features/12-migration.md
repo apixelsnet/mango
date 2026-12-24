@@ -71,3 +71,11 @@ The new title takes the old one's date added, and Updates lists the chapters fir
 - Chapters marked "Not missing" stay marked.
 
 Checked by the unit tests `merged_sources_move_along`, `a_source_of_the_title_takes_its_place`, `onto_a_title_merged_into_another` and `one_source_of_a_title_is_replaced`.
+
+## Many titles at once (2026-12-24)
+
+- **A source that did not answer** is named under the title, with "Look again". It used to count as a source that does not have the title.
+- **Leaving the screen half way** lets the move under way finish and starts no more. Opened again, it knows which titles were moved and offers the rest; it used to offer all of them again.
+- Searching for another source of a title leaves out the ones it is read from already.
+
+Checked by `e2e/refused.spec.ts`.

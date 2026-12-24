@@ -399,6 +399,7 @@ call("PUT", f"/manga/{card['id']}/chapters", {"ids": [kept], "bookmark": True})
 marked = call("GET", f"/manga/{card['id']}")[0]["chapters"]
 check("a chapter can be bookmarked, and it alone", [c["id"] for c in marked if c["bookmark"]] == [kept] and not marked[0]["read"])
 call("PUT", f"/manga/{card['id']}/chapters", {"ids": [kept]}, expect=400)
+call("PUT", f"/manga/{card['id']}/chapters", {"ids": [kept], "downloaded": True}, expect=400)
 call("PUT", f"/manga/{card['id']}/chapters", {"bookmark": False})
 check("and the bookmark taken off again", not any(c["bookmark"] for c in call("GET", f"/manga/{card['id']}")[0]["chapters"]))
 print("library")
@@ -1057,8 +1058,12 @@ if data_dir:
     check("the host kept its classes for its next start", os.path.exists(os.path.join(data_dir, "host", "host.jsa")))
 
 print("remove")
+saved = lambda: next(c for c in call("GET", f"/manga/{card['id']}")[0]["chapters"] if c["id"] == cid)["downloaded"]
+call("PUT", f"/manga/{other['id']}/chapters", {"ids": [cid], "downloaded": False})
+check("another title's files are not a title's to delete", saved())
+call("PUT", f"/manga/{card['id']}/chapters", {"ids": [cid], "downloaded": False})
 call("DELETE", f"/chapters/{cid}/download")
-gone = not next(c for c in call("GET", f"/manga/{card['id']}")[0]["chapters"] if c["id"] == cid)["downloaded"]
+gone = not saved()
 check("a saved chapter's file can be deleted", gone and not (data_dir and glob.glob(os.path.join(data_dir, "downloads", "*", "*", "*.cbz"))))
 call("DELETE", f"/extensions/{TEST_PKG}")
 check(

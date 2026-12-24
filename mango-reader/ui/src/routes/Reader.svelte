@@ -9,7 +9,8 @@
   import { name } from '../lib/named.svelte';
   import { flushSync, untrack } from 'svelte';
   import { get, message, send, type PageMark, type ReaderInfo } from '../lib/api';
-  import { hold, sent } from '../lib/unsent';
+  import Sure from '../lib/Sure.svelte';
+  import { hold, sent, worthHolding } from '../lib/unsent';
   import { session } from '../lib/session.svelte';
   import { DEVICES, display, thisDevice } from '../lib/display.svelte';
   import Icon from '../lib/Icon.svelte';
@@ -561,7 +562,10 @@
       stage?.scrollTo({ top: 0, left: 0 });
     } else if (shown[0] > 0) show(shown[0] - 1, true);
     else if (info?.prev) turnTo(info.prev, true);
-    else note = 'This is the first chapter.';
+    else {
+      note = 'This is the first chapter.';
+      overlay = true;
+    }
   }
 
   /** Can the page still scroll that way inside its frame? */
@@ -624,7 +628,7 @@
     // keepalive lets the request finish while the page is closing. A place Mango did not take
     // in, with no connection or with Mango down, waits in this browser for the next chance.
     fetch(`api/chapters/${due.chapter}/progress`, { method: 'PUT', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-      .then((answer) => (answer.ok ? sent(due.chapter) : answer.status >= 500 && hold(due.chapter, due.page, due.read)))
+      .then((answer) => (answer.ok ? sent(due.chapter) : worthHolding(answer.status) && hold(due.chapter, due.page, due.read)))
       .catch(() => hold(due.chapter, due.page, due.read));
   }
 
@@ -1229,8 +1233,9 @@
         break;
       case 'spread':
         if (mode === 'rtl' || mode === 'ltr') {
-          change({ spread: two ? 'off' : 'on' });
-          say(two ? 'One page' : 'Two pages');
+          const pair = !two;
+          change({ spread: pair ? 'on' : 'off' });
+          say(pair ? 'Two pages' : 'One page');
         }
         break;
       case 'zoomIn':
@@ -1246,7 +1251,9 @@
         say('Zoom 100%');
         break;
       case 'mark':
-        keepPage(marked ? null : '');
+        // A page with a note on it is not let go of at one key: the note comes up, and can be removed there.
+        if (marked?.note) [noting, overlay] = [marked.note, false];
+        else keepPage(marked ? null : '');
         break;
       case 'retry':
         retryAll();
@@ -1285,6 +1292,21 @@
     if (help) {
       if (keys.get(keyName(event.key)) === 'keys') {
         help = false;
+        event.preventDefault();
+      }
+      return;
+    }
+    // The drawing of the tap zones goes at any key, as it does at a tap anywhere.
+    if (zones) {
+      if (event.key === 'Tab' || event.key === 'Shift') return;
+      closeZones();
+      event.preventDefault();
+      return;
+    }
+    // Over the settings, too, the pages behind them stay where they are.
+    if (panel) {
+      if (keys.get(keyName(event.key)) === 'settings') {
+        panel = false;
         event.preventDefault();
       }
       return;
@@ -1533,7 +1555,7 @@
         </label>
         <div class="tools">
           <button class="btn ink">Save</button>
-          {#if marked}<button class="btn" type="button" onclick={() => keepPage(null)}>Remove</button>{/if}
+          {#if marked}<Sure ask="Really remove?" onsure={() => keepPage(null)}>Remove</Sure>{/if}
           <button class="btn" type="button" onclick={() => (noting = null)}>Cancel</button>
         </div>
       </form>

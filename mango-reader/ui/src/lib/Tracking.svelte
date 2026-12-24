@@ -85,6 +85,13 @@
   }
 
   const typed = (event: Event) => Number((event.currentTarget as HTMLInputElement).value);
+
+  /** The chapter typed goes to the tracker. An emptied field is not chapter 0: it goes back to what it was. */
+  function readTo(event: Event, t: Tracker, link: Track) {
+    const input = event.currentTarget as HTMLInputElement;
+    if (input.value.trim() === '') input.value = String(link.lastChapterRead);
+    else edit(t, { lastChapterRead: typed(event) });
+  }
   // A link's address came from a tracker or from a backup file: only a web address is shown as one.
   const isLink = (url: string) => /^https:\/\//.test(url);
   const facts = (match: TrackerMatch) => [match.kind, match.year, match.totalChapters ? `${match.totalChapters} ${match.totalChapters === 1 ? 'chapter' : 'chapters'}` : ''].filter(Boolean).join(' · ');
@@ -137,7 +144,7 @@
                     aria-label="Chapters read, on {t.name}"
                     value={link.lastChapterRead}
                     disabled={busy === t.id}
-                    onchange={(e) => edit(t, { lastChapterRead: typed(e) })}
+                    onchange={(e) => readTo(e, t, link)}
                   />
                   {#if link.totalChapters}<span>of {link.totalChapters}</span>{/if}
                 </label>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fail } from './undoing.svelte';
   // "More like this" on a title's page. Nothing is asked for until it is opened: the library
   // answers from Mango, and the title's source is searched by its own filters.
   import { get, message, send, type Card, type FilterChange, type Library, type LibraryItem, type Listing, type SourceFilter, type Title } from './api';
@@ -64,7 +65,7 @@
     card.inLibrary = !card.inLibrary;
     await send('PUT', `/manga/${card.id}/library`, { inLibrary: card.inLibrary }).catch((e) => {
       card.inLibrary = !card.inLibrary;
-      error = message(e);
+      fail(e);
     });
   }
 </script>

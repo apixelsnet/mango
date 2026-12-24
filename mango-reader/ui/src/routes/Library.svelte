@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { offer, tell } from '../lib/undoing.svelte';
+  import Sure from '../lib/Sure.svelte';
+  import { fail, offer, tell } from '../lib/undoing.svelte';
   import { get, message, send, type Category, type Library, type LibraryItem } from '../lib/api';
   import Cover from '../lib/Cover.svelte';
   import { display } from '../lib/display.svelte';
@@ -70,7 +71,6 @@
   let picking = $state(false);
   let picked = $state<Record<number, boolean>>({});
   let filters = $state(false);
-  let sure = $state(false);
   // With the library a page at a time, the page on show, from 0.
   let page = $state(left?.page ?? 0);
 
@@ -234,7 +234,7 @@
   load();
 
   function setView(patch: Partial<View>) {
-    setPref('library.view', { ...view, ...patch }).catch((e) => (error = message(e)));
+    setPref('library.view', { ...view, ...patch }).catch(fail);
   }
 
   // ---------- views kept under a name ----------
@@ -258,7 +258,7 @@
     if (!name) return;
     const { layout: _layout, ...rest } = view;
     const one: Saved = { name, view: rest, text, category };
-    setPref('library.saved', [...saved.filter((other) => other.name !== name), one]).catch((e) => (error = message(e)));
+    setPref('library.saved', [...saved.filter((other) => other.name !== name), one]).catch(fail);
     naming = false;
     newName = '';
   }
@@ -271,7 +271,7 @@
   }
 
   function forgetSaved(name: string) {
-    setPref('library.saved', saved.filter((one) => one.name !== name)).catch((e) => (error = message(e)));
+    setPref('library.saved', saved.filter((one) => one.name !== name)).catch(fail);
   }
 
   function setSort(sort: Sort) {
@@ -282,11 +282,9 @@
   function stopPicking() {
     picking = false;
     picked = {};
-    sure = false;
   }
 
   async function act(body: Record<string, unknown>) {
-    error = null;
     const count = chosen.length;
     try {
       const answer = await send<{ waiting?: number; fits?: number | null }>('POST', '/library/bulk', { ids: chosen, ...body });
@@ -295,7 +293,7 @@
       else if (body.action === 'categories') tell(`${many(count, 'title')} put in the category.`);
       await load();
     } catch (e) {
-      error = message(e);
+      fail(e);
     }
   }
 
@@ -307,7 +305,6 @@
    */
   function hold(action: 'remove' | 'read' | 'unread') {
     if (!data || !chosen.length) return;
-    error = null;
     const ids = chosen;
     const before = $state.snapshot(data);
     if (action === 'remove') data.items = data.items.filter((item) => !ids.includes(item.id));
@@ -322,18 +319,12 @@
     });
   }
 
-  function remove() {
-    if (sure) hold('remove');
-    else sure = true;
-  }
-
   /** While picking, a click on a title selects it instead of opening it. */
   function pick(event: MouseEvent, id: number) {
     if (!picking) return;
     event.preventDefault();
     event.stopPropagation();
     picked[id] = !picked[id];
-    sure = false;
   }
 </script>
 
@@ -482,7 +473,7 @@
                 </select>
               </label>
             {/if}
-            <button class="btn" disabled={!chosen.length} onclick={remove}><Icon name="trash" size={18} />{sure ? 'Really remove?' : 'Remove'}</button>
+            <Sure ask="Really remove?" disabled={!chosen.length} onsure={() => hold('remove')}><Icon name="trash" size={18} />Remove</Sure>
             <button class="btn icon" aria-label="Stop selecting" onclick={stopPicking}><Icon name="close" /></button>
           </div>
         {/if}

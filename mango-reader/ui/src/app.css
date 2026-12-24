@@ -301,9 +301,16 @@ h1[tabindex='-1']:focus {
   opacity: 0.6;
 }
 
-.field:focus-within {
+/* A file is picked through its label: the real field is out of sight, so the label shows the ring. */
+.field:focus-within,
+.btn:has(> input[type='file']:focus-visible) {
   outline: 3px solid var(--ink);
   outline-offset: 3px;
+}
+
+.btn:has(> input[type='file']:disabled) {
+  opacity: 0.45;
+  pointer-events: none;
 }
 
 select.btn {

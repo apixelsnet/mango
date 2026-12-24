@@ -1,7 +1,7 @@
 // Mango's service worker. It lets chapters kept on this device be read with no connection.
 //
 // - The page itself and its scripts: from the network, and from the last copy when Mango
-//   cannot be reached.
+//   cannot be reached, which is also when what stands in front of it says so (502 to 504).
 // - A kept chapter's pages: from this device first, since they never change.
 // - What the reader and the title page ask for, and who is signed in with what settings:
 //   from the network, and from this device's copy when Mango cannot be reached.
@@ -35,9 +35,13 @@ async function kept(request) {
   return (await caches.open(name)).match(request, { ignoreSearch: true });
 }
 
+/** What stands in front of Mango answers one of these while Mango itself is down or starting. */
+const DOWN = [502, 503, 504];
+
 async function shell(request) {
   try {
     const answer = await fetch(request);
+    if (DOWN.includes(answer.status)) throw answer;
     if (answer.ok && answer.type === 'basic') {
       const cache = await caches.open(SHELL);
       await cache.put(request, answer.clone());
@@ -50,13 +54,16 @@ async function shell(request) {
     // Every address that is not a file is the app's page.
     const found = (await cache.match(request, { ignoreSearch: true })) ?? (request.mode === 'navigate' ? await cache.match(new URL('./', self.registration.scope)) : undefined);
     if (found) return found;
+    if (error instanceof Response) return error;
     throw error;
   }
 }
 
 async function networkFirst(request) {
   try {
-    return await fetch(request);
+    const answer = await fetch(request);
+    if (DOWN.includes(answer.status)) return (await kept(request)) ?? answer;
+    return answer;
   } catch (error) {
     const found = await kept(request);
     if (found) return found;

@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { offer, tell } from '../lib/undoing.svelte';
+  import { fail, offer, settle, tell } from '../lib/undoing.svelte';
   import { name } from '../lib/named.svelte';
-  import { get, message, send, type Category, type Chapter, type Gap, type Namesake, type PageMark, type Queued, type Title } from '../lib/api';
+  import { api, get, message, pending, send, type Category, type Chapter, type Gap, type Namesake, type PageMark, type Queued, type Title } from '../lib/api';
   import Cover from '../lib/Cover.svelte';
   import DownloadTag from '../lib/DownloadTag.svelte';
   import Icon from '../lib/Icon.svelte';
@@ -16,6 +16,7 @@
   import { left, moving, queueOf, waiting, WHY, type Waits } from '../lib/queue';
   import { back, go } from '../lib/router.svelte';
   import Similar from '../lib/Similar.svelte';
+  import Sure from '../lib/Sure.svelte';
   import Tracking from '../lib/Tracking.svelte';
   import { ago, chapterRange, chapterShort, copyText, runs, every, langName, STATUS } from '../lib/util';
   import { markdown } from '../lib/markdown';
@@ -69,7 +70,6 @@
   let picked = $state<Record<number, boolean>>({});
   // The chapter picked last: a long press or a shift-click on another takes in every chapter between.
   let anchor = $state<number | null>(null);
-  let sure = $state(false);
   // What the list is narrowed to lasts as long as the page: the next title opened shows whole.
   let show = $state<Show>('all');
   let group = $state('');
@@ -171,7 +171,7 @@
       for (const { from, to } of putAway) await send('PUT', `/manga/${id}/gaps`, { from, to, hidden: false });
       if (title) title.gaps = title.gaps.map((gap) => ({ ...gap, hidden: false }));
     } catch (e) {
-      tell(`That did not work: ${message(e)}`);
+      fail(e);
     }
   }
 
@@ -180,7 +180,7 @@
     if (title) title.removed = null;
     send('DELETE', `/manga/${id}/removed`).catch((e) => {
       if (title) title.removed = was;
-      tell(`That did not work: ${message(e)}`);
+      fail(e);
     });
   }
   // Only what is shown is acted on: a chapter the filter hides drops out.
@@ -228,6 +228,7 @@
     refreshing = true;
     refreshError = null;
     try {
+      await settled();
       title = await send<Title>('POST', `/manga/${id}/refresh`);
     } catch (e) {
       refreshError = message(e);
@@ -243,8 +244,9 @@
   function toggleCategory(category: number) {
     if (!title) return;
     const t = title;
-    t.categories = t.categories.includes(category) ? t.categories.filter((c) => c !== category) : [...t.categories, category];
-    change(() => send('PUT', `/manga/${id}/categories`, { ids: t.categories }), true);
+    const before = t.categories;
+    t.categories = before.includes(category) ? before.filter((c) => c !== category) : [...before, category];
+    change(() => send('PUT', `/manga/${id}/categories`, { ids: t.categories }), () => (t.categories = before), true);
   }
 
   let note = $state('');
@@ -267,7 +269,11 @@
     return `${inQueue.length} ${inQueue.length === 1 ? 'chapter' : 'chapters'} in the download queue${WHY[waits]}${failed ? `, ${failed} failed` : ''}.${short ? ` ${short}` : ''}`;
   });
 
-  /** Reads which of this title's chapters are in the queue. One that has left it since was saved, so the title is read again. */
+  /**
+   * Reads which of this title's chapters are in the queue. Those that have left it since were
+   * saved, or taken out elsewhere, so the title is read again and tells of them. Only of them:
+   * the rest of the screen may show a change that waits for Undo, which Mango has not heard of.
+   */
   async function loadQueue() {
     if (!title) return;
     const found = await queueOf(title.chapters.map((c) => c.id));
@@ -276,22 +282,36 @@
     queued = found.entries;
     waits = found.waits;
     short = found.short;
-    if (gone) title = await get<Title>(`/manga/${id}`).catch(() => title);
+    if (!gone.length) return;
+    const now = new Map((await get<Title>(`/manga/${id}`).catch(() => null))?.chapters.map((c) => [c.id, c]));
+    for (const chapter of title?.chapters ?? []) {
+      const fresh = gone.includes(chapter.id) && now.get(chapter.id);
+      if (fresh) [chapter.downloaded, chapter.pageCount] = [fresh.downloaded, fresh.pageCount];
+    }
   }
+
+  /** A chapter of the local folder is a file here already: there is nothing to download. */
+  const isLocal = (chapter: Chapter) => (title?.members.find((m) => m.id === chapter.mangaId)?.sourceId ?? title?.sourceId) === '0';
+  const canDownload = (chapter: Chapter) => !chapter.downloaded && !queued[chapter.id] && !isLocal(chapter);
 
   function download(list: Chapter[]) {
     // Shown as queued at once; the queue itself says what really happened.
-    for (const chapter of list) queued[chapter.id] ??= waiting(chapter.id, chapter.name, chapter.mangaId, title?.title ?? '');
-    change(async () => {
-      const answer = await send<{ queued: number }>('POST', '/downloads', { chapters: list.map((c) => c.id) });
-      note = answer.queued ? '' : 'Already saved or queued.';
-      await loadQueue();
-    });
+    const added = list.filter((chapter) => !queued[chapter.id]);
+    for (const chapter of added) queued[chapter.id] = waiting(chapter.id, chapter.name, chapter.mangaId, title?.title ?? '');
+    change(
+      async () => {
+        const answer = await send<{ queued: number }>('POST', '/downloads', { chapters: list.map((c) => c.id) });
+        note = answer.queued ? '' : 'Already saved or queued.';
+        await loadQueue();
+      },
+      () => added.forEach((chapter) => delete queued[chapter.id]),
+    );
   }
 
   function cancelDownload(chapter: Chapter) {
+    const was = queued[chapter.id];
     delete queued[chapter.id];
-    change(() => send('DELETE', `/downloads/${chapter.id}`));
+    change(() => send('DELETE', `/downloads/${chapter.id}`), () => (queued[chapter.id] = was));
   }
 
   function retryDownload(chapter: Chapter) {
@@ -308,7 +328,7 @@
     for (const chapter of list) chapter.downloaded = false;
     offer(list.length === 1 ? `Saved file of ${list[0].name} deleted.` : `Saved files of ${list.length} chapters deleted.`, {
       undo: () => list.forEach((chapter) => (chapter.downloaded = true)),
-      commit: () => Promise.all(list.map((c) => send('DELETE', `/chapters/${c.id}/download`))),
+      commit: () => send('PUT', `/manga/${id}/chapters`, { ids: list.map((c) => c.id), downloaded: false }),
       failed: reload,
     });
   }
@@ -328,20 +348,36 @@
     if (!title) return;
     const t = title;
     t.autoDownload = !t.autoDownload;
-    change(() => send('PUT', `/manga/${id}/auto-download`, { on: t.autoDownload }), true);
+    change(() => send('PUT', `/manga/${id}/auto-download`, { on: t.autoDownload }), () => (t.autoDownload = !t.autoDownload), true);
   }
 
-  async function change(work: () => Promise<unknown>, keepMenu = false) {
+  /** Runs a change. When Mango refuses it, says why and `putBack` undoes what the screen showed ahead. Answers whether it worked. */
+  async function change(work: () => Promise<unknown>, putBack?: () => void, keepMenu = false): Promise<boolean> {
     menu = keepMenu && menu;
     opened = null;
     refreshError = null;
     try {
       await work();
+      return true;
     } catch (e) {
-      refreshError = message(e);
-      title = await get<Title>(`/manga/${id}`).catch(() => title);
+      putBack?.();
+      fail(e);
+      return false;
     }
   }
+
+  /** A change held for Undo goes first, before the title is replaced by what Mango answers: or the screen would lose it. */
+  function settled() {
+    settle();
+    return pending.change;
+  }
+
+  /** Runs a change Mango answers with the whole title. */
+  const replace = (work: () => Promise<Title>) =>
+    change(async () => {
+      await settled();
+      title = await work();
+    });
 
   /** Adds the title to the library or takes it out. Before adding, a title of the same name already there is pointed out. */
   async function toggleLibrary(anyway = false) {
@@ -366,7 +402,7 @@
       return;
     }
     t.inLibrary = true;
-    change(() => send('PUT', `/manga/${id}/library`, { inLibrary: true })).then(() => t.inLibrary && tell('Added to the library.'));
+    if (await change(() => send('PUT', `/manga/${id}/library`, { inLibrary: true }), () => (t.inLibrary = false))) tell('Added to the library.');
   }
 
   /** Reads this title from under another, as one of its sources. */
@@ -375,12 +411,12 @@
       await send('POST', `/manga/${head}/merge/${id}`);
       go(`/title/${head}`, true);
     } catch (e) {
-      refreshError = message(e);
+      fail(e);
     }
   }
 
   function unmerge(member: number) {
-    change(async () => (title = await send<Title>('DELETE', `/manga/${id}/merge/${member}`)));
+    replace(() => send<Title>('DELETE', `/manga/${id}/merge/${member}`));
   }
 
   // ---------- details edited by hand ----------
@@ -415,26 +451,17 @@
     if (genres.join(',') !== t.genres.join(',')) body.genres = genres;
     if (form.status !== t.status) body.status = form.status;
     panel = null;
-    if (Object.keys(body).length) change(async () => (title = await send<Title>('PUT', `/manga/${id}/details`, body)));
+    if (Object.keys(body).length) replace(() => send<Title>('PUT', `/manga/${id}/details`, body));
   }
 
   function unlock() {
     panel = null;
     refreshing = true;
-    change(async () => (title = await send<Title>('DELETE', `/manga/${id}/details`))).finally(() => (refreshing = false));
+    replace(() => send<Title>('DELETE', `/manga/${id}/details`)).finally(() => (refreshing = false));
   }
 
-  async function setCover(file: File | undefined) {
-    if (!file) return;
-    refreshError = null;
-    try {
-      const answer = await fetch(`api/manga/${id}/cover`, { method: 'PUT', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file });
-      const data = await answer.json().catch(() => null);
-      if (!answer.ok) throw new Error(data?.error?.message ?? `Mango answered ${answer.status}`);
-      title = data as Title;
-    } catch (e) {
-      refreshError = message(e);
-    }
+  function setCover(file: File | undefined) {
+    if (file) replace(() => api<Title>(`/manga/${id}/cover`, { method: 'PUT', file }));
   }
 
   // ---------- the reader's own note and rating ----------
@@ -448,12 +475,7 @@
     const was = { note: title.note, rating: title.rating };
     Object.assign(title, { note: note.trim() || null, rating });
     noting = false;
-    change(() =>
-      send('PUT', `/manga/${id}/note`, { note, rating }).catch((e) => {
-        if (title) Object.assign(title, was);
-        throw e;
-      }),
-    );
+    change(() => send('PUT', `/manga/${id}/note`, { note, rating }), () => title && Object.assign(title, was));
   }
 
   // ---------- scanlation groups ----------
@@ -481,14 +503,21 @@
 
   function saveGroups() {
     panel = null;
-    change(async () => (title = await send<Title>('PUT', `/manga/${id}/scanlators`, { order, dedupe, groupOnly })));
+    replace(() => send<Title>('PUT', `/manga/${id}/scanlators`, { order, dedupe, groupOnly }));
   }
 
   // ---------- kept pages and this device ----------
 
-  async function unmarkPage(mark: PageMark) {
+  // Held back for Undo: the reader's own note goes with the page.
+  function unmarkPage(mark: PageMark) {
+    const before = marks;
     marks = marks.filter((m) => m !== mark);
-    await send('DELETE', `/chapters/${mark.chapterId}/marks/${mark.page}`).catch((e) => (refreshError = message(e)));
+    const back = () => (marks = before);
+    offer(`Saved page ${mark.page + 1} of ${mark.chapterName} removed.`, {
+      undo: back,
+      commit: () => send('DELETE', `/chapters/${mark.chapterId}/marks/${mark.page}`),
+      failed: back,
+    });
   }
 
   async function keepOnDevice(list: Chapter[]) {
@@ -496,13 +525,15 @@
     try {
       const done = await keepHere(id, list.map((c) => c.id), (pages) => (keeping = `Keeping… ${pages} pages so far`));
       keeping = `${done} ${done === 1 ? 'chapter is' : 'chapters are'} on this device, to read with no connection.`;
-      here = await keptChapters();
+      if (done < list.length) keeping += ` ${list.length - done} could not be kept.`;
       // How much room that takes, and whether the browser may clear it when short of room.
       const room = await roomTaken().catch(() => null);
       if (room) keeping += ` Mango takes ${(room.bytes / (1 << 20)).toFixed(1)} MB here${room.lasting ? '.' : '; the browser may clear it when the device runs short of room.'}`;
     } catch (e) {
       keeping = `Not all of it was kept: ${message(e)}`;
     }
+    // Also when it broke off: the chapters before that one are here.
+    here = await keptChapters().catch(() => here);
   }
 
   /**
@@ -511,15 +542,19 @@
    */
   async function fetchAgain(chapter: Chapter) {
     keeping = `Fetching the pages of ${chapter.name} again…`;
+    const again = async (path: string) => (await fetch(path, { cache: 'reload' })).ok;
     try {
       const { count } = await send<{ count: number }>('POST', `/chapters/${chapter.id}/pages/reload`);
+      let failed = 0;
       for (let page = 0; page < count; page++) {
-        await fetch(`api/chapters/${chapter.id}/pages/${page}?a=${session.id ?? 0}`, { cache: 'reload' });
+        const path = `api/chapters/${chapter.id}/pages/${page}?a=${session.id ?? 0}`;
         // The smaller copy this device reads with data saver on is a page of its own to the browser.
-        if (savingData()) await fetch(`api/chapters/${chapter.id}/pages/${page}?a=${session.id ?? 0}&light=1`, { cache: 'reload' });
+        if (!(await again(path)) || (savingData() && !(await again(`${path}&light=1`)))) failed++;
         keeping = `Fetching the pages of ${chapter.name} again… ${page + 1} of ${count}`;
       }
-      keeping = `The pages of ${chapter.name} were fetched again.`;
+      keeping = failed
+        ? `${failed} of the ${count} pages of ${chapter.name} could not be fetched again. The source may be failing: try later.`
+        : `The pages of ${chapter.name} were fetched again.`;
     } catch (e) {
       keeping = `The pages were not fetched again: ${message(e)}`;
     }
@@ -557,8 +592,9 @@
   }
 
   function setBookmark(list: Chapter[], on: boolean) {
-    for (const chapter of list) chapter.bookmark = on;
-    change(() => send('PUT', `/manga/${id}/chapters`, { ids: list.map((c) => c.id), bookmark: on }));
+    const others = list.filter((chapter) => chapter.bookmark !== on);
+    for (const chapter of others) chapter.bookmark = on;
+    change(() => send('PUT', `/manga/${id}/chapters`, { ids: list.map((c) => c.id), bookmark: on }), () => others.forEach((chapter) => (chapter.bookmark = !on)));
   }
 
   function startPicking(chapter?: Chapter) {
@@ -566,14 +602,12 @@
     picking = true;
     picked = chapter ? { [chapter.id]: true } : {};
     anchor = chapter?.id ?? null;
-    sure = false;
   }
 
   function stopPicking() {
     picking = false;
     picked = {};
     anchor = null;
-    sure = false;
   }
 
   /** Picks every chapter shown from the one picked last to this one. */
@@ -583,7 +617,6 @@
     const start = anchor === null || !ids.includes(anchor) ? end : ids.indexOf(anchor);
     for (const id of ids.slice(Math.min(start, end), Math.max(start, end) + 1)) picked[id] = true;
     anchor = chapter.id;
-    sure = false;
   }
 
   /** While picking, a click on a row picks it instead of opening it. A shift-click on a chapter picks a run, and starts picking. */
@@ -602,7 +635,6 @@
     else {
       picked[chapter.id] = !picked[chapter.id];
       anchor = chapter.id;
-      sure = false;
     }
   }
 
@@ -641,13 +673,8 @@
     stopPicking();
   }
 
-  function deletePicked() {
-    if (sure) onPicked((list) => deleteFiles(list.filter((c) => c.downloaded)));
-    else sure = true;
-  }
-
   function setView(patch: Partial<View>) {
-    setPref('title.view', { ...view, ...patch }).catch((e) => (refreshError = message(e)));
+    setPref('title.view', { ...view, ...patch }).catch(fail);
   }
 
   /** "Weekly", from the days a title usually leaves between two chapters. */
@@ -969,8 +996,8 @@
               class="btn icon"
               aria-label="Download the unread chapters"
               title="Download the unread chapters"
-              disabled={!chapters.some((c) => !c.read && !c.downloaded && !queued[c.id])}
-              onclick={() => download(chapters.filter((c) => !c.read && !c.downloaded && !queued[c.id]))}
+              disabled={!chapters.some((c) => !c.read && canDownload(c))}
+              onclick={() => download(chapters.filter((c) => !c.read && canDownload(c)))}
             >
               <Icon name="download" />
             </button>
@@ -1066,7 +1093,7 @@
                   <button class="btn icon" aria-label="Try downloading {chapter.name} again" title="Try again" onclick={() => retryDownload(chapter)}><Icon name="refresh" /></button>
                 {:else if fetch}
                   <button class="btn icon" aria-label="Cancel the download of {chapter.name}" title="Cancel the download" onclick={() => cancelDownload(chapter)}><Icon name="close" /></button>
-                {:else}
+                {:else if !isLocal(chapter)}
                   <button class="btn icon" aria-label="Download {chapter.name}" title="Download" onclick={() => download([chapter])}><Icon name="download" /></button>
                 {/if}
                 <!-- What is seldom wanted waits behind one button, so a row keeps to two. -->
@@ -1096,7 +1123,7 @@
                         {/if}
                       {/if}
                       <a class="btn" href="api/chapters/{chapter.id}/file" download onclick={() => (opened = null)}><Icon name="download" size={18} />Save as a CBZ file</a>
-                      {#if !chapter.downloaded && title.sourceId !== '0'}
+                      {#if !chapter.downloaded && !isLocal(chapter)}
                         <button class="btn" onclick={() => ((opened = null), fetchAgain(chapter))}><Icon name="refresh" size={18} />Fetch pages again</button>
                       {/if}
                       <button class="btn" onclick={() => startPicking(chapter)}>Select</button>
@@ -1139,12 +1166,12 @@
           <button class="btn" disabled={!chosen.length} onclick={() => onPicked((list) => setBookmark(list, !allKept))}>
             <Icon name="bookmark" size={18} fill={allKept} />{allKept ? 'Take bookmarks off' : 'Bookmark'}
           </button>
-          <button class="btn" disabled={!chosen.some((c) => !c.downloaded && !queued[c.id])} onclick={() => onPicked((list) => download(list.filter((c) => !c.downloaded && !queued[c.id])))}>
+          <button class="btn" disabled={!chosen.some(canDownload)} onclick={() => onPicked((list) => download(list.filter(canDownload)))}>
             <Icon name="download" size={18} />Download
           </button>
-          <button class="btn" disabled={!chosen.some((c) => c.downloaded)} onclick={deletePicked}>
-            <Icon name="trash" size={18} />{sure ? 'Really delete?' : 'Delete saved'}
-          </button>
+          <Sure ask="Really delete?" disabled={!chosen.some((c) => c.downloaded)} onsure={() => onPicked((list) => deleteFiles(list.filter((c) => c.downloaded)))}>
+            <Icon name="trash" size={18} />Delete saved
+          </Sure>
           {#if canKeep}
             <button class="btn" disabled={!chosen.length} onclick={() => onPicked((list) => keepOnDevice([...list].reverse()))}>Keep on this device</button>
           {/if}
@@ -1590,7 +1617,8 @@
     background: var(--paper);
   }
 
-  .dock > .btn:first-child {
+  /* The way into the chapters takes the room; the site's button beside it, or alone, keeps its size. */
+  .dock > .btn:not(.icon) {
     flex: 0 1 420px;
     min-width: 0;
     overflow: hidden;

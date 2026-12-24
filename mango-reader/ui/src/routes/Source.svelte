@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fail } from '../lib/undoing.svelte';
   import { name } from '../lib/named.svelte';
   import { get, message, send, type Card, type FilterChange, type Listing, type Source } from '../lib/api';
   import { onDestroy } from 'svelte';
@@ -103,7 +104,7 @@
     const name = newName.trim();
     if (!name) return;
     const one: Saved = { name, query, changes: $state.snapshot(changes) as FilterChange[] };
-    setPref(key, [...saved.filter((other) => other.name !== name), one]).catch((e) => (error = message(e)));
+    setPref(key, [...saved.filter((other) => other.name !== name), one]).catch(fail);
     naming = false;
   }
 
@@ -116,7 +117,7 @@
 
   function forgetSaved(name: string) {
     const rest = saved.filter((one) => one.name !== name);
-    setPref(key, rest.length ? rest : null).catch((e) => (error = message(e)));
+    setPref(key, rest.length ? rest : null).catch(fail);
   }
 
   function toggleFilters() {
@@ -130,7 +131,7 @@
       await send('PUT', `/manga/${card.id}/library`, { inLibrary: card.inLibrary });
     } catch (e) {
       card.inLibrary = !card.inLibrary;
-      error = message(e);
+      fail(e);
     }
   }
 

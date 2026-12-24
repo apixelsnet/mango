@@ -75,6 +75,11 @@
     padding: 14px 12px 8px 0;
   }
 
+  /* In a row that scrolls sideways a card out of sight would claim the 300px for the whole row. */
+  :global(.strip) > .card {
+    content-visibility: visible;
+  }
+
   .art {
     position: relative;
     container-type: inline-size;

@@ -1,7 +1,14 @@
+<script module lang="ts">
+  // The move under way, if any. It is waited for when the screen is left and opened again
+  // meanwhile, so that what it did is known before anything is offered.
+  let going: Promise<void> = Promise.resolve();
+</script>
+
 <script lang="ts">
   // Many library titles moved to other sources at once. Each title is looked for in the
   // sources picked, in their order; the first that has it by the same name wins, else the
   // first that has anything. Nothing moves until the matches are confirmed.
+  import { untrack } from 'svelte';
   import { get, message, send, type Card, type Library, type LibraryItem, type Listing, type Source } from '../lib/api';
   import Cover from '../lib/Cover.svelte';
   import Icon from '../lib/Icon.svelte';
@@ -12,7 +19,7 @@
   import { BY_HAND, MOVED } from '../lib/movingMany';
 
   type Choice = 'chapters' | 'categories' | 'tracks' | 'keep';
-  type Row = { title: LibraryItem; state: 'waiting' | 'looking' | 'found' | 'none' | 'moving' | 'moved' | 'failed'; match: Card | null; from: Source | null; on: boolean; error: string; /** The match has the same name. */ exact: boolean };
+  type Row = { title: LibraryItem; state: 'waiting' | 'looking' | 'found' | 'none' | 'moving' | 'moved' | 'failed'; match: Card | null; from: Source | null; on: boolean; error: string; /** The match has the same name. */ exact: boolean; /** The sources that did not answer. */ silent: string[] };
 
   let { ids }: { ids: number[] } = $props();
 
@@ -33,10 +40,12 @@
   // The matches found are held while the page lives: "Pick by hand" leaves this screen, and
   // coming back shows them again, with the title moved by hand marked so.
   type Held = { rows: Row[]; picked: string[]; options: Record<Choice, boolean>; phase: 'review' | 'done' };
-  const HELD = $derived(`migrate-many|${ids.join(',')}`);
-  $effect(() => {
-    if (phase === 'review' || phase === 'done') keep(HELD, $state.snapshot({ rows, picked, options, phase }));
-  });
+  const HELD = untrack(() => `migrate-many|${ids.join(',')}`);
+  function hold() {
+    // Left in the middle of moving, what is not moved yet is offered again.
+    if (phase === 'review' || phase === 'moving' || phase === 'done') keep(HELD, $state.snapshot({ rows, picked, options, phase: phase === 'done' ? 'done' : 'review' }) as Held);
+  }
+  $effect(hold);
 
   function pickByHand(row: Row) {
     keep(BY_HAND, { from: row.title.id, back: `/migrate/many?ids=${ids.join(',')}` });
@@ -46,7 +55,10 @@
   const plain = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 
   async function load() {
+    loading = true;
+    error = null;
     try {
+      await going;
       const held = recall<Held>(HELD);
       if (held) {
         sources = (await get<{ sources: Source[] }>('/sources')).sources.filter((s) => !s.hidden && s.id !== '0');
@@ -58,7 +70,7 @@
         return;
       }
       const [library, found] = await Promise.all([get<Library>('/library'), get<{ sources: Source[] }>('/sources')]);
-      rows = library.items.filter((item) => ids.includes(item.id)).map((title) => ({ title, state: 'waiting', match: null, from: null, on: true, error: '', exact: false }));
+      rows = library.items.filter((item) => ids.includes(item.id)).map((title) => ({ title, state: 'waiting', match: null, from: null, on: true, error: '', exact: false, silent: [] }));
       sources = found.sources.filter((s) => !s.hidden && s.id !== '0');
       const langs = browseLangs(sources);
       const pinned = sources.filter((s) => s.pinned);
@@ -89,14 +101,15 @@
     for (const stop of out) stop.abort();
   });
 
-  async function search(source: Source, name: string): Promise<Card[]> {
+  /** What a source has by this name. Null when it did not answer, which is not the same as having nothing. */
+  async function search(source: Source, name: string): Promise<Card[] | null> {
     const stop = new AbortController();
     out.add(stop);
     const timer = setTimeout(() => stop.abort(), PATIENCE_MS);
     try {
       return (await get<Listing>(`/sources/${source.id}/search?q=${encodeURIComponent(name)}`, stop.signal)).items;
     } catch {
-      return [];
+      return null;
     } finally {
       clearTimeout(timer);
       out.delete(stop);
@@ -105,10 +118,13 @@
 
   async function look(row: Row) {
     row.state = 'looking';
+    [row.match, row.from, row.exact, row.silent] = [null, null, false, []];
     let fallback: [Card, Source] | null = null;
     for (const source of chosen) {
       if (left) return;
-      const found = (await search(source, row.title.title)).filter((card) => card.id !== row.title.id);
+      const answer = await search(source, row.title.title);
+      if (!answer) row.silent.push(source.name);
+      const found = (answer ?? []).filter((card) => card.id !== row.title.id);
       const same = found.find((card) => plain(card.title) === plain(row.title.title));
       if (same) {
         [row.match, row.from, row.exact] = [same, source, true];
@@ -132,19 +148,28 @@
     phase = 'review';
   }
 
+  async function move(row: Row) {
+    row.state = 'moving';
+    try {
+      await send('POST', `/manga/${row.title.id}/migrate/${row.match!.id}`, options);
+      row.state = 'moved';
+    } catch (e) {
+      row.state = 'failed';
+      row.error = message(e);
+    }
+    // Said here as well: nothing on a screen that was left runs by itself.
+    hold();
+  }
+
+  /** One after another. Leaving the screen lets the one under way finish and starts no more. */
   async function moveAll() {
     phase = 'moving';
     for (const row of ready) {
-      row.state = 'moving';
-      try {
-        await send('POST', `/manga/${row.title.id}/migrate/${row.match!.id}`, options);
-        row.state = 'moved';
-      } catch (e) {
-        row.state = 'failed';
-        row.error = message(e);
-      }
+      if (left) return;
+      await (going = move(row));
     }
     phase = 'done';
+    hold();
   }
 
   const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -158,7 +183,7 @@
 
 <div class="page">
   <div class="page-head">
-    <h1 class="display caps">Move {rows.length || ''} titles</h1>
+    <h1 class="display caps">Move {rows.length ? count(rows.length, 'title', 'titles') : 'titles'}</h1>
     <a class="btn" href="#/"><Icon name="back" size={16} stroke={3} />Back to the library</a>
   </div>
 
@@ -203,10 +228,11 @@
               <strong>{row.title.title}</strong>
               <span>
                 {#if row.state === 'looking' || row.state === 'waiting'}Looking…
-                {:else if row.state === 'none'}Not found in the sources picked.
+                {:else if row.state === 'none'}{row.silent.length ? 'Not found in those that answered.' : 'Not found in the sources picked.'}
                 {:else if row.match}{row.match.title} · {row.from?.name}{#if !row.exact} · <em>another name: check it is the same title</em>{/if}{/if}
                 {#if row.state === 'moving'} · moving…{:else if row.state === 'moved'}{row.match ? ' · moved' : 'Moved by hand.'}{:else if row.state === 'failed'} · {row.error}{/if}
               </span>
+              {#if row.silent.length && (row.state === 'none' || row.state === 'found')}<span>No answer from {row.silent.join(', ')}.</span>{/if}
             </span>
             {#if row.match}<span class="art"><Cover src={row.match.cover} title={row.match.title} /></span>{/if}
             {#if phase === 'review'}
@@ -214,6 +240,9 @@
                 <span class="tools">
                   {#if row.match}
                     <button class="btn" aria-pressed={row.on} onclick={() => (row.on = !row.on)}>{row.on ? 'Move' : 'Leave'}</button>
+                  {/if}
+                  {#if row.silent.length && row.state !== 'looking'}
+                    <button class="btn" aria-label="Look for {row.title.title} again" onclick={() => look(row)}><Icon name="refresh" size={18} />Look again</button>
                   {/if}
                   <a class="btn" href="#/search?q={encodeURIComponent(row.title.title)}&for={row.title.id}" onclick={() => pickByHand(row)}>Pick by hand</a>
                 </span>

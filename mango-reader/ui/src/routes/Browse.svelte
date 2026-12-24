@@ -6,6 +6,7 @@
   import Notice from '../lib/Notice.svelte';
   import { browseLangs, setPref } from '../lib/prefs.svelte';
   import { go } from '../lib/router.svelte';
+  import { fail } from '../lib/undoing.svelte';
   import { langName } from '../lib/util';
 
   // What was here last time shows at once; the sources are then asked for again.
@@ -64,16 +65,19 @@
   function file(event: SubmitEvent, source: Source) {
     event.preventDefault();
     filing = null;
-    change(source, { folder: folderName.trim() });
-    source.folder = folderName.trim() || null;
+    change(source, { folder: folderName.trim() || null });
   }
 
-  async function change(source: Source, patch: { pinned?: boolean; hidden?: boolean; folder?: string }) {
+  /** Shows a source pinned, hidden or put away at once, and as it was again when Mango refuses. */
+  async function change(source: Source, patch: Partial<Pick<Source, 'pinned' | 'hidden' | 'folder'>>) {
+    const { pinned, hidden, folder } = source;
     Object.assign(source, patch);
     try {
-      await send('PUT', `/sources/${source.id}`, patch);
+      // No folder is sent as an empty name: left out or null would leave the one it has.
+      await send('PUT', `/sources/${source.id}`, 'folder' in patch ? { folder: patch.folder ?? '' } : patch);
     } catch (e) {
-      error = message(e);
+      Object.assign(source, { pinned, hidden, folder });
+      fail(e);
     }
   }
 
@@ -84,9 +88,8 @@
     if (text) go('/search?q=' + encodeURIComponent(text));
   }
 
-  function toggleLang(lang: string) {
-    setPref('browse.langs', chosen.includes(lang) ? chosen.filter((l) => l !== lang) : [...chosen, lang]);
-  }
+  const pickLangs = (langs: string[]) => setPref('browse.langs', langs).catch(fail);
+  const toggleLang = (lang: string) => pickLangs(chosen.includes(lang) ? chosen.filter((l) => l !== lang) : [...chosen, lang]);
 </script>
 
 {#snippet row(source: Source)}
@@ -174,7 +177,7 @@
     {#if sources.length}
       {#if picking && langs.length > 1}
         <div class="tools" role="group" aria-label="Languages">
-          <button class="btn pill" aria-pressed={chosen.length === 0} onclick={() => setPref('browse.langs', [])}>All</button>
+          <button class="btn pill" aria-pressed={chosen.length === 0} onclick={() => pickLangs([])}>All</button>
           {#each langs as lang (lang)}
             <button class="btn pill" aria-pressed={chosen.includes(lang)} onclick={() => toggleLang(lang)}>{langName(lang)}</button>
           {/each}

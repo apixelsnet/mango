@@ -2,7 +2,7 @@ import './app.css';
 import { mount } from 'svelte';
 import App from './App.svelte';
 import { initDisplay } from './lib/display.svelte';
-import { loadPrefs } from './lib/prefs.svelte';
+import { loadPrefs, prefs } from './lib/prefs.svelte';
 import { startWorker } from './lib/offline';
 import { loadSession, session } from './lib/session.svelte';
 import { adoptServerTheme, initTheme } from './lib/theme.svelte';
@@ -30,6 +30,12 @@ loadSession().then(() => {
   sendHeld();
 });
 addEventListener('online', () => void sendHeld());
+// Settings that could not be read are asked for again, at the next screen or once the connection is back.
+const readAgain = () => {
+  if (session.signedIn && !prefs.ready) loadPrefs().then(adoptServerTheme);
+};
+addEventListener('online', readAgain);
+addEventListener('hashchange', readAgain);
 
 mount(App, { target: document.getElementById('app')! });
 // Chapters kept on this device are read through it when Mango cannot be reached.

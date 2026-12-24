@@ -4,6 +4,7 @@
   import Icon from '../lib/Icon.svelte';
   import { keep, recall } from '../lib/keep';
   import Notice from '../lib/Notice.svelte';
+  import Sure from '../lib/Sure.svelte';
   import { dayKey, dayLabel, whenVisible } from '../lib/util';
 
   const PAGE = 100;
@@ -16,7 +17,6 @@
   let more = $state(kept?.more ?? false);
   let loading = $state(true);
   let error = $state<string | null>(null);
-  let sure = $state(false);
 
   // Entries arrive newest first, so each new day starts a new group.
   const days = $derived.by(() => {
@@ -57,12 +57,7 @@
     });
   }
 
-  async function clear() {
-    if (!sure) {
-      sure = true;
-      return;
-    }
-    sure = false;
+  function clear() {
     const [before, wasMore] = [entries, more];
     entries = [];
     more = false;
@@ -86,7 +81,7 @@
   <div class="page-head">
     <h1 class="display caps">History</h1>
     {#if entries.length}
-      <button class="btn" onclick={clear}><Icon name="trash" size={18} />{sure ? 'Really clear all of it?' : 'Clear history'}</button>
+      <Sure ask="Really clear the history?" onsure={clear}><Icon name="trash" size={18} />Clear history</Sure>
     {/if}
   </div>
 

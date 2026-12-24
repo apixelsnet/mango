@@ -16,6 +16,15 @@ What changed for people who read with Mango, in plain words. Changes to how Mang
 - **Kept passwords stay with their address**: when you change the address or user name of the proxy or of the remote backup, its password is asked for again.
 - **`mango reset-password`** also removes app passwords and API tokens.
 - **Backups let go of are deleted from the remote place** also when it could not be reached the first time.
+- **When something did not work, Mango says so**, with the reason, at the foot of the screen, and shows things as they are again. A failed pin, setting, download or "Add to library" used to look as if it had worked, or the reason stood out of sight.
+- **Buttons that delete ask first**, all in the same way: a second press on "Really remove?". Deleting a backup, a passkey or an app password used to happen at one tap. A saved page that is removed can be brought back with Undo.
+- **Settings that could not be loaded are no longer written over** by the next change.
+- **Chapters kept on this device are whole.** One that broke off half way counted as kept. In Firefox, keeping a chapter waited forever for a question that is easy to miss.
+- **Kept chapters open while Mango is down behind a proxy**, not only when there is no connection.
+- **Moving many titles** says when a source did not answer, can look again, and no longer offers titles already moved after leaving the screen half way.
+- **A chapter that finishes downloading** no longer takes back marks you made a moment before.
+- In the reader, keys no longer turn pages behind the open settings, and the save key no longer throws away a page's note.
+- An emptied field no longer sets a tracker to chapter 0. Search results are no longer cut to a third of their height. The Import screen follows an import that is running.
 - Covers no title uses any more are deleted. Titles past an account's limits are no longer offered to go on with. Chapters with 1,000 pages or more are read in the right order.
 - One account's damaged library no longer stops Mango from starting for everyone.
 

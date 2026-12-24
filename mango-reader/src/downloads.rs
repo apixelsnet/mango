@@ -11,7 +11,7 @@ use crate::{
     problems,
     room::Room,
     settings,
-    titles::{head_of, listed_chapters},
+    titles::{head_of, id_list, listed_chapters, members},
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
@@ -384,6 +384,15 @@ impl Downloads {
             self.delete(*chapter).await?;
         }
         Ok(files.len())
+    }
+
+    /// Deletes the files of a title's chapters, or of these ones of it.
+    pub async fn delete_of(&self, manga: i64, chapters: Option<Vec<i64>>) -> Result<usize> {
+        let saved = self.db.call(move |conn| saved_of(conn, manga, chapters.as_deref())).await?;
+        for chapter in &saved {
+            self.delete(*chapter).await?;
+        }
+        Ok(saved.len())
     }
 
     /// Gives a parked chapter a fresh set of tries.
@@ -770,6 +779,14 @@ fn orphaned(conn: &Connection) -> Result<Vec<(i64, String, Option<String>, Vec<S
         }
     }
     Ok(found)
+}
+
+/// The saved chapters of a title and of those merged into it, out of `only` when it is given.
+fn saved_of(conn: &Connection, manga: i64, only: Option<&[i64]>) -> Result<Vec<i64>> {
+    let mut stmt =
+        conn.prepare(&format!("SELECT id FROM chapters WHERE manga_id IN ({}) AND download_path IS NOT NULL ORDER BY id", id_list(&members(conn, manga)?)))?;
+    let saved = stmt.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<i64>>>()?;
+    Ok(saved.into_iter().filter(|id| only.is_none_or(|only| only.contains(id))).collect())
 }
 
 /// Every saved chapter already read, with its file. Those past the account's limits are left out.
@@ -1268,6 +1285,22 @@ mod tests {
         note_disk(&conn, None).unwrap();
         assert_eq!(states(&conn), [(12, "queued".into(), 0), (10, "queued".into(), 0)]);
         assert!(errors(&conn).iter().all(|(.., error)| error.is_none()));
+    }
+
+    #[test]
+    fn files_deleted_are_the_titles_own() {
+        let conn = database();
+        // Title 2 is read as a source of title 1; title 3 is another one.
+        conn.execute_batch(
+            "INSERT INTO manga (id, source_id, url, title, in_library, merged_into) VALUES (2, 8, '/b', 'Alpha', 0, 1), (3, 8, '/c', 'Other', 1, NULL);
+             INSERT INTO chapters (id, manga_id, url, name, source_order, fetched_at, download_path) VALUES
+                 (20, 2, '/b/1', 'One', 0, 0, 'b.cbz'), (30, 3, '/c/1', 'One', 0, 0, 'c.cbz');
+             UPDATE chapters SET download_path = id || '.cbz' WHERE id IN (10, 11);",
+        )
+        .unwrap();
+        assert_eq!(saved_of(&conn, 1, None).unwrap(), [10, 11, 20], "with the source merged in, without the chapter not saved");
+        assert_eq!(saved_of(&conn, 1, Some(&[11, 12, 20, 30])).unwrap(), [11, 20], "never another title's");
+        assert_eq!(saved_of(&conn, 1, Some(&[])).unwrap(), Vec::<i64>::new());
     }
 
     #[test]
