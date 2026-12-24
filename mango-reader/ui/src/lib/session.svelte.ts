@@ -73,7 +73,7 @@ const CAME_BACK: Record<string, string> = {
   provider_unknown: 'No account here is connected to that sign-in. Sign in with your password, then connect the two under Settings, Account.',
   provider_expired: 'That sign-in took too long, or began in another browser. Try again.',
   provider_refused: 'The sign-in was refused or called off there.',
-  provider_failed: "The sign-in provider did not answer as it should. Mango's log says why.",
+  provider_failed: "The sign-in provider did not answer as it should. Mango’s log says why.",
   provider_taken: 'Another account here is connected to that sign-in.',
 };
 

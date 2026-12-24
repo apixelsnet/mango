@@ -1551,7 +1551,7 @@
         <label>
           <span>A note for page {num(reached)}</span>
           <!-- svelte-ignore a11y_autofocus -->
-          <input bind:value={noting} maxlength="2000" placeholder="What is on this page" autofocus />
+          <span class="field"><input bind:value={noting} maxlength="2000" placeholder="What is on this page" autofocus /></span>
         </label>
         <div class="tools">
           <button class="btn ink">Save</button>
@@ -1947,15 +1947,6 @@
     font-weight: 900;
   }
 
-  .note input {
-    min-height: 44px;
-    padding: 0 12px;
-    border: 3px solid var(--ink);
-    background: var(--surface);
-    color: var(--ink);
-    font: inherit;
-  }
-
   .tail {
     display: flex;
     flex-direction: column;
@@ -2046,6 +2037,7 @@
     text-align: center;
   }
 
+  /* Larger than the one in a button, and in colors that show on a page of any color. */
   .spinner {
     flex: none;
     width: 44px;
@@ -2283,7 +2275,7 @@
     padding: 4px;
     border: 3px solid var(--ink);
     background: var(--paper);
-    box-shadow: 4px 4px 0 var(--ink);
+    box-shadow: var(--sh-4);
     pointer-events: none;
   }
 
@@ -2370,31 +2362,6 @@
 
   .seg {
     display: flex;
-    border: 2px solid var(--ink);
-  }
-
-  .seg button {
-    flex: 1;
-    min-height: 40px;
-    padding: 0 12px;
-    border: 0;
-    border-right: 2px solid var(--ink);
-    background: var(--surface);
-    font-size: 14px;
-    font-weight: 700;
-  }
-
-  .seg button:last-child {
-    border-right: 0;
-  }
-
-  .seg button[aria-pressed='true'] {
-    background: var(--ink);
-    color: var(--paper);
-  }
-
-  .seg button:focus-visible {
-    outline-offset: -5px;
   }
 
   .sheet:focus,

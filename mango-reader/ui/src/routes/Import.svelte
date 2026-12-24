@@ -1,7 +1,7 @@
 <script lang="ts">
   import { session } from '../lib/session.svelte';
   import { api, ApiError, get, message, send } from '../lib/api';
-  import { every } from '../lib/util';
+  import { every, sized } from '../lib/util';
   import Icon from '../lib/Icon.svelte';
   import Notice from '../lib/Notice.svelte';
   import { fail } from '../lib/undoing.svelte';
@@ -54,7 +54,7 @@
     error = null;
     if (!file) return;
     if (file.size > MAX_BYTES) {
-      error = `This file is ${Math.ceil(file.size / (1 << 20))} MB. Mango takes backups of up to 128 MB.`;
+      error = `This file is ${sized(file.size)}. Mango takes backups of up to 128 MB.`;
       return;
     }
     busy = true;
@@ -105,8 +105,10 @@
 
 <div class="page">
   <div class="page-head">
-    <h1 class="display caps">Import</h1>
-    <a class="btn" href="#/settings"><Icon name="back" size={16} stroke={3} />Settings</a>
+    <div class="titled">
+      <a class="crumb" href="#/settings/sources"><Icon name="back" size={16} stroke={3} />Settings</a>
+      <h1 class="display caps">Import</h1>
+    </div>
   </div>
 
   <p class="lead">
@@ -147,7 +149,7 @@
     <Notice error="The import stopped and nothing was changed: {status.error}" />
   {:else if report}
     <section class="panel box">
-      <h2 class="display">DONE</h2>
+      <h2 class="display caps">Done</h2>
       <ul class="facts">
         <li><strong>{report.titlesAdded}</strong> {report.titlesAdded === 1 ? 'title' : 'titles'} added, <strong>{report.titlesMerged}</strong> merged with ones you had</li>
         <li><strong>{report.chaptersAdded}</strong> {report.chaptersAdded === 1 ? 'chapter' : 'chapters'} added, <strong>{report.chaptersUpdated}</strong> moved forward</li>
@@ -209,32 +211,12 @@
     padding: 24px;
   }
 
-  .box h2 {
-    font-size: 22px;
-  }
-
   .box .meter {
     align-self: stretch;
   }
 
-  .box .meter span {
-    background: var(--spot);
-  }
-
   .facts {
-    margin: 0;
     padding-left: 20px;
-  }
-
-  section {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-
-  .rows {
-    margin: 0;
-    padding: 0;
-    list-style: none;
+    list-style: disc;
   }
 </style>

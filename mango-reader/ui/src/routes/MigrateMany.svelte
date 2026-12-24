@@ -9,6 +9,7 @@
   // sources picked, in their order; the first that has it by the same name wins, else the
   // first that has anything. Nothing moves until the matches are confirmed.
   import { untrack } from 'svelte';
+  import Switch from '../lib/Switch.svelte';
   import { get, message, send, type Card, type Library, type LibraryItem, type Listing, type Source } from '../lib/api';
   import Cover from '../lib/Cover.svelte';
   import Icon from '../lib/Icon.svelte';
@@ -176,15 +177,18 @@
 </script>
 
 {#snippet choice(key: Choice, label: string)}
-  <button class="btn" aria-pressed={options[key]} onclick={() => (options[key] = !options[key])}>
-    {#if options[key]}<Icon name="check" size={18} stroke={3} />{/if}{label}
-  </button>
+  <li>
+    <span class="main"><strong>{label}</strong></span>
+    <Switch on={options[key]} {label} onflip={(on) => (options[key] = on)} />
+  </li>
 {/snippet}
 
 <div class="page">
   <div class="page-head">
-    <h1 class="display caps">Move {rows.length ? count(rows.length, 'title', 'titles') : 'titles'}</h1>
-    <a class="btn" href="#/"><Icon name="back" size={16} stroke={3} />Back to the library</a>
+    <div class="titled">
+      <a class="crumb" href="#/"><Icon name="back" size={16} stroke={3} />Library</a>
+      <h1 class="display caps">Move {rows.length ? count(rows.length, 'title', 'titles') : 'titles'}</h1>
+    </div>
   </div>
 
   <Notice {loading} {error} retry={load} />
@@ -192,7 +196,7 @@
   {#if !loading && !error}
     {#if phase === 'pick'}
       <section class="panel block">
-        <strong>Where to look, in this order</strong>
+        <h2 class="display caps">Where to look, in this order</h2>
         <p class="muted">Each title is looked for in these sources, one after another. The first that has it by the same name is taken.</p>
         <ul class="rows">
           {#each chosen as source, at (source.id)}
@@ -215,7 +219,7 @@
             {/each}
           </select>
         </label>
-        <button class="btn big spot" disabled={!chosen.length || !rows.length} onclick={findAll}>Find {count(rows.length, 'title', 'titles')}</button>
+        <button class="btn big spot" disabled={!chosen.length || !rows.length} onclick={findAll}><Icon name="search" size={18} />Find {count(rows.length, 'title', 'titles')}</button>
       </section>
     {/if}
 
@@ -223,23 +227,25 @@
       <ul class="rows">
         {#each rows as row (row.title.id)}
           <li class:off={!row.on}>
-            <span class="art"><Cover src={row.title.cover} title={row.title.title} /></span>
+            <span class="thumb"><Cover src={row.title.cover} title={row.title.title} /></span>
             <span class="main">
               <strong>{row.title.title}</strong>
               <span>
                 {#if row.state === 'looking' || row.state === 'waiting'}Looking…
                 {:else if row.state === 'none'}{row.silent.length ? 'Not found in those that answered.' : 'Not found in the sources picked.'}
-                {:else if row.match}{row.match.title} · {row.from?.name}{#if !row.exact} · <em>another name: check it is the same title</em>{/if}{/if}
-                {#if row.state === 'moving'} · moving…{:else if row.state === 'moved'}{row.match ? ' · moved' : 'Moved by hand.'}{:else if row.state === 'failed'} · {row.error}{/if}
+                {:else if row.match}{row.match.title} · {row.from?.name}{#if !row.exact}{' · '}<em>another name: check it is the same title</em>{/if}{/if}
+                {#if row.state === 'moving'}{' · moving…'}{:else if row.state === 'moved'}{row.match ? ' · moved' : 'Moved by hand.'}{:else if row.state === 'failed'}{` · ${row.error}`}{/if}
               </span>
               {#if row.silent.length && (row.state === 'none' || row.state === 'found')}<span>No answer from {row.silent.join(', ')}.</span>{/if}
             </span>
-            {#if row.match}<span class="art"><Cover src={row.match.cover} title={row.match.title} /></span>{/if}
+            {#if row.match}<span class="thumb"><Cover src={row.match.cover} title={row.match.title} /></span>{/if}
             {#if phase === 'review'}
               {#if row.state !== 'moved'}
                 <span class="tools">
                   {#if row.match}
-                    <button class="btn" aria-pressed={row.on} onclick={() => (row.on = !row.on)}>{row.on ? 'Move' : 'Leave'}</button>
+                    <button class="btn" aria-pressed={row.on} aria-label="Move {row.title.title}" onclick={() => (row.on = !row.on)}>
+                      {#if row.on}<Icon name="check" size={18} stroke={3} />{/if}{row.on ? 'Move' : 'Leave'}
+                    </button>
                   {/if}
                   {#if row.silent.length && row.state !== 'looking'}
                     <button class="btn" aria-label="Look for {row.title.title} again" onclick={() => look(row)}><Icon name="refresh" size={18} />Look again</button>
@@ -255,13 +261,13 @@
 
     {#if phase === 'review'}
       <section class="panel block">
-        <strong>What goes along</strong>
-        <div class="tools">
+        <h2 class="display caps">What goes along</h2>
+        <ul class="rows">
           {@render choice('chapters', 'Reading progress')}
           {@render choice('categories', 'Categories')}
           {@render choice('tracks', 'Tracker links')}
           {@render choice('keep', 'Keep the old titles too')}
-        </div>
+        </ul>
         <button class="btn big spot" disabled={!ready.length} onclick={moveAll}>Move {count(ready.length, 'title', 'titles')}</button>
       </section>
     {:else if phase === 'done'}
@@ -285,21 +291,7 @@
     align-self: flex-start;
   }
 
-  .art {
-    flex: 0 0 44px;
-  }
-
   .off {
     opacity: 0.55;
-  }
-
-  ul {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-
-  select {
-    font: inherit;
   }
 </style>

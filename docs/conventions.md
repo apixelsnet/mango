@@ -10,10 +10,27 @@ What a feature does belongs in its own file under [features](features); this pag
 
 **Look**
 - Colors, shadows and the gutter come from the tokens (`--ink`, `--paper`, `--surface`, `--spot`, `--muted`, `--sh-*`, `--gutter`). No color or shadow is written out in a component: it would not follow the theme, "Shadows off" or an e-ink screen.
-- A style two components need goes to `app.css` or becomes a component. It is not copied.
-- A screen is `.page` with a `.page-head`; a part of it starts with a `.section-head`. Neither gets a size of its own in a component. Only the name of one thing (a title, a source, an extension) is set smaller than a screen's own name.
+- A style two components need goes to `app.css` or becomes a component. It is not copied. Look there first:
+
+  | For | Use |
+  | --- | --- |
+  | On or off, also in a form | `Switch.svelte`; never a checkbox, a Yes/No button or a button that stays pressed |
+  | One of a few | `.seg` with `aria-pressed`; for many, `select.btn` |
+  | A button that takes a second press | `Sure.svelte` |
+  | Something done, or that failed | `offer()`, `tell()`, `fail()` in `undoing.svelte.ts` |
+  | Mango's mark and name | `Logo.svelte` |
+  | The way back from a screen under another | `.crumb` inside `.titled`; hidden where the bar has an arrow. It names the screen it leads to |
+  | A box with a heading | `.panel` with an `h2`; in Settings `.card` with `CardHead` and `.set` rows |
+  | A bar that floats at the foot | `.afloat`, which stays clear of the tabs at every size |
+  | A small cover in a row | `.thumb` |
+  | How far something is | `.meter` |
+  | A size in bytes | `sized()` in `util.ts` |
+
+- A class in `app.css` reaches into every component. Before naming a class in a component, look whether the name is taken there: a card's frame once came out around every cover.
+- A screen is `.page` with a `.page-head`; a part of it starts with a `.section-head`, a part of one list (a day, a source) with `.section-head.part`. None of them gets a size of its own in a component. Only the name of one thing (a title, a source, an extension) is set smaller than a screen's own name.
 - Buttons in one row have one size. `.btn.big` is for the one thing a screen is for, not for one button among others.
-- A list is `.rows`. Rows are flush with the heading above them and are not striped.
+- A list is `.rows`. Rows are flush with the heading above them and are not striped; the one under the pointer or with the focus is lit.
+- A field has a shadow only when it stands alone on the page, not in a box, a row or beside a heading.
 - Look at every change at 1280 and at 390 pixels wide, in light and in dark, and with the size setting at its largest. On a phone, a row with more than two buttons puts them under its text.
 
 **Words**

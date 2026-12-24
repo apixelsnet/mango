@@ -31,6 +31,7 @@
 </button>
 
 <style>
+  /* Colors of its own, out of no theme: it is drawn over pages of any color, and every zone must stand apart from the others. */
   .zones {
     position: fixed;
     inset: 0;

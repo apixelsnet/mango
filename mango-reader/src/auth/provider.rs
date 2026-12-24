@@ -168,7 +168,7 @@ fn read_token(token: &str, issuer: &str, client: &str, nonce: &str, now: i64) ->
         Audience::Several(several) => several.iter().any(|one| one == client) && (several.len() == 1 || claims.azp.is_some()),
     };
     let wrong = match () {
-        _ if claims.iss != issuer => "its token is another provider's",
+        _ if claims.iss != issuer => "its token is another provider’s",
         _ if !ours || claims.azp.as_deref().is_some_and(|azp| azp != client) => "its token is for another app",
         _ if claims.exp < (now - CLOCK_SECS) as f64 => "its token has run out",
         _ if claims.nonce.as_deref() != Some(nonce) => "its token is for another sign-in",
@@ -226,7 +226,7 @@ impl Auth {
         // A proxy may serve Mango under a path of its own, which only the browser knows.
         let folder = asked.folder.trim_matches('/');
         if folder.len() > 200 || !folder.bytes().all(|c| c.is_ascii_alphanumeric() || b"/-_.~".contains(&c)) {
-            return Err(AppError::bad_request("Mango's address has a character in its path that the provider would not send back"));
+            return Err(AppError::bad_request("Mango’s address has a character in its path that the provider would not send back"));
         }
         let base = format!("{}{}{folder}", origin(headers)?, if folder.is_empty() { "" } else { "/" });
         let known = provider.description().await?;

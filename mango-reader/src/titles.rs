@@ -559,7 +559,7 @@ impl Titles {
         let mut groups: Vec<String> = Vec::new();
         for group in order.iter().map(|group| group.trim()).filter(|group| !group.is_empty()) {
             if group.chars().count() > 200 {
-                return Err(AppError::bad_request("A group's name is too long"));
+                return Err(AppError::bad_request("A group’s name is too long"));
             }
             if !groups.iter().any(|known| known == group) {
                 groups.push(group.to_owned());

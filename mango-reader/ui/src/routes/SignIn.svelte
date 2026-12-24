@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Logo from '../lib/Logo.svelte';
   import { ApiError, message } from '../lib/api';
   import Notice from '../lib/Notice.svelte';
   import { noPasskeys, passkeySignIn, passkeyTrouble } from '../lib/passkey';
@@ -62,10 +63,7 @@
 <svelte:element this={inside ? 'div' : 'main'} class:door={!inside}>
   <form class="panel" onsubmit={submit}>
     {#if !inside}
-      <div class="logo">
-        <span class="dot"></span>
-        <span class="display caps word">Mango</span>
-      </div>
+      <Logo />
     {/if}
     <svelte:element this={inside ? 'h2' : 'h1'} class="display caps title">{first ? 'Set a password' : 'Sign in'}</svelte:element>
     {#if first}
@@ -104,7 +102,7 @@
     {/if}
     {#if first && session.setupCode}
       <p>
-        It also takes the setup code, to show this is your Mango: it is in Mango's log, and in the file
+        It also takes the setup code, to show this is your Mango: it is in Mango’s log, and in the file
         <code>setup-code</code> in its data folder.
       </p>
       <label class="field">
@@ -150,29 +148,6 @@
     gap: 16px;
     width: min(420px, 100%);
     padding: 28px;
-  }
-
-  .field {
-    box-shadow: none;
-  }
-
-  .logo {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-  }
-
-  .dot {
-    width: 30px;
-    height: 30px;
-    border: 3px solid var(--ink);
-    border-radius: 50%;
-    background: var(--spot);
-  }
-
-  .word {
-    font-size: 28px;
-    line-height: 1;
   }
 
   .or {

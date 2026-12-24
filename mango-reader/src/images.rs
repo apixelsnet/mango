@@ -291,7 +291,7 @@ impl Images {
                     return Image::checked(bytes);
                 }
             }
-            let image = Image::checked(read(path).await.ok_or_else(|| AppError::not_found("This title's own cover is gone"))?)?;
+            let image = Image::checked(read(path).await.ok_or_else(|| AppError::not_found("This title’s own cover is gone"))?)?;
             return Ok(if small { self.make_small(image, copy, false).await } else { image });
         }
         // A local title's cover is read from its folder each time; there is nothing to fetch or

@@ -210,7 +210,7 @@ impl Offsite {
             return Err(AppError::bad_request("Backups go to an http or https address"));
         }
         if net::refusal(&url, self.local).is_some() {
-            return Err(AppError::bad_request("Backups go to HTTPS addresses on the internet. MANGO_STORES_LOCAL=on allows this machine's network and plain HTTP."));
+            return Err(AppError::bad_request("Backups go to HTTPS addresses on the internet. MANGO_STORES_LOCAL=on allows this machine’s network and plain HTTP."));
         }
         if !url.username().is_empty() || url.query().is_some() {
             return Err(AppError::bad_request("Put the user name in its own field, and leave anything after ? out"));

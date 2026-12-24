@@ -21,6 +21,8 @@
   // Updates leads here with the name of a source whose extension is missing.
   let text = $state(route.query.get('q') ?? '');
   let lang = $state('');
+  /** Every language the repositories have something in, by name. */
+  let languages = $state<string[]>([]);
   let nsfw = $state(false);
   // What is being worked on, by a key such as "install:pkg", so its button can say so.
   let busy = $state<Record<string, boolean>>({});
@@ -48,11 +50,14 @@
     const content = nsfw ? '&content=safe,mixed,nsfw' : '';
     const query = fresh ? `q=${encodeURIComponent(text)}&lang=${encodeURIComponent(lang.trim())}${content}` : shownQuery;
     const mine = fresh ? ++searches : searches;
-    const page = await get<{ items: CatalogItem[]; total: number }>(`/catalog?state=available&limit=${PAGE}&offset=${offset}&${query}`);
+    const page = await get<{ items: CatalogItem[]; total: number; languages?: string[] }>(`/catalog?state=available&limit=${PAGE}&offset=${offset}&${query}`);
     if (mine !== searches) return;
     shownQuery = query;
     items = fresh ? page.items : [...items, ...page.items];
     total = page.total;
+    if (page.languages) languages = page.languages.sort((a, b) => langName(a).localeCompare(langName(b)));
+    // The repository that had it was removed.
+    if (lang && !languages.includes(lang)) [lang, shownQuery] = ['', ''];
   }
 
   async function loadAll() {
@@ -152,7 +157,10 @@
 
 <div class="page">
   <div class="page-head">
-    <h1 class="display caps">Extensions</h1>
+    <div class="titled">
+      <a class="crumb" href="#/browse"><Icon name="back" size={16} stroke={3} />Browse</a>
+      <h1 class="display caps">Extensions</h1>
+    </div>
     <strong>{installed.length} installed · {stores.length} {stores.length === 1 ? 'repository' : 'repositories'}</strong>
   </div>
 
@@ -188,7 +196,7 @@
                 <strong>This repository now signs with a different key.</strong>
                 <span>
                   Nothing is installed or updated from it until you decide. Accept the new key only if the repository announced the change; otherwise
-                  someone may be passing off their own extensions as the repository's.
+                  someone may be passing off their own extensions as the repository’s.
                 </span>
                 <code>pinned {store.signingKey}</code>
                 <code>offered {store.offeredKey}</code>
@@ -200,7 +208,7 @@
       </ul>
       <form class="add" onsubmit={addStore}>
         <label class="field">
-          <span class="sr">Address of a repository's repo.json or index.pb</span>
+          <span class="sr">Address of a repository’s repo.json or index.pb</span>
           <Icon name="plus" size={18} stroke={3} />
           <input type="url" bind:value={url} placeholder="https://…/index.pb" required />
         </label>
@@ -269,10 +277,15 @@
               <Icon name="search" size={18} stroke={3} />
               <input type="search" bind:value={text} oninput={filter} placeholder="Find an extension" />
             </label>
-            <label class="field code">
-              <span class="sr">Language codes, comma separated</span>
-              <input bind:value={lang} oninput={filter} placeholder="en, ja" />
-            </label>
+            {#if languages.length > 1}
+              <label>
+                <span class="sr">Language</span>
+                <select class="btn" bind:value={lang} onchange={filter}>
+                  <option value="">All languages</option>
+                  {#each languages as code (code)}<option value={code}>{langName(code)}</option>{/each}
+                </select>
+              </label>
+            {/if}
             <button class="btn" aria-pressed={nsfw} onclick={() => ((nsfw = !nsfw), filter())}>Show 18+</button>
           </div>
         </div>
@@ -315,28 +328,6 @@
 </div>
 
 <style>
-  section {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-
-  ul {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-
-  /* A wide window puts a name far from its button. Every other row is shaded, so the eye can
-     follow one across, and the row under the pointer is lit together with its button. */
-  .rows > li {
-    padding-inline: 10px;
-  }
-
-  .rows:not(.cells) > li:nth-child(even) {
-    background: color-mix(in srgb, var(--ink) 12%, transparent);
-  }
-
   /* The long list takes as many columns as fit, so that a button is never far from its name:
      each pair is boxed together instead. */
   .cells {
@@ -346,16 +337,14 @@
   }
 
   .cells > li {
+    padding-inline: 10px;
     border: 2px solid var(--ink);
+    box-shadow: none;
   }
 
   .cells .tools {
     flex: none;
     flex-wrap: nowrap;
-  }
-
-  .rows > li:focus-within {
-    background: color-mix(in srgb, var(--spot) 30%, var(--surface));
   }
 
   .rows > li:focus-within .go:not(:disabled) {
@@ -364,18 +353,10 @@
   }
 
   @media (hover: hover) {
-    .rows > li:hover {
-      background: color-mix(in srgb, var(--spot) 30%, var(--surface));
-    }
-
     .rows > li:hover .go:not(:disabled) {
       background: var(--spot);
       color: var(--on-spot);
     }
-  }
-
-  .store {
-    flex-wrap: wrap;
   }
 
   .warning {
@@ -408,19 +389,9 @@
     flex: 1 1 220px;
   }
 
-  .code {
-    flex: 0 1 110px;
-  }
-
   .count {
     font-size: 13px;
     font-weight: 700;
-  }
-
-  .more {
-    display: flex;
-    justify-content: center;
-    padding-top: 12px;
   }
 
   /* How far "Update all" got: a bar that fills as each extension is done, and what is being

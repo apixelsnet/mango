@@ -146,6 +146,16 @@ const json = (res, status, body) => {
 
 const CATEGORIES = [{ id: 1, name: 'Started', parent: null }];
 
+/** What the repository offers, in three languages between them. */
+const CATALOG = [
+  ['Alpha Scans', ['en', 'es']],
+  ['Beta Comics', ['en']],
+  ['Gamma Manga', ['ja']],
+].map(([name, languages], i) => ({
+  storeId: 1, pkg: `example.${i}`, name, versionName: '1.4.2', lib: '1.6', contentWarning: 1, languages, sourceCount: languages.length,
+  installable: true, installed: false, installedVersion: null, updateAvailable: false,
+}));
+
 const GETS = [
   [/^\/api\/auth$/, () => ({ login: true, setup: false, setupCode: false, signup: false, signedIn: true, named: false, name: 'me', admin: true })],
   // The tour and the tap zones' first showing are taken as seen.
@@ -172,7 +182,13 @@ const GETS = [
       stores: [{ id: 1, url: 'https://example.org/index.min.json', indexUrl: 'https://example.org/index.pb', name: 'Example', website: null, signingKey: 'aa', keyChanged: false, offeredKey: null, extensions: 3, checkedAt: 1794300000, error: null }],
     }),
   ],
-  [/^\/api\/catalog$/, () => ({ items: [], total: 0 })],
+  [
+    /^\/api\/catalog$/,
+    (_, query) => {
+      const items = CATALOG.filter((one) => !query.get('lang') || one.languages.includes(query.get('lang')));
+      return { items, total: items.length, languages: ['en', 'es', 'ja'] };
+    },
+  ],
   [/^\/api\/manga\/\d+\/tracks$/, () => ({ trackers: [], tracks: [] })],
   [/^\/api\/manga\/\d+\/(marks|namesakes)$/, () => []],
   [
@@ -286,7 +302,7 @@ http
 
     for (const [pattern, answer] of GETS) {
       const m = path.match(pattern);
-      if (m) return json(res, 200, answer(m));
+      if (m) return json(res, 200, answer(m, url.searchParams));
     }
     json(res, 404, { error: { code: 'not_found', message: `The mock has no ${path}` } });
   })

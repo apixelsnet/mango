@@ -147,7 +147,7 @@ impl Solver {
     pub fn checked(mut self) -> Result<Self> {
         self.url = self.url.trim().trim_end_matches('/').to_owned();
         if !self.url.is_empty() && !(self.url.starts_with("http://") || self.url.starts_with("https://")) {
-            return Err(AppError::bad_request("The solver's address starts with http:// or https://"));
+            return Err(AppError::bad_request("The solver’s address starts with http:// or https://"));
         }
         self.timeout_secs = self.timeout_secs.clamp(5, 300);
         Ok(self)
@@ -192,7 +192,7 @@ impl Proxy {
             self.username.clear();
             self.password.clear();
         } else {
-            let bad = |why: &str| AppError::bad_request(format!("The proxy's address {why}"));
+            let bad = |why: &str| AppError::bad_request(format!("The proxy’s address {why}"));
             let url = reqwest::Url::parse(&self.url).map_err(|_| bad("is not an address"))?;
             if !matches!(url.scheme(), "http" | "socks5") {
                 return Err(bad("starts with http:// or socks5://"));
@@ -218,7 +218,7 @@ impl Proxy {
                 // The most SOCKS carries for each.
                 let fits = |s: &str| s.len() <= 255 && !s.chars().any(char::is_control);
                 if !fits(&self.username) || !fits(&self.password) {
-                    return Err(AppError::bad_request("The proxy's name and password are one line of at most 255 bytes each"));
+                    return Err(AppError::bad_request("The proxy’s name and password are one line of at most 255 bytes each"));
                 }
             }
         }
@@ -231,7 +231,7 @@ impl Proxy {
                 continue;
             }
             if !site.contains('.') || !site.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-') {
-                return Err(AppError::bad_request(format!("{site} is not a site's name, such as example.org")));
+                return Err(AppError::bad_request(format!("{site} is not a site’s name, such as example.org")));
             }
             if !sites.iter().any(|s| s == site) {
                 sites.push(site.to_owned());

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Logo from '../lib/Logo.svelte';
   import { message } from '../lib/api';
   import Notice from '../lib/Notice.svelte';
   import { route } from '../lib/router.svelte';
@@ -51,11 +52,7 @@
 
 <main class="welcome">
   <header class="hero">
-    <div class="logo">
-      <span class="dot"></span>
-      <span class="display caps word">Mango</span>
-      <span class="kana" aria-hidden="true">マンゴー</span>
-    </div>
+    <Logo />
     <h1 class="display caps">One shelf for <span class="mark">everything</span> you read</h1>
     <p class="lead">Mango gathers manga and manhwa from the sources you choose into one library, and reads them in the browser on any screen.</p>
   </header>
@@ -153,33 +150,6 @@
     gap: 20px;
   }
 
-  .logo {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-  }
-
-  .dot {
-    width: 30px;
-    height: 30px;
-    border: 3px solid var(--ink);
-    border-radius: 50%;
-    background: var(--spot);
-  }
-
-  .word {
-    font-size: 28px;
-    line-height: 1;
-  }
-
-  .kana {
-    padding: 3px 6px;
-    border: 2px solid var(--ink);
-    font-size: 11px;
-    font-weight: 900;
-    letter-spacing: 0.18em;
-  }
-
   h1 {
     font-size: clamp(38px, 7vw, 72px);
     line-height: 1.12;
@@ -222,10 +192,6 @@
     flex-direction: column;
     gap: 16px;
     padding: 28px;
-  }
-
-  .field {
-    box-shadow: none;
   }
 
   h2 {

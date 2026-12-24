@@ -75,7 +75,7 @@
     <button class="btn show" onclick={load}><Icon name="search" size={18} />More like this</button>
   {:else}
     <section class="similar" aria-label="More like this">
-      <h2 class="display caps">More like this</h2>
+      <div class="section-head part"><h2 class="display caps">More like this</h2></div>
       {#if own.length}
         <h3>In your library</h3>
         <div class="grid">
@@ -103,12 +103,6 @@
     display: flex;
     flex-direction: column;
     gap: 14px;
-  }
-
-  h2 {
-    padding-bottom: 10px;
-    border-bottom: 3px solid var(--ink);
-    font-size: 20px;
   }
 
   h3 {

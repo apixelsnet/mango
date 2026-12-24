@@ -144,7 +144,7 @@ impl Notifier {
         let to = Url::parse(url).map_err(|_| AppError::bad_request("The notification address is not an address"))?;
         if !matches!(to.scheme(), "https" | "http") || net::refusal(&to, self.local).is_some() {
             return Err(AppError::bad_request(
-                "Notifications go to HTTPS addresses on the internet. MANGO_STORES_LOCAL=on allows this machine's network and plain HTTP.",
+                "Notifications go to HTTPS addresses on the internet. MANGO_STORES_LOCAL=on allows this machine’s network and plain HTTP.",
             ));
         }
         let signed = self.db.call(|conn| Ok(settings::get::<String>(conn, HEADER))).await?;

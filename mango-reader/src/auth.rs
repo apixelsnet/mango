@@ -745,7 +745,7 @@ impl Auth {
         }
         let Some(step) = code_step(&secret, code, now) else {
             strike_in(&self.misses, who.id);
-            return Err(AppError::new(400, "wrong_code", "That is not the code the app shows. Check the phone's clock, and try the next one."));
+            return Err(AppError::new(400, "wrong_code", "That is not the code the app shows. Check the phone’s clock, and try the next one."));
         };
         locked(&self.pending).remove(&who.id);
         let codes = (0..RECOVERY_CODES).map(|_| new_code()).collect::<Result<Vec<_>>>()?;
@@ -1038,7 +1038,7 @@ impl Auth {
             check_length(password)?;
         }
         if change.two_step == Some(true) {
-            return Err(AppError::bad_request("Only the account's holder can switch two-factor authentication on"));
+            return Err(AppError::bad_request("Only the account’s holder can switch two-factor authentication on"));
         }
         let hash = match change.password {
             Some(password) => Some(self.hash(password).await?),

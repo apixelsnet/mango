@@ -95,7 +95,7 @@ test('a view needs a name, and naming can be called off', async ({ page }) => {
   await openFilters(page);
   await page.getByRole('button', { name: 'Save this view' }).click();
   await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
-  await page.getByRole('button', { name: "Don't save" }).click();
+  await page.getByRole('button', { name: 'Don’t save' }).click();
   await expect(page.getByRole('button', { name: 'Save this view' })).toBeVisible();
   await expect(page.getByRole('group', { name: 'Saved views' })).toHaveCount(0);
 });

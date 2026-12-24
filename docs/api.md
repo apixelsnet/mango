@@ -78,7 +78,7 @@ A test in `api.rs` checks that every route the server answers is listed here.
 | `DELETE /api/stores/{id}` | Removes a store |
 | `POST /api/stores/{id}/refresh` | Reads one store's list again |
 | `POST /api/stores/{id}/accept-key` | Accepts a store's new signing key |
-| `GET /api/catalog` | Extensions the stores offer; `?q=`, `?lang=`, `?content=`, `?state=` |
+| `GET /api/catalog` | Extensions the stores offer; `?q=`, `?lang=`, `?content=`, `?state=`. The first page also lists the `languages` there are |
 | `GET /api/catalog/{store}/{pkg}` | One extension in a store's list |
 | `GET /api/extensions` | Installed extensions |
 | `POST /api/extensions/update-all` | Updates every extension with a newer version |

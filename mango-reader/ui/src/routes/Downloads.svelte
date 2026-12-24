@@ -80,9 +80,9 @@
     {#if data}
       <div class="tools">
         {#if data.paused}
-          <button class="btn big spot" onclick={() => act('POST', '/downloads/resume')}><Icon name="play" size={18} fill />Resume</button>
+          <button class="btn spot" onclick={() => act('POST', '/downloads/resume')}><Icon name="play" size={18} fill />Resume</button>
         {:else}
-          <button class="btn big" onclick={() => act('POST', '/downloads/pause')}><Icon name="pause" size={18} stroke={3} />Pause</button>
+          <button class="btn" onclick={() => act('POST', '/downloads/pause')}><Icon name="pause" size={18} stroke={3} />Pause</button>
         {/if}
         {#if queue.some((q) => q.state === 'failed')}
           <button class="btn" onclick={() => act('POST', '/downloads/retry')}><Icon name="refresh" size={18} />Retry all that failed</button>
@@ -111,7 +111,7 @@
     </Notice>
   {:else if data?.asks && !data.paused}
     <Notice>
-      <span class="says">There is room again. {toCome(queue) === 1 ? '1 chapter still waits' : `${toCome(queue).toLocaleString('en-US')} chapters still wait`} from before: go on with {toCome(queue) === 1 ? 'it' : 'them'}? {short}</span>
+      <span class="says">There is room again. {toCome(queue) === 1 ? '1 chapter still waits' : `${toCome(queue).toLocaleString()} chapters still wait`} from before: go on with {toCome(queue) === 1 ? 'it' : 'them'}? {short}</span>
       <button class="btn spot" onclick={() => act('POST', '/downloads/resume')}><Icon name="play" size={18} fill />Go on</button>
     </Notice>
   {:else if short}
@@ -121,7 +121,7 @@
   {#if data}
     {#if queue.length === 0}
       <Notice>
-        Nothing is waiting. Chapters are queued from a title's page, from Updates, or by themselves for titles set to download new chapters.
+        Nothing is waiting. Chapters are queued from a title’s page, from Updates, or by themselves for titles set to download new chapters.
       </Notice>
     {:else}
       <ul class="rows">
@@ -159,29 +159,8 @@
     flex: 1 1 280px;
   }
 
-  .heading {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 6px 18px;
-  }
-
-  ul {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-
-  li {
-    flex-wrap: wrap;
-  }
-
   .meter {
     width: min(320px, 100%);
     margin-top: 6px;
-  }
-
-  .meter span {
-    background: var(--spot);
   }
 </style>

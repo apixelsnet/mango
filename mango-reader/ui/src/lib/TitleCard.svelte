@@ -32,7 +32,7 @@
   } = $props();
 </script>
 
-<div class="card">
+<div class="title-card">
   <div class="art">
     <a class="face" href={href ?? `#/title/${id}`} onclick={(e) => pick && (e.preventDefault(), pick())}>
       <Cover src={cover} {title} />
@@ -62,7 +62,7 @@
 </div>
 
 <style>
-  .card {
+  .title-card {
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -76,7 +76,7 @@
   }
 
   /* In a row that scrolls sideways a card out of sight would claim the 300px for the whole row. */
-  :global(.strip) > .card {
+  :global(.strip) > .title-card {
     content-visibility: visible;
   }
 

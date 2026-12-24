@@ -154,12 +154,12 @@
       {#if data?.status.finishedAt && !running}
         <strong>{data.status.stopped ? 'Stopped' : 'Checked'} {ago(data.status.finishedAt)}: {data.status.found} new{data.status.failed ? `, ${data.status.failed} failed` : ''}{data.status.waiting ? `, ${data.status.waiting} not due yet` : ''}</strong>
       {/if}
-      <button class="btn big spot" disabled={running} onclick={run}>
+      <button class="btn spot" disabled={running} onclick={run}>
         <Icon name="refresh" size={18} stroke={3} />
         {running && data ? `Checking ${data.status.done} / ${data.status.total}` : 'Update now'}
       </button>
       {#if running}
-        <button class="btn big" disabled={data?.status.stopped} onclick={stop}>{data?.status.stopped ? 'Stopping…' : 'Stop'}</button>
+        <button class="btn" disabled={data?.status.stopped} onclick={stop}>{data?.status.stopped ? 'Stopping…' : 'Stop'}</button>
       {/if}
     </div>
   </div>
@@ -174,7 +174,7 @@
 
   {#if data?.problems?.length}
     <section class="panel problems" aria-labelledby="problems">
-      <h2 class="display" id="problems">Could not be checked</h2>
+      <h2 class="display caps" id="problems">Could not be checked</h2>
       <ul class="rows">
         {#each data.problems as problem (problem.sourceId)}
           {@const name = problem.sourceName ?? 'A source that is not installed'}
@@ -238,7 +238,7 @@
 
   {#each days as group (group.day)}
     <section>
-      <div class="section-head"><h2 class="display">{dayLabel(group.day)}</h2></div>
+      <div class="section-head part"><h2 class="display">{dayLabel(group.day)}</h2></div>
       <ul class="rows">
         {#each group.titles as title (title.mangaId)}
           {@const key = `${group.day}:${title.mangaId}`}
@@ -281,25 +281,13 @@
 </div>
 
 <style>
-  section {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-
-  .section-head h2 {
-    font-size: 20px;
-  }
-
-  .problems h2 {
-    font-size: 18px;
-  }
-
   .under {
     margin-left: 18px;
   }
 
   .problems {
+    display: flex;
+    flex-direction: column;
     align-items: flex-start;
     gap: 10px;
     padding: 12px;
@@ -310,21 +298,7 @@
     align-self: stretch;
   }
 
-  ul {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-
-  li {
-    flex-wrap: wrap;
-  }
-
   .done .main {
     color: var(--muted);
-  }
-
-  .link {
-    text-decoration: underline;
   }
 </style>

@@ -87,8 +87,9 @@ test.describe('without the service worker', () => {
 
     // Once they can be read, the change goes through.
     await page.unroute('**/api/settings');
+    const read = page.waitForResponse('**/api/settings');
     await page.evaluate(() => dispatchEvent(new Event('online')));
-    await page.waitForResponse('**/api/settings');
+    await read;
     await page.getByRole('button', { name: 'Sort upwards', exact: false }).click();
     await expect.poll(async () => (await writes(page)).filter((w) => w.path === '/api/settings')).toHaveLength(1);
   });

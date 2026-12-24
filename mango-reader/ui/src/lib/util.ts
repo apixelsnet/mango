@@ -108,6 +108,10 @@ export function whenVisible(node: HTMLElement, run: () => void) {
   };
 }
 
+/** Bytes the way a person reads them: "812 MB", "1.4 GB". Anything at all is at least 1 MB. */
+export const sized = (bytes: number) =>
+  bytes >= 1 << 30 ? `${(bytes / (1 << 30)).toFixed(1).replace(/\.0$/, '')} GB` : `${Math.max(bytes ? 1 : 0, Math.round(bytes / (1 << 20)))} MB`;
+
 /**
  * Runs `run` every `ms` while the page is in view, and once more when it comes back into
  * view. A tab left open in the background then asks Mango nothing: on a hosted Mango that

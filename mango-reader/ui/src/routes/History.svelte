@@ -87,7 +87,7 @@
 
   {#each days as group (group.day)}
     <section>
-      <div class="section-head"><h2 class="display">{dayLabel(group.day)}</h2></div>
+      <div class="section-head part"><h2 class="display">{dayLabel(group.day)}</h2></div>
       <ul class="rows">
         {#each group.entries as entry (entry.chapterId)}
           <li>
@@ -117,30 +117,3 @@
     </div>
   {/if}
 </div>
-
-<style>
-  section {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-
-  .section-head h2 {
-    font-size: 20px;
-  }
-
-  ul {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-
-  li {
-    flex-wrap: wrap;
-  }
-
-  .more {
-    display: flex;
-    justify-content: center;
-  }
-</style>

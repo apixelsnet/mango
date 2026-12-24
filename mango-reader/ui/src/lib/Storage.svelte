@@ -1,7 +1,8 @@
 <script lang="ts">
   // How much of a plan's storage the reader's files take, as a bar. Turns to stripes when
   // nearly full, so it reads without color.
-  import { sized, type Plan } from './plan.svelte';
+  import type { Plan } from './plan.svelte';
+  import { sized } from './util';
 
   let { storage, full = false }: { storage: NonNullable<Plan['storage']>; full?: boolean } = $props();
 
@@ -15,7 +16,7 @@
     <span>of {sized(storage.of)}</span>
     <span class="share" class:near>{full ? 'Full' : `${Math.round(share * 100)}%`}</span>
   </div>
-  <div class="bar" class:near role="meter" aria-label="Storage used" aria-valuemin={0} aria-valuemax={storage.of} aria-valuenow={Math.min(storage.used, storage.of)} aria-valuetext="{sized(storage.used)} of {sized(storage.of)}">
+  <div class="meter" class:near role="meter" aria-label="Storage used" aria-valuemin={0} aria-valuemax={storage.of} aria-valuenow={Math.min(storage.used, storage.of)} aria-valuetext="{sized(storage.used)} of {sized(storage.of)}">
     <span style:transform="scaleX({share})"></span>
   </div>
 </div>
@@ -59,28 +60,13 @@
     color: var(--paper) !important;
   }
 
-  .bar {
+  .meter {
     height: 22px;
-    border: 3px solid var(--ink);
-    background: var(--paper);
+    border-width: 3px;
     box-shadow: var(--sh-4);
   }
 
-  .bar span {
-    display: block;
-    height: 100%;
-    background: var(--spot);
-    transform-origin: left;
-    transition: transform 0.3s ease-out;
-  }
-
-  .bar.near span {
+  .meter.near span {
     background: repeating-linear-gradient(-45deg, var(--ink) 0 5px, var(--spot) 5px 11px);
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .bar span {
-      transition: none;
-    }
   }
 </style>

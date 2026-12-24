@@ -128,8 +128,10 @@
 
 <div class="page">
   <div class="page-head">
-    <h1 class="display caps">Link titles</h1>
-    <a class="btn" href="#/settings/trackers"><Icon name="back" size={16} stroke={3} />Back to Settings</a>
+    <div class="titled">
+      <a class="crumb" href="#/settings/trackers"><Icon name="back" size={16} stroke={3} />Settings</a>
+      <h1 class="display caps">Link titles</h1>
+    </div>
   </div>
 
   <Notice {loading} {error} retry={site ? look : load} />
@@ -145,12 +147,12 @@
         </p>
         <div class="tools">
           {#if busy}
-            <button class="btn" disabled={stopping} onclick={() => (stopping = true)}>Stop</button>
+            <button class="btn big" disabled={stopping} onclick={() => (stopping = true)}>Stop</button>
             <span role="status">{busy === 'looking' ? `Looking: ${waiting} to go…` : `Linking: ${count(ready.length)} to go…`}</span>
           {:else}
-            {#if waiting}<button class="btn" class:spot={!ready.length} onclick={look}><Icon name="search" size={18} />{waiting === rows.length ? 'Find' : 'Find the other'} {count(waiting)}</button>{/if}
+            {#if waiting}<button class="btn big" class:spot={!ready.length} onclick={look}><Icon name="search" size={18} />{waiting === rows.length ? 'Find' : 'Find the other'} {count(waiting)}</button>{/if}
             {#if rows.some((row) => row.matches.length)}
-              <button class="btn spot" disabled={!ready.length || !site.signedIn} onclick={linkAll}><Icon name="link" size={18} />Link {count(ready.length)}</button>
+              <button class="btn big spot" disabled={!ready.length || !site.signedIn} onclick={linkAll}><Icon name="link" size={18} />Link {count(ready.length)}</button>
             {/if}
           {/if}
         </div>
@@ -161,7 +163,7 @@
         {#each rows as row (row.title.id)}
           {@const match = row.matches.find((one) => one.mediaId === row.pick)}
           <li>
-            <span class="art"><Cover src={row.title.cover} title={row.title.title} /></span>
+            <span class="thumb"><Cover src={row.title.cover} title={row.title.title} /></span>
             <span class="main">
               <a href="#/title/{row.title.id}"><strong>{row.title.title}</strong></a>
               {#if row.state === 'looking'}<span>Looking…</span>
@@ -198,14 +200,6 @@
     padding: 18px;
   }
 
-  .art {
-    flex: 0 0 44px;
-  }
-
-  .rows li {
-    flex-wrap: wrap;
-  }
-
   .rows .main {
     flex-basis: 200px;
     align-items: flex-start;
@@ -215,15 +209,5 @@
   .rows em,
   .late {
     font-size: 12.5px;
-  }
-
-  .link {
-    text-decoration: underline;
-  }
-
-  ul {
-    margin: 0;
-    padding: 0;
-    list-style: none;
   }
 </style>

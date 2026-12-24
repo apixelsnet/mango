@@ -75,7 +75,7 @@ fn refused() -> AppError {
 }
 
 fn bytes(text: &str) -> Result<Vec<u8>> {
-    B64.decode(text.trim_end_matches('=')).map_err(|_| AppError::bad_request("That is not a passkey's answer"))
+    B64.decode(text.trim_end_matches('=')).map_err(|_| AppError::bad_request("That is not a passkey’s answer"))
 }
 
 /// The page a call comes from: its origin, and the host in it.
@@ -171,7 +171,7 @@ impl Auth {
     async fn add_passkey(&self, headers: &HeaderMap, made: Made) -> Result<()> {
         let who = self.session(headers).ok_or_else(signed_out)?;
         let (origin, host) = page(headers)?;
-        let unfit = || AppError::bad_request("The browser's passkey does not fit. Try again.");
+        let unfit = || AppError::bad_request("The browser’s passkey does not fit. Try again.");
         let challenge = challenge_in(&bytes(&made.client_data)?, "webauthn.create", &origin).ok_or_else(unfit)?;
         if !self.spend(&format!("add-passkey:{}:{host}", who.id), &challenge, ANSWER_SECS) {
             return Err(AppError::new(409, "too_late", "That took too long. Start again."));

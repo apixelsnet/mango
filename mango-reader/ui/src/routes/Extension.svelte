@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Switch from '../lib/Switch.svelte';
   import { fail } from '../lib/undoing.svelte';
   import { name } from '../lib/named.svelte';
   import { get, message, send, type Installed, type Source, type SourcePref } from '../lib/api';
@@ -112,7 +113,7 @@
 
 <div class="page">
   <div class="page-head">
-    <div>
+    <div class="titled named">
       <a class="crumb" href="#/extensions"><Icon name="back" size={16} stroke={3} />Extensions</a>
       <h1 class="display">{ext?.name ?? 'Extension'}</h1>
       {#if ext}
@@ -174,9 +175,7 @@
                           {#if pref.type === 'text' && pref.dialogMessage}<span>{pref.dialogMessage}</span>{/if}
                         </div>
                         {#if pref.type === 'switch'}
-                          <button class="btn" aria-pressed={pref.value === true} aria-label={pref.title} disabled={off} onclick={() => set(pref, pref.value !== true)}>
-                            {pref.value === true ? 'On' : 'Off'}
-                          </button>
+                          <Switch on={pref.value === true} label={pref.title ?? ''} disabled={off} onflip={(on) => set(pref, on)} />
                         {:else if pref.type === 'list'}
                           <label>
                             <span class="sr">{pref.title}</span>
@@ -221,45 +220,6 @@
 </div>
 
 <style>
-  .page-head > div {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 8px;
-  }
-
-  .page-head h1 {
-    font-size: clamp(30px, 6vw, 52px);
-    overflow-wrap: anywhere;
-  }
-
-  .crumb {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    min-height: 32px;
-    font-size: 13px;
-    font-weight: 900;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-  }
-
-  section {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-
-  ul {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-
-  li {
-    flex-wrap: wrap;
-  }
-
   .prefs {
     display: flex;
     flex: 1 1 100%;
@@ -307,7 +267,6 @@
 
   .pref .field {
     flex: 1;
-    box-shadow: none;
   }
 
   .prefs p {
