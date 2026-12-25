@@ -1,0 +1,327 @@
+import { expect, test, type Page } from '@playwright/test';
+
+// The two designs, and what only Obi has: the band, the papers, the shelves.
+// docs/features/07-themes.md says what each part is for.
+
+const MOCK = 'http://127.0.0.1:8787';
+const DAY = 86_400;
+
+test.beforeEach(async ({ page }) => {
+  await page.request.post(`${MOCK}/__reset`);
+});
+
+const design = (page: Page) => page.evaluate(() => document.documentElement.dataset.design);
+const paper = (page: Page) => page.evaluate(() => document.documentElement.style.getPropertyValue('--paper'));
+const wide = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
+/** A library of `count` titles in twelve categories, with three titles in progress. */
+async function library(page: Page, count = 12, first = 'Book 1') {
+  const categories = Array.from({ length: 12 }, (_, k) => ({ id: k + 1, name: `Category number ${k + 1}`, parent: null }));
+  const items = Array.from({ length: count }, (_, k) => ({
+    id: k + 1, title: `Book ${k + 1}`, cover: null, sourceName: 'Mock', status: 1, addedAt: k, total: 20 + k, unread: k % 3, downloaded: 0, lastReadAt: 100 - k, latestAt: 0, categories: [(k % 12) + 1],
+  }));
+  const going = (id: number) => ({ mangaId: id, title: `Book ${id}`, cover: null, chapterId: id * 10, chapterName: `Chapter ${id}`, page: 4, pageCount: 20 });
+  await page.route('**/api/library', (route) => route.fulfill({ json: { items, categories, resume: { ...going(1), title: first }, open: [going(2), going(3)] } }));
+}
+
+test('a very long title on the band is cut to two lines, clear of the books beside it', async ({ page }, info) => {
+  test.skip(info.project.name === 'phone', 'The books stand beside the words on a wide screen only.');
+  await library(page, 12, 'Paper gypsy pages of a long, long jumping quay story that goes on and on and on, beyond what any band holds');
+  for (const width of [780, 1000, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto('/#/');
+    const band = page.getByRole('region', { name: 'Continue reading' });
+    // The books slide to their places when the window changes.
+    await expect(async () => {
+      const words = await band.getByRole('heading', { name: /^Paper gypsy/ }).boundingBox();
+      const book = await band.getByRole('button', { name: /^Go on with/ }).first().boundingBox();
+      const resume = await band.getByRole('link', { name: 'Resume' }).boundingBox();
+      const under = await band.boundingBox();
+      expect(words!.x + words!.width, `at ${width}`).toBeLessThan(book!.x);
+      expect(resume!.y + resume!.height, `at ${width}`).toBeLessThan(under!.y + under!.height - 20);
+    }).toPass({ timeout: 4000 });
+  }
+});
+
+test('a title that is a whole sentence leaves room for its cover', async ({ page }) => {
+  const name = 'The Strongest and Laziest Gardener at the Royal Academy: The Quiet Clerk Everyone Ignored Was the Hero of the Old Order';
+  await page.route(/\/api\/manga\/2$/, async (route) => route.fulfill({ json: { ...(await (await route.fetch()).json()), title: name } }));
+  await page.goto('/#/title/2');
+  const heading = await page.getByRole('heading', { level: 1, name }).boundingBox();
+  expect(heading!.height).toBeLessThan(210);
+  expect(await wide(page)).toBeLessThanOrEqual(0);
+});
+
+test.describe('which design', () => {
+  test('Mango opens in Obi, also with a theme saved before there were two', async ({ page }) => {
+    await page.addInitScript(() => localStorage.getItem('mango.theme') ?? localStorage.setItem('mango.theme', JSON.stringify({ follow: 'light', light: 'Sepia', dark: 'Midnight', spot: '#FF8A1F', shadows: false })));
+    await page.goto('/#/');
+    await expect(page.getByRole('heading', { level: 1, name: 'Library' })).toBeVisible();
+    expect(await design(page)).toBe('obi');
+    // The rest of that theme still counts.
+    expect((await paper(page)).toUpperCase()).toBe('#EDE1C9');
+  });
+
+  test('Classic is one press away, is kept, and Obi comes back the same way', async ({ page }) => {
+    await page.goto('/#/settings/appearance');
+    const choice = page.getByRole('group', { name: 'Design' });
+    await expect(choice.getByRole('button', { name: 'Obi' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('switch', { name: 'Section colors' })).toBeVisible();
+    await expect(page.getByRole('switch', { name: 'Shadows' })).toHaveCount(0);
+
+    await choice.getByRole('button', { name: 'Classic' }).click();
+    await expect.poll(() => design(page)).toBe('classic');
+    await expect(page.getByRole('switch', { name: 'Shadows' })).toBeVisible();
+    await expect(page.getByRole('switch', { name: 'Section colors' })).toHaveCount(0);
+    const sent = async () => ((await (await page.request.get(`${MOCK}/__writes`)).json()) as { path: string; body: { theme?: { design?: string } } }[]).filter((w) => w.path === '/api/settings').map((w) => w.body?.theme?.design);
+    await expect.poll(sent).toContain('classic');
+
+    await page.reload();
+    await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible();
+    expect(await design(page)).toBe('classic');
+    // Headings are typed in normal case and shown in capitals.
+    await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toHaveCSS('text-transform', 'uppercase');
+    // Nothing of Obi's is left over the old look.
+    expect(await page.evaluate(() => document.documentElement.style.getPropertyValue('--rule'))).toBe('');
+
+    await page.getByRole('group', { name: 'Design' }).getByRole('button', { name: 'Obi' }).click();
+    await expect.poll(() => design(page)).toBe('obi');
+  });
+
+  test('every section has a paper of its own, until section colors are off', async ({ page }) => {
+    const papers = async () => {
+      const seen: string[] = [];
+      for (const [path, name] of [['/', 'Library'], ['/updates', 'Updates'], ['/browse', 'Browse'], ['/downloads', 'Downloads'], ['/history', 'History']]) {
+        await page.goto(`/#${path}`);
+        await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
+        seen.push(await paper(page));
+      }
+      return new Set(seen).size;
+    };
+    expect(await papers()).toBe(5);
+    await page.goto('/#/settings/appearance');
+    await page.getByRole('switch', { name: 'Section colors' }).click();
+    expect(await papers()).toBe(1);
+  });
+});
+
+test.describe('the library', () => {
+  test('the band goes on with the title read last, and another book can take its place', async ({ page, isMobile }) => {
+    await library(page);
+    await page.goto('/#/');
+    const band = page.getByRole('region', { name: 'Continue reading' });
+    await expect(band.getByRole('link', { name: /Resume/ }).first()).toHaveAttribute('href', '#/read/10');
+    if (!isMobile) {
+      await band.getByRole('button', { name: 'Go on with Book 2' }).click();
+      await expect(band.getByRole('heading', { name: 'Book 2' })).toBeVisible();
+      await expect(band.getByRole('link', { name: /Resume/ })).toHaveAttribute('href', '#/read/20');
+    }
+    expect(await wide(page)).toBeLessThanOrEqual(0);
+  });
+
+  test('a library kept from before the other titles were sent still opens', async ({ page }) => {
+    await library(page);
+    await page.route('**/api/library', async (route) => route.fulfill({ json: { items: [], categories: [], resume: { mangaId: 1, title: 'Book 1', cover: null, chapterId: 10, chapterName: 'Chapter 1', page: 4, pageCount: 20 } } }));
+    await page.goto('/#/');
+    await expect(page.getByRole('region', { name: 'Continue reading' }).getByRole('link', { name: /Resume/ }).first()).toBeVisible();
+  });
+
+  test('categories that do not fit the line are behind the little shelf', async ({ page }) => {
+    await library(page);
+    await page.goto('/#/');
+    const line = page.getByRole('group', { name: 'Category', exact: true });
+    await expect(line.getByRole('button', { name: /^All/ })).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('button', { name: /more categories/ }).click();
+    const all = page.getByRole('dialog', { name: 'Categories' });
+    await all.getByRole('button', { name: /Category number 12/ }).click();
+    await expect(all).toBeHidden();
+    await expect(page.locator('.shelf a[href="#/title/12"]').first()).toBeVisible();
+    await expect(page.locator('.shelf a[href="#/title/1"]')).toHaveCount(0);
+    // The one picked is on the line now.
+    await expect(line.getByRole('button', { name: /Category number 12/ })).toHaveAttribute('aria-pressed', 'true');
+    // Escape closes the shelf, and the button that opened it has the focus again.
+    const opener = page.getByRole('button', { name: /more categories/ });
+    await opener.click();
+    await page.keyboard.press('Escape');
+    await expect(all).toBeHidden();
+    await expect(opener).toBeFocused();
+  });
+
+  test('the books turn to show their spines, and back', async ({ page }) => {
+    await library(page);
+    await page.goto('/#/');
+    await page.getByRole('button', { name: 'Spine view' }).click();
+    const spine = page.getByRole('link', { name: /Book 5/ }).first();
+    await expect(spine).toBeVisible();
+    await expect.poll(async () => { const box = await spine.boundingBox(); return box ? box.height / box.width : 0; }).toBeGreaterThan(2);
+    expect(await wide(page)).toBeLessThanOrEqual(0);
+    await page.getByRole('button', { name: 'Grid view' }).click();
+    await expect.poll(async () => { const box = await page.locator('.shelf a[href="#/title/5"] .cover').first().boundingBox(); return box ? box.height / box.width : 0; }).toBeLessThan(1.7);
+  });
+
+  test('scrolled away from the band, its button follows on a phone', async ({ page, isMobile }) => {
+    test.skip(!isMobile, 'a wide window keeps no strip');
+    await library(page, 60);
+    await page.goto('/#/');
+    await expect(page.locator('.shelf a[href="#/title/1"]').first()).toBeVisible();
+    const low = page.locator('.low-band');
+    await expect(low).not.toHaveClass(/(^| )on( |$)/);
+    await page.evaluate(() => scrollTo(0, 1200));
+    await expect(low).toHaveClass(/(^| )on( |$)/);
+    const tabs = await page.getByRole('navigation', { name: 'Primary' }).evaluate((e) => Math.round(e.getBoundingClientRect().top));
+    await expect.poll(() => low.evaluate((e) => Math.round(e.getBoundingClientRect().bottom))).toBeLessThanOrEqual(tabs + 1);
+  });
+});
+
+test.describe('updates', () => {
+  test.beforeEach(async ({ page }) => {
+    const now = Math.floor(Date.now() / 1000);
+    const one = (chapterId: number, mangaId: number, ago: number, more = {}) => ({ chapterId, chapterName: `Chapter ${chapterId}`, fetchedAt: now - ago, read: false, downloaded: false, mangaId, title: `Book ${mangaId}`, cover: null, sourceName: 'Mock', ...more });
+    const items = [one(13, 1, 60), one(12, 1, 61), one(11, 1, 62), one(21, 2, 2 * DAY, { downloaded: true }), one(31, 3, 3 * DAY, { read: true })];
+    await page.route('**/api/updates', (route) => route.fulfill({ json: { items, next: null, errors: [], problems: [], fresh: 4, status: { running: false, stopped: false, done: 0, total: 0, waiting: 0, found: 4, failed: 0, startedAt: null, finishedAt: now - 60 } } }));
+    await page.goto('/#/updates');
+  });
+
+  test('the band starts with the one waiting longest', async ({ page }) => {
+    const band = page.getByRole('region', { name: 'Where to start' });
+    await expect(band).toContainText('4');
+    await expect(band).toContainText('in 2 titles');
+    await expect(band.getByRole('link', { name: 'Start reading' })).toHaveAttribute('href', '#/read/21');
+  });
+
+  test('a title’s words open its oldest new chapter, its cover the title', async ({ page }) => {
+    const row = page.locator('.arrival').first();
+    await expect(row).toContainText('Chapter 11');
+    await expect(row).toContainText('and 1 more');
+    await expect(row.locator('a.words')).toHaveAttribute('href', '#/read/11');
+    await expect(row.locator('a.book')).toHaveAttribute('href', '#/title/1');
+    // A chapter that is saved shows a check and nothing to press.
+    await expect(page.locator('.arrival').nth(1).getByRole('img', { name: 'Saved' })).toBeVisible();
+    await expect(page.locator('.arrival').nth(1).getByRole('button')).toHaveCount(0);
+    expect(await wide(page)).toBeLessThanOrEqual(0);
+  });
+
+  test('the arrow asks for every new chapter of the title', async ({ page }) => {
+    await page.getByRole('button', { name: 'Download the new chapters of Book 1' }).click();
+    const sent = async () => ((await (await page.request.get(`${MOCK}/__writes`)).json()) as { path: string; body: { chapters?: number[] } }[]).find((w) => w.path === '/api/downloads')?.body.chapters;
+    await expect.poll(sent).toEqual([13, 12, 11]);
+  });
+});
+
+test.describe('a title', () => {
+  const volumes = async (page: Page, of: (n: number) => number | null) => {
+    const got = await (await page.request.get(`${MOCK}/api/manga/1`)).json();
+    const chapters = got.chapters.map((c: { number: number }) => ({ ...c, volume: of(c.number) }));
+    await page.route('**/api/manga/1', (route) => route.fulfill({ json: { ...got, chapters } }));
+    await page.goto('/#/title/1');
+    await expect(page.getByRole('heading', { level: 1, name: 'Test title 1' })).toBeVisible();
+  };
+
+  test('a volume taken off the shelf shows its chapters alone', async ({ page }) => {
+    await volumes(page, (n) => (n < 3 ? 1 : 2));
+    const shelf = page.getByRole('group', { name: 'Volumes' });
+    await expect(shelf.getByRole('button')).toHaveCount(2);
+    await expect(shelf.getByRole('button', { name: /^Volume 1, .*read$/ })).toBeVisible();
+    await expect(shelf.getByRole('button', { name: /^Volume 2, .*3 unread$/ })).toBeVisible();
+    const rows = page.locator('.chapters .rows li .main');
+    await expect(rows).toHaveCount(5);
+    await shelf.getByRole('button', { name: /^Volume 1/ }).click();
+    await expect(page.getByRole('heading', { name: 'Volume 1' })).toBeVisible();
+    await expect(rows).toHaveCount(2);
+    await page.getByRole('button', { name: 'All', exact: true }).click();
+    await expect(rows).toHaveCount(5);
+  });
+
+  test('the volume under the mouse comes up, and the ones beside it make room', async ({ page, isMobile }) => {
+    test.skip(isMobile, 'There is no mouse.');
+    await volumes(page, (n) => n);
+    const shelf = page.getByRole('group', { name: 'Volumes' });
+    const book = (n: number) => shelf.getByRole('button', { name: new RegExp(`^Volume ${n}, `) });
+    const drawn = (n: number) => book(n).evaluate((one) => [getComputedStyle(one).translate, getComputedStyle(one).rotate]);
+    await book(3).hover();
+    await expect.poll(() => drawn(3)).toEqual(['0px -10px', 'none']);
+    await expect.poll(() => drawn(2)).toEqual(['none', '-1.6deg']);
+    await expect.poll(() => drawn(4)).toEqual(['none', '1.6deg']);
+    // Picked, it stays up, and the shelf has not scrolled to its foot.
+    await book(3).click();
+    await page.mouse.move(0, 0);
+    await expect.poll(() => drawn(3)).toEqual(['0px -16px', 'none']);
+    expect(await shelf.evaluate((one) => [one, ...one.querySelectorAll('*')].every((part) => part.scrollTop === 0))).toBe(true);
+  });
+
+  test('one volume, or none, makes no shelf', async ({ page }) => {
+    await volumes(page, () => 1);
+    await expect(page.getByRole('group', { name: 'Volumes' })).toHaveCount(0);
+  });
+});
+
+test('the tools of the library fill whole lines at every width, also while the window is resized', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'A phone has them another way.');
+  await library(page);
+  await page.goto('/#/');
+  const strip = page.locator('.strip');
+  await expect(strip).toBeVisible();
+  for (const width of [2465, 1440, 1100, 1000, 900, 820, 761, 700, 660]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(async () => {
+      const { ends, right } = await strip.evaluate((one) => {
+        const lines = new Map<number, number>();
+        for (const cell of one.children) {
+          const { top, right } = cell.getBoundingClientRect();
+          lines.set(Math.round(top), Math.max(lines.get(Math.round(top)) ?? 0, right));
+        }
+        return { ends: [...lines.values()], right: one.getBoundingClientRect().right };
+      });
+      expect(ends.length, `lines at ${width}`).toBeLessThanOrEqual(2);
+      for (const end of ends) expect(Math.abs(right - end), `the end of a line at ${width}`).toBeLessThan(3);
+      expect(await wide(page), `at ${width}`).toBeLessThanOrEqual(0);
+    }).toPass({ timeout: 3000 });
+  }
+});
+
+test.describe('stats', () => {
+  const months = (count: (n: number) => number) => Array.from({ length: 12 }, (_, k) => ({ name: `2026-${String(k + 1).padStart(2, '0')}`, count: count(k) }));
+  const some = { titles: 10, started: 7, finished: 3, chapters: 900, read: 1234, downloaded: 20, bookmarks: 2, pageMarks: 1, days: 88, streak: 1, months: months((k) => k * 120), sources: [{ name: 'Mock', count: 8 }], genres: [], statuses: [{ name: 'Ongoing', count: 10 }] };
+  const stats = (page: Page, json: object) => page.route(/\/api\/stats/, (route) => route.fulfill({ json }));
+
+  test('what has been read is on the band, and the library is in three parts', async ({ page }) => {
+    await stats(page, some);
+    await page.goto('/#/stats');
+    const band = page.getByRole('region', { name: 'What you have read' });
+    await expect(band).toContainText('1,234');
+    await expect(band).toContainText('on 88 days');
+    await expect(band).toContainText(/1\s*day\s*in a row/);
+    for (const [part, count] of [['Read to the end', 3], ['In progress', 4], ['Not begun', 3]]) await expect(page.getByRole('listitem').filter({ hasText: String(part) })).toContainText(String(count));
+    await expect(page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Library' })).toHaveAttribute('aria-current', 'page');
+    expect(await wide(page)).toBeLessThanOrEqual(0);
+  });
+
+  test('a library with nothing in it has stats too', async ({ page }) => {
+    await stats(page, { ...some, titles: 0, started: 0, finished: 0, read: 0, days: 0, streak: 0, months: months(() => 0), sources: [], statuses: [] });
+    await page.goto('/#/stats');
+    await expect(page.getByRole('region', { name: 'What you have read' })).toContainText(/0\s*chapters read/);
+    await expect(page.getByText('Nothing yet.')).toHaveCount(3);
+  });
+
+  test('Classic keeps its tiles', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('mango.theme', JSON.stringify({ design: 'classic' })));
+    await stats(page, some);
+    await page.goto('/#/stats');
+    await expect(page.locator('.tiles')).toBeVisible();
+    await expect(page.getByRole('region', { name: 'What you have read' })).toHaveCount(0);
+  });
+});
+
+test('asked for less motion, nothing in Mango moves', async ({ page }) => {
+  await library(page);
+  await page.addInitScript(() => localStorage.setItem('mango.display', JSON.stringify({ still: true })));
+  const moving = () => page.evaluate(() => document.getAnimations().length);
+  await page.goto('/#/');
+  await expect(page.locator('.shelf a[href="#/title/1"]').first()).toBeVisible();
+  expect(await moving()).toBe(0);
+  await page.getByRole('button', { name: 'Spine view' }).click();
+  expect(await moving()).toBe(0);
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'History' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'History' })).toBeVisible();
+  expect(await moving()).toBe(0);
+});

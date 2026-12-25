@@ -1,5 +1,7 @@
 <script lang="ts">
   import { get, message, send, type CatalogItem, type Installed, type Store } from '../lib/api';
+  import { tick } from 'svelte';
+  import { banded } from '../lib/theme.svelte';
   import Icon from '../lib/Icon.svelte';
   import Notice from '../lib/Notice.svelte';
   import { route } from '../lib/router.svelte';
@@ -18,6 +20,22 @@
   // How the last "Update all" ended, when some could not be updated.
   let unfinished = $state<string | null>(null);
   let url = $state('');
+  /** Whether the field for an address shows: when asked for, and while there is no repository yet. */
+  let asked = $state(false);
+  const adding = $derived(asked || stores.length === 0);
+  let opener = $state<HTMLButtonElement>();
+  let field = $state<HTMLInputElement>();
+  async function ask() {
+    asked = true;
+    await tick();
+    field?.focus();
+  }
+  /** The field goes, and the keyboard is back where it came from. */
+  function putAway() {
+    asked = false;
+    url = '';
+    opener?.focus();
+  }
   // Updates leads here with the name of a source whose extension is missing.
   let text = $state(route.query.get('q') ?? '');
   let lang = $state('');
@@ -89,7 +107,7 @@
     event.preventDefault();
     attempt('add', async () => {
       await send('POST', '/stores', { url: url.trim() });
-      url = '';
+      putAway();
       await loadAll();
     });
   }
@@ -168,7 +186,24 @@
 
   {#if !loading && !error}
     <section>
-      <div class="section-head"><h2 class="display caps">Repositories</h2></div>
+      <div class="section-head">
+        <h2 class="display caps">Repositories</h2>
+        {#if stores.length}
+          <button class="btn" aria-expanded={adding} bind:this={opener} onclick={() => (adding ? putAway() : ask())}>
+            {#if adding}<Icon name="close" size={18} />Cancel{:else}<Icon name="plus" size={18} stroke={3} />Add repository{/if}
+          </button>
+        {/if}
+      </div>
+      {#if adding}
+        <form class="add" onsubmit={addStore}>
+          <label class="field">
+            <span class="sr">Address of a repository’s repo.json or index.pb</span>
+            <Icon name="link" size={18} />
+            <input type="url" bind:value={url} placeholder="https://…/index.pb" required bind:this={field} onkeydown={(e) => e.key === 'Escape' && putAway()} />
+          </label>
+          <button class="btn ink" disabled={busy.add} aria-busy={busy.add}>{busy.add ? 'Adding…' : 'Add'}</button>
+        </form>
+      {/if}
       <ul class="rows">
         {#each stores as store (store.id)}
           <li class="store">
@@ -206,14 +241,6 @@
           </li>
         {/each}
       </ul>
-      <form class="add" onsubmit={addStore}>
-        <label class="field">
-          <span class="sr">Address of a repository’s repo.json or index.pb</span>
-          <Icon name="plus" size={18} stroke={3} />
-          <input type="url" bind:value={url} placeholder="https://…/index.pb" required />
-        </label>
-        <button class="btn ink" disabled={busy.add}>{busy.add ? 'Adding…' : 'Add repository'}</button>
-      </form>
     </section>
 
     {#if installed.length}
@@ -271,7 +298,7 @@
       <section>
         <div class="section-head">
           <h2 class="display caps">Available</h2>
-          <div class="tools">
+          <div class="tools" class:cut={banded()}>
             <label class="field find">
               <span class="sr">Find an extension</span>
               <Icon name="search" size={18} stroke={3} />
@@ -338,8 +365,17 @@
 
   .cells > li {
     padding-inline: 10px;
-    border: 2px solid var(--ink);
+    border: var(--frame-thin);
     box-shadow: none;
+  }
+
+  :global(:root[data-design='obi']) .cells {
+    gap: 0 36px;
+
+    & > li {
+      padding-inline: 0;
+      border-width: 0 0 1px;
+    }
   }
 
   .cells .tools {
@@ -348,14 +384,14 @@
   }
 
   .rows > li:focus-within .go:not(:disabled) {
-    background: var(--spot);
-    color: var(--on-spot);
+    background: var(--mark);
+    color: var(--on-mark);
   }
 
   @media (hover: hover) {
     .rows > li:hover .go:not(:disabled) {
-      background: var(--spot);
-      color: var(--on-spot);
+      background: var(--mark);
+      color: var(--on-mark);
     }
   }
 
@@ -376,13 +412,15 @@
 
   .add {
     display: flex;
-    flex-wrap: wrap;
     gap: 12px;
-    padding-top: 8px;
+    max-width: 720px;
+    padding: 14px 0 6px;
+    animation: rise 0.2s ease-out;
   }
 
   .add .field {
     flex: 1 1 280px;
+    min-width: 0;
   }
 
   .find {
@@ -396,18 +434,22 @@
 
   /* How far "Update all" got: a bar that fills as each extension is done, and what is being
      updated now. */
+  :global(:root[data-design='obi']) .working {
+    --veil: 18%;
+  }
+
   .working {
     position: relative;
     overflow: hidden;
     padding: 10px 12px;
-    border: 2px solid var(--ink);
+    border: var(--frame-thin);
     background: var(--surface);
   }
 
   .working .bar {
     position: absolute;
     inset: 0 auto 0 0;
-    background: color-mix(in srgb, var(--spot) 45%, transparent);
+    background: color-mix(in srgb, var(--mark) var(--veil, 45%), transparent);
     transform-origin: left;
     transition: transform 0.3s ease-out;
   }

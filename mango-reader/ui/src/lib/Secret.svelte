@@ -67,7 +67,7 @@
 
   code {
     font: 15px/1.5 ui-monospace, Consolas, monospace;
-    letter-spacing: 0.06em;
+    letter-spacing: calc(0.06em * var(--loose));
     user-select: all;
   }
 

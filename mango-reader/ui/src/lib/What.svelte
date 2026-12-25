@@ -43,7 +43,7 @@
     padding: 1px 6px;
     font-size: 10px;
     font-style: normal;
-    letter-spacing: 0.12em;
+    letter-spacing: calc(0.12em * var(--loose));
   }
 
   .what > :global(span) {

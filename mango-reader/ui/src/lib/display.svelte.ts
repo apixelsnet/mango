@@ -55,6 +55,8 @@ export const DEFAULT_DISPLAY: Display = { size: 1, covers: 'medium', tabs: 'auto
 const KEY = 'mango.display';
 /** Narrower than this, the menu moves to the bottom by itself. */
 const NARROW = 760;
+/** Narrower than this, a screen is laid out for a phone. The same width as in app.css. */
+const PHONE = 640;
 
 /** Fills in what is missing or broken, as for the theme. */
 function sound(raw: unknown): Display {
@@ -94,9 +96,10 @@ function stored(): Display {
   }
 }
 
-export const display = $state<{ value: Display; /** Whether the menu is along the bottom right now. */ tabs: boolean }>({
+export const display = $state<{ value: Display; /** Whether the menu is along the bottom right now. */ tabs: boolean; /** Whether there is only a phone's width to draw on. */ narrow: boolean }>({
   value: stored(),
   tabs: false,
+  narrow: false,
 });
 
 function apply() {
@@ -104,6 +107,7 @@ function apply() {
   const root = document.documentElement;
   // A larger size leaves less room, as a narrower screen would.
   display.tabs = d.tabs === 'on' || (d.tabs === 'auto' && innerWidth / d.size <= NARROW);
+  display.narrow = innerWidth / d.size <= PHONE;
   root.style.setProperty('--zoom', String(d.size));
   root.dataset.covers = d.covers;
   root.dataset.nav = display.tabs ? 'tabs' : 'top';

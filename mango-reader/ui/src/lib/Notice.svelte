@@ -30,12 +30,13 @@
     align-items: center;
     gap: 10px 14px;
     padding: 18px 20px;
-    border: 2px dashed var(--ink);
+    border: var(--frame-thin);
+    border-style: dashed;
     font-weight: 700;
   }
 
   .problem {
-    border: 3px solid var(--ink);
+    border: var(--frame);
     background: var(--surface);
     box-shadow: var(--sh-4);
   }

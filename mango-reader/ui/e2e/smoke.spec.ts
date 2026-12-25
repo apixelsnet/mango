@@ -17,8 +17,6 @@ test('each screen is named and takes the focus to its heading', async ({ page })
   await expect(page).toHaveTitle('Mango');
   const library = page.getByRole('heading', { level: 1, name: 'Library' });
   await expect(library).toBeVisible();
-  // Typed in normal case, shown in capitals.
-  await expect(library).toHaveCSS('text-transform', 'uppercase');
 
   await page.getByRole('link', { name: 'History' }).first().click();
   await expect(page).toHaveTitle('History · Mango');
@@ -30,11 +28,13 @@ test('each screen is named and takes the focus to its heading', async ({ page })
   await expect(page.getByRole('heading', { level: 1, name: 'Test title 1' })).toBeFocused();
 });
 
-test('coming back from a title finds the library as it was left', async ({ page }) => {
+test('coming back from a title finds the library as it was left', async ({ page, isMobile }) => {
   await page.goto('/#/');
   const started = page.getByRole('group', { name: 'Category' }).getByRole('button', { name: 'Started' });
   const search = page.getByRole('searchbox', { name: 'Search the library' });
   await started.click();
+  // On a phone the field waits behind its button.
+  if (isMobile) await page.getByRole('button', { name: 'Search the library' }).click();
   await search.fill('title');
   await expect(page.getByRole('link', { name: 'Test title 1' })).toHaveCount(0);
 

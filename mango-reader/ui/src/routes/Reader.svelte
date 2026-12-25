@@ -41,6 +41,8 @@
   import { chapterRange } from '../lib/util';
   import { go, rename, route, up } from '../lib/router.svelte';
   import Zones from '../lib/Zones.svelte';
+  import Focus from '../lib/obi/Focus.svelte';
+  import { banded } from '../lib/theme.svelte';
 
   // The chapter the reader was opened on. The one being read is `id`, below.
   let { id: first }: { id: number } = $props();
@@ -1351,6 +1353,14 @@
   }
 </script>
 
+{#snippet band(called: string, chapter?: number)}
+  <div class="onward on-band">
+    <Focus middle />
+    <strong class="display">{called}</strong>
+    {#if chapter}<button class="btn big" onclick={() => turnTo(chapter)}>Next chapter<Icon name="arrow" size={18} stroke={3} /></button>{/if}
+  </div>
+{/snippet}
+
 <svelte:window
   onkeydown={key}
   onpagehide={() => save(true)}
@@ -1465,9 +1475,13 @@
         {@const skipped = k > 0 ? chain[k - 1].info.skipped : null}
         {#if k > 0 && (p.breaks || skipped)}
           <div class="break" role="separator" aria-label="{chain[k - 1].info.chapter.name} ends, {each.info.chapter.name} begins">
-            <span>Finished <strong>{chain[k - 1].info.chapter.name}</strong></span>
+            <span>{banded() ? 'End of' : 'Finished'} <strong>{chain[k - 1].info.chapter.name}</strong></span>
             {#if skipped}<span class="lacks">{chapterRange(skipped)} missing · <a class="link" href={elsewhere}>Find elsewhere</a></span>{/if}
-            <span>Next <strong>{each.info.chapter.name}</strong></span>
+            {#if banded()}
+              {@render band(each.info.chapter.name)}
+            {:else}
+              <span>Next <strong>{each.info.chapter.name}</strong></span>
+            {/if}
           </div>
         {/if}
         {#each pagesOf(each) as i (i)}
@@ -1520,12 +1534,18 @@
           {:else}
             {#if info?.skipped}<span class="lacks">{chapterRange(info.skipped)} missing · <a class="link" href={elsewhere}>Find elsewhere</a></span>{/if}
             {#if stalled}<span class="why">The next chapter did not load: {stalled}</span>{/if}
-            <div class="tools">
-              {#if stalled}
-                <button class="btn" onclick={() => ((stalled = ''), extend())}><Icon name="refresh" size={16} />Try again</button>
-              {/if}
-              <button class="btn big spot" onclick={() => turnTo(beyond)}>Next chapter<Icon name="arrow" size={18} stroke={3} /></button>
-            </div>
+            {#if banded()}
+              {#if stalled}<button class="btn" onclick={() => ((stalled = ''), extend())}><Icon name="refresh" size={16} />Try again</button>{/if}
+              <span class="ends">End of <strong>{chain[chain.length - 1]?.info.chapter.name}</strong></span>
+              {@render band(info?.chapters.find((chapter) => chapter.id === beyond)?.name ?? 'The next chapter', beyond)}
+            {:else}
+              <div class="tools">
+                {#if stalled}
+                  <button class="btn" onclick={() => ((stalled = ''), extend())}><Icon name="refresh" size={16} />Try again</button>
+                {/if}
+                <button class="btn big spot" onclick={() => turnTo(beyond)}>Next chapter<Icon name="arrow" size={18} stroke={3} /></button>
+              </div>
+            {/if}
           {/if}
         </div>
       </div>
@@ -1933,7 +1953,7 @@
     gap: 12px;
     width: min(440px, calc(100% - 32px));
     padding: 16px;
-    border: 3px solid var(--ink);
+    border: var(--frame);
     background: var(--paper);
     color: var(--ink);
     box-shadow: var(--sh-5);
@@ -2035,6 +2055,57 @@
     font-size: 14px;
     font-weight: 900;
     text-align: center;
+  }
+
+  /* ---------- Obi: what comes next is on the band ---------- */
+
+  .onward {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    align-self: stretch;
+    padding: 24px 18px 26px;
+    overflow: hidden;
+    border: solid var(--edge);
+    border-width: 2px 0;
+    background: var(--spot);
+  }
+
+  .onward > :global(:not(svg)) {
+    position: relative;
+  }
+
+  .onward .display {
+    font-size: 28px;
+    overflow-wrap: anywhere;
+  }
+
+  .onward .btn {
+    min-width: 220px;
+    min-height: 52px;
+  }
+
+  .tail:has(.onward) {
+    padding-right: 0;
+    padding-left: 0;
+  }
+
+  .break:has(.onward) {
+    max-width: none;
+    padding: 28px 0;
+    gap: 18px;
+    opacity: 1;
+  }
+
+  .break .onward .display {
+    font-size: 24px;
+  }
+
+  .sideways .onward {
+    align-self: center;
+    width: 320px;
   }
 
   /* Larger than the one in a button, and in colors that show on a page of any color. */
@@ -2273,7 +2344,7 @@
     align-items: center;
     width: 96px;
     padding: 4px;
-    border: 3px solid var(--ink);
+    border: var(--frame);
     background: var(--paper);
     box-shadow: var(--sh-4);
     pointer-events: none;
@@ -2317,7 +2388,7 @@
     display: flex;
     flex-direction: column;
     width: min(420px, 100%);
-    border-left: 3px solid var(--ink);
+    border-left: var(--part);
     background: var(--paper);
     color: var(--ink);
   }
@@ -2328,7 +2399,7 @@
     align-items: center;
     justify-content: space-between;
     padding: 10px 12px 10px 16px;
-    border-bottom: 3px solid var(--ink);
+    border-bottom: var(--part);
     font-size: 20px;
   }
 
@@ -2383,7 +2454,7 @@
     max-height: calc(100% - 32px);
     padding: 12px 16px 16px;
     overflow-y: auto;
-    border: 3px solid var(--ink);
+    border: var(--frame);
     background: var(--paper);
     color: var(--ink);
     box-shadow: var(--sh-5);
@@ -2416,7 +2487,7 @@
     display: inline-block;
     min-width: 26px;
     padding: 1px 6px;
-    border: 2px solid var(--ink);
+    border: var(--frame-thin);
     background: var(--surface);
     font-family: inherit;
     font-size: 13px;
@@ -2436,7 +2507,7 @@
       width: auto;
       max-height: 62dvh;
       animation-name: from-bottom;
-      border-top: 3px solid var(--ink);
+      border-top: var(--part);
       border-left: 0;
     }
   }

@@ -49,10 +49,10 @@
   .share {
     margin-left: auto;
     padding: 2px 8px;
-    border: 2px solid var(--ink);
+    border: var(--frame-thin);
     color: var(--ink) !important;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
+    letter-spacing: calc(0.08em * var(--loose));
+    text-transform: var(--capitals);
   }
 
   .share.near {

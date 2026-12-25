@@ -172,9 +172,9 @@ Themes and colors, under Settings:
 
 [![Themes and colors][settings-screenshot]][settings-screenshot]
 
-The same library in the Midnight theme:
+The same library as a shelf of spines, in the Midnight theme:
 
-[![The library in the Midnight theme][library-dark-screenshot]][library-dark-screenshot]
+[![The library as spines, in the Midnight theme][library-dark-screenshot]][library-dark-screenshot]
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 

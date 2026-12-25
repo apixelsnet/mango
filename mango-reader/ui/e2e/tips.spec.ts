@@ -34,7 +34,7 @@ test('a press on the name opens the tip, another press closes it', async ({ page
 test('the keyboard gets the tip with the control, and no stop more on the way', async ({ page, isMobile }) => {
   test.skip(isMobile, 'a phone has no Tab key');
   await page.goto('/#/settings/appearance');
-  await page.getByRole('switch', { name: 'Shadows' }).focus();
+  await page.getByRole('switch', { name: 'Section colors' }).focus();
   await page.keyboard.press('Tab');
   const next = page.getByRole('switch', { name: 'Halftone pattern' });
   await expect(next).toBeFocused();

@@ -20,8 +20,8 @@
     background: none;
     font-size: 12px;
     font-weight: 900;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
+    letter-spacing: calc(0.08em * var(--loose));
+    text-transform: var(--capitals);
   }
 
   .switch:disabled {
@@ -33,7 +33,7 @@
     position: relative;
     width: 52px;
     height: 28px;
-    border: 2px solid var(--ink);
+    border: var(--frame-thin);
     background: var(--paper);
   }
 
@@ -58,6 +58,38 @@
   .state {
     min-width: 2.4em;
     text-align: left;
+  }
+
+  /* Obi: full is on, hollow is off, so neither needs a color. */
+  :global(:root[data-design='obi']) .switch {
+    font-size: 14px;
+    font-weight: 700;
+
+    & .track {
+      width: 60px;
+      height: 30px;
+      border-width: 2px;
+      background: none;
+    }
+
+    & .knob {
+      top: 4px;
+      left: 4px;
+      width: 18px;
+      height: 18px;
+      border: 2px solid var(--ink);
+      background: none;
+    }
+
+    &[aria-checked='true'] .track {
+      background: var(--ink);
+    }
+
+    &[aria-checked='true'] .knob {
+      border-color: var(--paper);
+      background: var(--paper);
+      transform: translateX(30px);
+    }
   }
 
   @media (prefers-reduced-motion: no-preference) {

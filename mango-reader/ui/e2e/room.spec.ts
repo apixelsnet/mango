@@ -74,12 +74,13 @@ test('a title says it where its chapters are queued', async ({ page }) => {
   await expect(page.getByText('On hold').first()).toBeVisible();
 });
 
-test('queueing whole titles from the library says it too', async ({ page }) => {
+test('queueing whole titles from the library says it too', async ({ page, isMobile }) => {
   await page.route('**/api/library/bulk', (route) => route.fulfill({ json: { ok: true, queued: 1221, waiting: 1221, fits: 128 } }));
   await page.goto('/#/');
+  if (isMobile) await page.getByRole('button', { name: 'Filter and order' }).click();
   await page.getByRole('button', { name: 'Select', exact: true }).click();
   await page.getByRole('button', { name: 'All shown' }).click();
-  await page.getByRole('button', { name: /^Download/ }).click();
+  await page.getByRole('button', { name: 'Download unread' }).click();
   await expect(page.getByText('Your storage has room for about 128 of the 1,221 chapters waiting.')).toBeVisible();
 });
 

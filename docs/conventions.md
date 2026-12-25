@@ -6,10 +6,13 @@ What a feature does belongs in its own file under [features](features); this pag
 
 ## The screens
 
-`mango-reader/ui/src/app.css` holds the tokens (colors, shadows, sizes) and the shared classes. A new screen is put together from them.
+`mango-reader/ui/src/app.css` holds the tokens (colors, lines, shadows, sizes) and the shared classes. A new screen is put together from them. There are two designs, Obi and Classic ([07](features/07-themes.md)); `obi.css` redraws the shared classes for Obi.
 
 **Look**
 - Colors, shadows and the gutter come from the tokens (`--ink`, `--paper`, `--surface`, `--spot`, `--muted`, `--sh-*`, `--gutter`). No color or shadow is written out in a component: it would not follow the theme, "Shadows off" or an e-ink screen.
+- Lines, capitals and small marks have tokens too: `--frame`, `--frame-thin`, `--part`, `--row` for a border, `--capitals` and `--loose` for a small heading, `--mark` for the fill of a mark that is not about reading. `border: 2px solid var(--ink)` in a component stays Classic in Obi.
+- In Obi the spot color is the band, and the band means something to read. Nothing else is filled with it.
+- `banded()` is for a screen that is built another way in Obi, not for one drawn another way: that is a token or a rule in `obi.css`. What a reader can do is the same in both.
 - A style two components need goes to `app.css` or becomes a component. It is not copied. Look there first:
 
   | For | Use |
@@ -24,14 +27,19 @@ What a feature does belongs in its own file under [features](features); this pag
   | A bar that floats at the foot | `.afloat`, which stays clear of the tabs at every size |
   | A small cover in a row | `.thumb` |
   | How far something is | `.meter` |
+  | Tools that belong together, in Obi | `.cut`, one frame cut into cells |
+  | The band, and books on it (Obi) | `Band.svelte`, `Count.svelte`, `Spine.svelte` in `lib/obi/` |
   | A size in bytes | `sized()` in `util.ts` |
 
 - A class in `app.css` reaches into every component. Before naming a class in a component, look whether the name is taken there: a card's frame once came out around every cover.
 - A screen is `.page` with a `.page-head`; a part of it starts with a `.section-head`, a part of one list (a day, a source) with `.section-head.part`. None of them gets a size of its own in a component. Only the name of one thing (a title, a source, an extension) is set smaller than a screen's own name.
 - Buttons in one row have one size. `.btn.big` is for the one thing a screen is for, not for one button among others.
+- Text that is cut to a number of lines, or with an ellipsis, needs room for what hangs under its last line ("p", "g"): a taller line or a little padding, most of all in the heavy display font. Try it with a very long title.
+- A field that is needed now and then stands behind a button that says what it adds (`aria-expanded`), and closes with Escape. Give it the focus in code: `autofocus` does nothing while a button has it.
+- Look at a changed screen at 2,400, 1,440, 900, 700 and 390 pixels, and drag the window between them. A button far from the name it belongs to, a line with a hole in it and a cut placeholder are faults.
 - A list is `.rows`. Rows are flush with the heading above them and are not striped; the one under the pointer or with the focus is lit.
 - A field has a shadow only when it stands alone on the page, not in a box, a row or beside a heading.
-- Look at every change at 1280 and at 390 pixels wide, in light and in dark, and with the size setting at its largest. On a phone, a row with more than two buttons puts them under its text.
+- Look at every change in both designs, at 1280 and at 390 pixels wide, in light and in dark, and with the size setting at its largest. On a phone, a row with more than two buttons puts them under its text.
 
 **Words**
 - US English. An account that manages the others is an "admin", a place extensions come from is a "repository", the name an account signs in with is its "name".
@@ -89,7 +97,7 @@ What a feature does belongs in its own file under [features](features); this pag
 
 - [ ] Tried on a merged title, on an account with limits, and with the network or the server saying no.
 - [ ] Every new call to the server shows its failure and puts the screen back.
-- [ ] Seen at 1280 and 390 pixels, light and dark. No new color, shadow, heading size or copied style.
+- [ ] Seen in Obi and in Classic, at 1280 and 390 pixels, light and dark. No new color, shadow, heading size or copied style.
 - [ ] A test for each mistake fixed, one that fails without the fix.
 - [ ] The feature's file in `docs/features`, `docs/api.md` when a route changed, and `CHANGELOG.md` when readers will notice.
 - [ ] No private address, name or path in code, tests, docs or commit messages.

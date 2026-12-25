@@ -160,7 +160,7 @@ const GETS = [
   [/^\/api\/auth$/, () => ({ login: true, setup: false, setupCode: false, signup: false, signedIn: true, named: false, name: 'me', admin: true })],
   // The tour and the tap zones' first showing are taken as seen.
   [/^\/api\/settings$/, () => ({ 'tour.zones': true, 'tour.done': true })],
-  [/^\/api\/library$/, () => ({ items: [item(1), item(2), item(3)], categories: CATEGORIES, resume: null })],
+  [/^\/api\/library$/, () => ({ items: [item(1), item(2), item(3)], categories: CATEGORIES, resume: null, open: [] })],
   [/^\/api\/categories$/, () => ({ categories: CATEGORIES })],
   [/^\/api\/backups$/, () => ({ backups: [] })],
   [/^\/api\/backups\/remote$/, () => remote ?? { place: null, last: null }],

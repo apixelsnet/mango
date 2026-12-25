@@ -72,9 +72,9 @@ test.describe('without the service worker', () => {
     await expect(word(page)).toContainText('The disk said no.');
     await expect(often).toHaveValue('12');
     await page.goto('/#/settings/appearance');
-    await page.getByRole('switch', { name: 'Shadows' }).click();
+    await page.getByRole('switch', { name: 'Halftone pattern' }).click();
     await expect(word(page)).toContainText('The disk said no.');
-    await expect(page.getByRole('switch', { name: 'Shadows' })).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByRole('switch', { name: 'Halftone pattern' })).toHaveAttribute('aria-checked', 'true');
   });
 
   test('settings that could not be read are never saved over', async ({ page }) => {
@@ -164,6 +164,8 @@ test.describe('without the service worker', () => {
 
     await page.unroute('**/api/manga/1');
     await titled(page, () => ({ webUrl: 'https://example.org/', chapters: [] }));
+    // A title with no chapters asks its source for them at once; here that takes its time.
+    await page.route('**/api/manga/1/refresh', () => {});
     await page.reload();
     const site = page.getByRole('link', { name: 'Open on the source' });
     await expect(site).toBeVisible();

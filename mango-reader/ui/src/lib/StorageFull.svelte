@@ -112,7 +112,7 @@
     max-height: calc(100dvh - 40px);
     padding: 20px;
     overflow: auto;
-    border: 3px solid var(--ink);
+    border: var(--frame);
     background: var(--surface);
     color: var(--ink);
     box-shadow: var(--sh-8);
@@ -145,18 +145,18 @@
     place-items: center;
     width: 40px;
     height: 40px;
-    border: 3px solid var(--ink);
-    border-radius: 50%;
-    background: var(--spot);
-    color: var(--on-spot);
+    border: var(--frame);
+    border-radius: var(--round);
+    background: var(--mark);
+    color: var(--on-mark);
   }
 
   .kicker {
     margin-right: auto;
     font-size: 13px;
     font-weight: 900;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
+    letter-spacing: calc(0.12em * var(--loose));
+    text-transform: var(--capitals);
   }
 
   h2 {

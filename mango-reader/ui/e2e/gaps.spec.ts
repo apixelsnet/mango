@@ -71,11 +71,12 @@ async function gapInRun(page: Page, mode: string) {
 
 test('turning past the last page before a gap says so once, then goes on', async ({ page }) => {
   await gapInRun(page, 'ltr');
+  const next = page.waitForResponse('**/api/chapters/25/pages');
   await page.goto('/#/read/24');
   await expect(page.locator('.stage img').first()).toBeVisible();
   await page.keyboard.press('End');
   // The next chapter comes into the run meanwhile, and must not take the turn past the word.
-  await page.waitForResponse('**/api/chapters/25/pages');
+  await next;
   await page.waitForTimeout(300);
   await page.keyboard.press('ArrowRight');
   await expect(page.getByText('Chapters 5–7 missing here. Turn once more to go on.')).toBeVisible();

@@ -2,6 +2,23 @@
 
 What changed for people who read with Mango, in plain words. Changes to how Mango is built and tested are left out; the release pages list every pull request. Versions follow `MAJOR.MINOR.PATCH`. Notes for versions before 1.5.2 are on the [releases page](https://github.com/apixelsnet/mango/releases).
 
+## Unreleased
+
+### Added
+- **A new look, Obi**, named after the paper band around a Japanese paperback. The band in your accent color marks what there is to read: where to go on, what is new, how many chapters wait. Each part of Mango has a paper of its own color, and works with your theme, your accent and your custom colors, light or dark.
+- **The look you know is one press away**: Settings › Appearance › Design › Classic. Nothing about it has changed.
+- **Your library as a shelf of spines.** The third view beside covers and list: the longer the series, the thicker the book.
+- **All the titles you are in the middle of** stand beside the one you read last, and go on from there.
+- **Updates by day, as books.** Press a title to start its oldest new chapter, or its cover to see the title.
+- **Volumes on a shelf** on a title's page, where its source names them. Press one to see its chapters alone.
+- **Stats in the new look**: what you have read on a band, your library as one bar, and each month a book on a shelf.
+- **Books that move**: they turn, lean and slide as you go through them, and come up under the mouse. "Reduce motion" turns all of it off.
+- **Section colors**, a switch for the paper of each part, and a preview of your colors in Settings.
+
+### Changed
+- **Adding a repository starts with a button.** The field for its address shows when you press it.
+- **Lists use the room of a wide window**: extensions, sources and history go on in a second column.
+
 ## 1.8.2 — 2026-12-24
 
 ### Fixed

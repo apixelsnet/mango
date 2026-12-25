@@ -26,7 +26,9 @@
   import { fail, tell } from '../lib/undoing.svelte';
   import { ago, copyText, sized } from '../lib/util';
   import { checkVersion, version as about } from '../lib/version.svelte';
-  import { activeName, contrast, isHex, palette, PRESETS, saveTheme, sound, SPOTS, theme, type Theme } from '../lib/theme.svelte';
+  import { AREAS, contrast, print } from '../lib/colors';
+  import Preview from '../lib/obi/Preview.svelte';
+  import { activeName, banded, DESIGNS, isHex, palette, PRESETS, saveTheme, sound, SPOTS, theme, type Theme } from '../lib/theme.svelte';
 
   // One group is on screen at a time. Which one is in the address: #/settings/<id>.
   const TABS: { id: string; label: string; icon: IconName }[] = [
@@ -940,6 +942,15 @@
     <div class="how">
       {#each names as name (name)}
         {@const colors = palette(t, name)}
+        {#if banded()}
+          <!-- Shown as what it is: its paper and text, the band on it, and the papers of its parts. -->
+          {@const made = print(colors.paper, colors.ink, t.spot, t.sections)}
+          <button class="tile" aria-pressed={t[slot] === name} style:background={colors.paper} style:color={colors.ink} onclick={() => change(slotted(slot, name))}>
+            <span class="word">{name}{#if t[slot] === name}<Icon name="check" size={14} stroke={4} />{/if}</span>
+            <span class="strip" style:background={t.spot}></span>
+            <span class="papers">{#each AREAS.slice(1) as area (area)}<span style:background={made.papers[area]}></span>{/each}</span>
+          </button>
+        {:else}
         <button
           class="btn swatch"
           aria-pressed={t[slot] === name}
@@ -950,6 +961,7 @@
         >
           {#if t[slot] === name}<Icon name="check" size={16} stroke={4} />{/if}{name}
         </button>
+        {/if}
       {/each}
     </div>
   </div>
@@ -980,6 +992,16 @@
         <section class="card">
           <CardHead title="Theme" />
           <div class="set" data-tips>
+            <What label="Design" tip="Obi wraps what is new in a paper band and shelves your books. Classic is the look Mango had before." />
+            <div class="how">
+              <div class="seg" role="group" aria-label="Design">
+                {#each DESIGNS as [value, label] (value)}
+                  <button aria-pressed={t.design === value} onclick={() => change({ design: value })}>{label}</button>
+                {/each}
+              </div>
+            </div>
+          </div>
+          <div class="set" data-tips>
             <What label="Mode" tip="System follows your device’s light or dark setting." />
             <div class="how">
               <div class="seg" role="group" aria-label="Mode">
@@ -992,7 +1014,7 @@
           {@render swatches('light', 'Light theme')}
           {@render swatches('dark', 'Dark theme')}
           <div class="set stack" data-tips role="group" aria-label="Accent color">
-            <What label="Accent color" tip="Used for primary buttons, badges and highlights." />
+            <What label="Accent color" tip={banded() ? 'Used for the band: what is new and where to go on.' : 'Used for primary buttons, badges and highlights.'} />
             <div class="how">
               {#each Object.entries(SPOTS) as [name, color] (name)}
                 <button class="btn swatch" aria-pressed={t.spot.toUpperCase() === color} style:background={color} style:color="#111111" style:border-color="var(--ink)" onclick={() => change({ spot: color })}>
@@ -1006,6 +1028,13 @@
             </div>
           </div>
         </section>
+
+        {#if banded()}
+          <section class="card">
+            <CardHead title="Preview" />
+            <Preview />
+          </section>
+        {/if}
 
         <section class="card">
           <CardHead title="Custom colors" />
@@ -1030,10 +1059,17 @@
 
         <section class="card">
           <CardHead title="Effects" />
-          <div class="set" data-tips>
-            <What label="Shadows" tip="Solid offset shadows under covers, panels and buttons." />
-            <div class="how">{@render toggle(t.shadows, 'Shadows', () => change({ shadows: !t.shadows }))}</div>
-          </div>
+          {#if banded()}
+            <div class="set" data-tips>
+              <What label="Section colors" tip="Each section of the menu has a paper of its own. Off, every section uses the theme’s background." />
+              <div class="how">{@render toggle(t.sections, 'Section colors', () => change({ sections: !t.sections }))}</div>
+            </div>
+          {:else}
+            <div class="set" data-tips>
+              <What label="Shadows" tip="Solid offset shadows under covers, panels and buttons." />
+              <div class="how">{@render toggle(t.shadows, 'Shadows', () => change({ shadows: !t.shadows }))}</div>
+            </div>
+          {/if}
           <div class="set" data-tips>
             <What label="Halftone pattern" tip="Dotted texture behind covers and empty areas." />
             <div class="how">{@render toggle(t.dots, 'Halftone pattern', () => change({ dots: !t.dots }))}</div>
@@ -1073,7 +1109,7 @@
             </div>
           </div>
           <div class="set" data-tips>
-            <What label="Reduce motion" tip="Turns off all animations and shadows. Recommended for e-ink screens." />
+            <What label="Reduce motion" tip="Turns off all animations{banded() ? '' : ' and shadows'}. Recommended for e-ink screens." />
             <div class="how">{@render toggle(d.still, 'Reduce motion', () => setDisplay({ still: !d.still }))}</div>
           </div>
           <div class="set" data-tips>
@@ -2142,7 +2178,7 @@
     top: 16px;
     display: flex;
     flex-direction: column;
-    border: 3px solid var(--ink);
+    border: var(--frame);
     background: var(--surface);
     box-shadow: var(--sh-5);
   }
@@ -2154,11 +2190,11 @@
     gap: 10px;
     min-height: 48px;
     padding: 0 14px;
-    border-bottom: 2px solid var(--ink);
+    border-bottom: var(--row);
     font-size: 13px;
     font-weight: 900;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
+    letter-spacing: calc(0.08em * var(--loose));
+    text-transform: var(--capitals);
     white-space: nowrap;
   }
 
@@ -2233,7 +2269,7 @@
     width: 36px;
     height: 28px;
     padding: 0;
-    border: 2px solid var(--ink);
+    border: var(--frame-thin);
     background: none;
   }
 
@@ -2249,7 +2285,7 @@
   .warn {
     max-width: 640px;
     padding: 12px 14px;
-    border: 3px solid var(--ink);
+    border: var(--frame);
     background: var(--paper);
   }
 
@@ -2264,14 +2300,14 @@
     width: min(560px, 100%);
     font-size: 12px;
     font-weight: 900;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
+    letter-spacing: calc(0.08em * var(--loose));
+    text-transform: var(--capitals);
   }
 
   textarea {
     width: 100%;
     padding: 10px;
-    border: 2px solid var(--ink);
+    border: var(--frame-thin);
     background: var(--paper);
     color: var(--ink);
     font: 13px/1.4 ui-monospace, Consolas, monospace;
@@ -2288,7 +2324,7 @@
     width: 196px;
     max-width: 100%;
     padding: 6px;
-    border: 3px solid var(--ink);
+    border: var(--frame);
     background: #fff;
   }
 
@@ -2327,7 +2363,7 @@
   kbd {
     min-width: 30px;
     padding: 3px 8px;
-    border: 2px solid var(--ink);
+    border: var(--frame-thin);
     background: var(--paper);
     font-family: inherit;
     font-size: 13px;
@@ -2362,8 +2398,8 @@
 
   .notes :global(:is(h3, h4, h5, h6)) {
     font-size: 13px;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
+    letter-spacing: calc(0.08em * var(--loose));
+    text-transform: var(--capitals);
   }
 
   .notes :global(ul) {
@@ -2375,7 +2411,7 @@
   }
 
   .all {
-    border-top: 2px solid var(--ink);
+    border-top: var(--row);
   }
 
   .rename .field {
@@ -2391,6 +2427,110 @@
     align-items: center;
     gap: 6px;
     font-weight: 700;
+  }
+
+  /* ---------- Obi ---------- */
+
+  .tile {
+    display: flex;
+    flex: 1 1 100px;
+    flex-direction: column;
+    justify-content: space-between;
+    max-width: 132px;
+    padding: 0;
+    border: 0;
+    box-shadow: inset 0 0 0 1px var(--rule);
+    font-size: 13px;
+    font-weight: 700;
+    text-align: left;
+  }
+
+  .tile[aria-pressed='true'] {
+    outline: 3px solid var(--ink);
+    outline-offset: 2px;
+  }
+
+  .tile:focus-visible {
+    outline: 3px dashed var(--ink);
+    outline-offset: 5px;
+  }
+
+  .word {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 36px;
+    padding: 0 10px;
+    line-height: 1.15;
+  }
+
+  .strip {
+    height: 13px;
+  }
+
+  .papers {
+    display: flex;
+    height: 18px;
+    box-shadow: inset 0 0 0 1px var(--rule);
+  }
+
+  .papers > span {
+    flex: 1;
+  }
+
+  /* Seven in a line, or four and three, or as many as a phone has room for. */
+  :global(:root[data-design='obi']) .how:has(> .tile) {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+    align-self: stretch;
+    gap: 14px;
+
+    & > .tile {
+      max-width: none;
+    }
+
+    @container pane (min-width: 480px) {
+      grid-template-columns: repeat(4, minmax(0, 150px));
+    }
+
+    @container pane (min-width: 800px) {
+      grid-template-columns: repeat(7, minmax(0, 132px));
+    }
+  }
+
+  /* A control stays near its name, however wide the window. */
+  :global(:root[data-design='obi']) .pane {
+    max-width: 1100px;
+    container: pane / inline-size;
+  }
+
+  :global(:root[data-design='obi']) .rows {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* The groups are a plain list, the one open is ink. */
+
+  :global(:root[data-design='obi']) .rail {
+    border: 0;
+    background: none;
+
+    & a {
+      font-size: 15px;
+      font-weight: 700;
+    }
+  }
+
+  :global(:root[data-design='obi']) .pane {
+    gap: 34px;
+
+    /* The list of groups says which one is open: said again only to who cannot see it. */
+    & > .section-head {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
   }
 
   /* On a narrow screen the groups turn into one strip that scrolls sideways. */
@@ -2429,12 +2569,23 @@
     }
 
     .rail a {
-      border-right: 2px solid var(--ink);
+      border-right: var(--row);
       border-bottom: 0;
     }
 
     .rail a:last-child {
       border-right: 0;
+    }
+
+    :global(:root[data-design='obi']) .rail {
+      margin: 0 calc(-1 * var(--gutter));
+      padding: 0 var(--gutter);
+      border-bottom: var(--part);
+      background: var(--paper);
+
+      & a {
+        border-right: 0;
+      }
     }
   }
 </style>

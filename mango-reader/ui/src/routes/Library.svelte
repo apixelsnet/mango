@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { flushSync, untrack } from 'svelte';
   import Sure from '../lib/Sure.svelte';
   import { fail, offer, tell } from '../lib/undoing.svelte';
   import { get, message, send, type Category, type Library, type LibraryItem } from '../lib/api';
@@ -8,17 +8,24 @@
   import Icon from '../lib/Icon.svelte';
   import { keep, recall } from '../lib/keep';
   import Notice from '../lib/Notice.svelte';
+  import Categories from '../lib/obi/Categories.svelte';
+  import Flight, { MOST, type Move, type Seen } from '../lib/obi/Flight.svelte';
+  import { moves } from '../lib/obi/moving';
+  import Reading from '../lib/obi/Reading.svelte';
+  import Spines from '../lib/obi/Spines.svelte';
   import { says } from '../lib/problems';
   import { pref, prefs, setPref } from '../lib/prefs.svelte';
   import { shortOf } from '../lib/queue';
   import { go, ownScroll, route } from '../lib/router.svelte';
+  import { banded } from '../lib/theme.svelte';
   import TitleCard from '../lib/TitleCard.svelte';
   import { startTour, tour } from '../lib/guide.svelte';
 
   type Sort = 'lastRead' | 'latest' | 'unread' | 'title' | 'added' | 'rating';
   // `source` is a source's name; '' is every source.
   type View = {
-    layout: 'grid' | 'list';
+    /** Spines stand only in Obi; Classic shows covers instead. */
+    layout: 'grid' | 'spines' | 'list';
     sort: Sort;
     down: boolean;
     unread: boolean;
@@ -71,6 +78,8 @@
   let picking = $state(false);
   let picked = $state<Record<number, boolean>>({});
   let filters = $state(false);
+  // In Obi on a phone the search waits behind its button, and stays while it holds words.
+  let seeking = $state(false);
   // With the library a page at a time, the page on show, from 0.
   let page = $state(left?.page ?? 0);
 
@@ -274,6 +283,37 @@
     setPref('library.saved', saved.filter((one) => one.name !== name)).catch(fail);
   }
 
+  // ---------- covers to spines and back ----------
+
+  let flight = $state<{ moves: Move[]; faces: boolean } | null>(null);
+
+  /** Where the books of a view are seen: by their cover, or by their back. */
+  function seen(box: HTMLElement, spines: boolean): Map<number, Seen> {
+    const zoom = box.getBoundingClientRect().width / box.offsetWidth || 1;
+    const all = new Map<number, Seen>();
+    for (const item of onPage) {
+      const node = box.querySelector(spines ? `[data-book="${item.id}"]` : `a[href="#/title/${item.id}"] > .cover`);
+      if (!node) continue;
+      const at = node.getBoundingClientRect();
+      all.set(item.id, { x: at.left / zoom, y: at.top / zoom, w: at.width / zoom, h: at.height / zoom });
+    }
+    return all;
+  }
+
+  /** Between covers and spines, the books on the screen turn to their other side. */
+  function setLayout(layout: View['layout']) {
+    const old = view.layout;
+    if (layout === old) return;
+    if (!shelf || flight || !moves() || layout === 'list' || old === 'list' || !shown.length) return setView({ layout });
+    const from = seen(shelf, old === 'spines');
+    flushSync(() => setView({ layout }));
+    const to = seen(shelf, layout === 'spines');
+    const high = innerHeight / display.value.size;
+    const near = (at?: Seen) => !!at && at.y + at.h > 0 && at.y < high;
+    const books = onPage.filter((item) => (near(from.get(item.id)) || near(to.get(item.id))) && from.has(item.id) && to.has(item.id)).slice(0, MOST);
+    flight = { moves: books.map((item) => ({ item, from: from.get(item.id)!, to: to.get(item.id)! })), faces: layout === 'grid' };
+  }
+
   function setSort(sort: Sort) {
     // Names read best from A; everything else from the newest or the most.
     setView({ sort, down: sort !== 'title' });
@@ -328,29 +368,77 @@
   }
 </script>
 
-<div class="page">
-  <div class="page-head">
-    <div class="heading">
-      <h1 class="display caps">Library</h1>
-      {#if data}
-        <strong>{data.items.length} {data.items.length === 1 ? 'title' : 'titles'} · {data.categories.length} {data.categories.length === 1 ? 'category' : 'categories'}</strong>
+{#snippet finding()}
+  <label class="field find">
+    <span class="sr">Search the library</span>
+    <Icon name="search" size={18} />
+    <!-- svelte-ignore a11y_autofocus -->
+    <input type="search" bind:value={text} placeholder="Search the library" autofocus={seeking && !text} />
+  </label>
+{/snippet}
+
+{#snippet ordering()}
+  <label class="sorter">
+    <span class="sr">Sort by</span>
+    <select class="btn" value={view.sort} onchange={(e) => setSort(e.currentTarget.value as Sort)}>
+      {#each SORTS as [value, label] (value)}<option {value}>{label}</option>{/each}
+    </select>
+  </label>
+  <button class="btn icon" aria-label={view.down ? 'Sorted downwards. Sort upwards' : 'Sorted upwards. Sort downwards'} onclick={() => setView({ down: !view.down })}>
+    <span class="way" class:up={!view.down}><Icon name="fall" size={18} /></span>
+  </button>
+{/snippet}
+
+{#snippet layouts()}
+  <button class="btn icon" aria-label="Grid view" title="Covers" aria-pressed={view.layout === 'grid'} onclick={() => setLayout('grid')}><Icon name="grid" size={18} /></button>
+  <button class="btn icon" aria-label="Spine view" title="Spines" aria-pressed={view.layout === 'spines'} onclick={() => setLayout('spines')}><Icon name="spines" size={18} /></button>
+  <button class="btn icon" aria-label="List view" title="List" aria-pressed={view.layout === 'list'} onclick={() => setLayout('list')}><Icon name="list" size={18} /></button>
+{/snippet}
+
+{#snippet selecting()}
+  <button class="btn" aria-pressed={picking} onclick={() => (picking ? stopPicking() : (picking = true))}>Select</button>
+{/snippet}
+
+<div class="page" class:obi={banded()} class:narrow={display.narrow}>
+  {#if banded()}
+    <div class="page-head">
+      <h1 class="display">Library</h1>
+      {#if display.narrow && data?.items.length}
+        <button class="btn icon seek" aria-label="Search the library" aria-expanded={seeking || !!text} onclick={() => (seeking = !seeking)}><Icon name="search" size={22} /></button>
       {/if}
-      <a class="btn" href="#/stats">Stats</a>
+      {#if data?.categories.length && !display.narrow}
+        <Categories {tree} items={data.items} current={category} onpick={(id) => (category = id)} />
+      {/if}
     </div>
-    {#if data?.categories.length}
-      <div class="tools slide" role="group" aria-label="Category">
-        <button class="btn pill" aria-pressed={category === null} onclick={() => (category = null)}>All</button>
-        {#each tree as { category: c, depth } (c.id)}
-          <button class="btn pill" aria-pressed={category === c.id} onclick={() => (category = c.id)}>{'› '.repeat(depth)}{c.name}</button>
-        {/each}
-      </div>
+    {#if data?.categories.length && display.narrow}
+      <div class="stuck"><Categories {tree} items={data.items} current={category} onpick={(id) => (category = id)} /></div>
     {/if}
-  </div>
+  {:else}
+    <div class="page-head">
+      <div class="heading">
+        <h1 class="display caps">Library</h1>
+        {#if data}
+          <strong>{data.items.length} {data.items.length === 1 ? 'title' : 'titles'} · {data.categories.length} {data.categories.length === 1 ? 'category' : 'categories'}</strong>
+        {/if}
+        <a class="btn" href="#/stats">Stats</a>
+      </div>
+      {#if data?.categories.length}
+        <div class="tools slide" role="group" aria-label="Category">
+          <button class="btn pill" aria-pressed={category === null} onclick={() => (category = null)}>All</button>
+          {#each tree as { category: c, depth } (c.id)}
+            <button class="btn pill" aria-pressed={category === c.id} onclick={() => (category = c.id)}>{'› '.repeat(depth)}{c.name}</button>
+          {/each}
+        </div>
+      {/if}
+    </div>
+  {/if}
 
   <Notice {loading} {error} retry={load} />
 
   {#if data}
-    {#if data.resume}
+    {#if data.resume && banded()}
+      <Reading list={[data.resume, ...(data.open ?? [])]} items={data.items} />
+    {:else if data.resume}
       {@const r = data.resume}
       <section class="panel resume" aria-label="Continue reading">
         <span class="corner" aria-hidden="true"></span>
@@ -382,34 +470,59 @@
       <!-- Only notes which title a link opened; the links do the opening. -->
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
       <section class="shelf" bind:this={shelf} onclick={leaving}>
-        <div class="section-head">
-          <h2 class="display" class:caps={category === null}>{category === null ? 'All titles' : data.categories.find((c) => c.id === category)?.name}</h2>
-          <div class="tools">
-            <label class="field find">
-              <span class="sr">Search the library</span>
-              <Icon name="search" size={18} stroke={3} />
-              <input type="search" bind:value={text} placeholder="Search the library" />
-            </label>
-            <!-- On a narrow screen the order and the layout wait behind the filter button, to keep this to one line. -->
-            <div class="view" class:open={filters}>
-              <label class="sorter">
-                <span class="sr">Sort by</span>
-                <select class="btn" value={view.sort} onchange={(e) => setSort(e.currentTarget.value as Sort)}>
-                  {#each SORTS as [value, label] (value)}<option {value}>{label}</option>{/each}
-                </select>
-              </label>
-              <button class="btn icon" aria-label={view.down ? 'Sorted downwards. Sort upwards' : 'Sorted upwards. Sort downwards'} onclick={() => setView({ down: !view.down })}>
-                <Icon name={view.down ? 'down' : 'up'} />
-              </button>
-              <button class="btn icon late" aria-label="Grid view" aria-pressed={view.layout === 'grid'} onclick={() => setView({ layout: 'grid' })}><Icon name="grid" size={18} /></button>
-              <button class="btn icon late" aria-label="List view" aria-pressed={view.layout === 'list'} onclick={() => setView({ layout: 'list' })}><Icon name="list" size={18} /></button>
+        {#if banded()}
+          <div class="shelf-head">
+            <div class="named">
+              <h2 class="display">{category === null ? 'All titles' : data.categories.find((c) => c.id === category)?.name}</h2>
+              <a class="stats" href="#/stats">Stats</a>
             </div>
-            <button class="btn" aria-expanded={filters} onclick={() => (filters = !filters)}>
-              <Icon name="filter" size={18} />Filter{filtering ? ' on' : ''}
-            </button>
-            <button class="btn last" aria-pressed={picking} onclick={() => (picking ? stopPicking() : (picking = true))}>Select</button>
+            {#if display.narrow}
+              <button class="btn icon" aria-label={filtering ? 'Filter and order, a filter is on' : 'Filter and order'} aria-expanded={filters} onclick={() => (filters = !filters)}>
+                <Icon name="filter" size={22} />{#if filtering}<span class="lit"></span>{/if}
+              </button>
+              <div class="cut">{@render layouts()}</div>
+            {:else}
+              <div class="cut strip">
+                {@render finding()}
+                {@render ordering()}
+                <button class="btn" aria-expanded={filters} onclick={() => (filters = !filters)}><Icon name="filter" size={18} />Filter{filtering ? ' on' : ''}</button>
+                {@render layouts()}
+                {@render selecting()}
+              </div>
+            {/if}
           </div>
-        </div>
+          {#if display.narrow && (seeking || text)}<div class="cut">{@render finding()}</div>{/if}
+          {#if display.narrow && filters}<div class="cut order">{@render ordering()}{@render selecting()}</div>{/if}
+        {:else}
+          <div class="section-head">
+            <h2 class="display" class:caps={category === null}>{category === null ? 'All titles' : data.categories.find((c) => c.id === category)?.name}</h2>
+            <div class="tools">
+              <label class="field find">
+                <span class="sr">Search the library</span>
+                <Icon name="search" size={18} stroke={3} />
+                <input type="search" bind:value={text} placeholder="Search the library" />
+              </label>
+              <!-- On a narrow screen the order and the layout wait behind the filter button, to keep this to one line. -->
+              <div class="view" class:open={filters}>
+                <label class="sorter">
+                  <span class="sr">Sort by</span>
+                  <select class="btn" value={view.sort} onchange={(e) => setSort(e.currentTarget.value as Sort)}>
+                    {#each SORTS as [value, label] (value)}<option {value}>{label}</option>{/each}
+                  </select>
+                </label>
+                <button class="btn icon" aria-label={view.down ? 'Sorted downwards. Sort upwards' : 'Sorted upwards. Sort downwards'} onclick={() => setView({ down: !view.down })}>
+                  <Icon name={view.down ? 'down' : 'up'} />
+                </button>
+                <button class="btn icon late" aria-label="Grid view" aria-pressed={view.layout === 'grid'} onclick={() => setView({ layout: 'grid' })}><Icon name="grid" size={18} /></button>
+                <button class="btn icon late" aria-label="List view" aria-pressed={view.layout === 'list'} onclick={() => setView({ layout: 'list' })}><Icon name="list" size={18} /></button>
+              </div>
+              <button class="btn" aria-expanded={filters} onclick={() => (filters = !filters)}>
+                <Icon name="filter" size={18} />Filter{filtering ? ' on' : ''}
+              </button>
+              <button class="btn last" aria-pressed={picking} onclick={() => (picking ? stopPicking() : (picking = true))}>Select</button>
+            </div>
+          </div>
+        {/if}
 
         {#if filters}
           <div class="tools" role="group" aria-label="Show only">
@@ -480,14 +593,16 @@
 
         {#if shown.length === 0}
           <Notice>No title matches.</Notice>
-        {:else if view.layout === 'grid'}
-          <div class="grid">
+        {:else if view.layout === 'spines' && banded()}
+          <div class="views" class:flying={flight}><Spines items={onPage} {picked} onpick={pick} /></div>
+        {:else if view.layout !== 'list'}
+          <div class="grid" class:flying={flight}>
             {#each onPage as item (item.id)}
               <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
               <div class="slot" class:picked={picked[item.id]} onclickcapture={(e) => pick(e, item.id)}>
-                <TitleCard id={item.id} title={item.title} cover={item.cover} unread={item.unread} problem={item.problem && says(item.problem)}>
+                <TitleCard id={item.id} title={item.title} cover={item.cover} unread={item.unread} part={item.total ? (item.total - item.unread) / item.total : 0} problem={item.problem && says(item.problem)}>
                   {#snippet meta()}
-                    <span>{item.total - item.unread} / {item.total}</span><span>{item.sourceName ?? ''}</span>
+                    <span>{item.total - item.unread} {banded() ? 'of' : '/'} {item.total}</span><span>{item.sourceName ?? ''}</span>
                   {/snippet}
                 </TitleCard>
                 {#if picked[item.id]}<span class="tick"><Icon name="check" stroke={4} /><span class="sr">Selected</span></span>{/if}
@@ -509,6 +624,7 @@
             {/each}
           </ul>
         {/if}
+        {#if flight}<Flight {...flight} done={() => (flight = null)} />{/if}
         {#if pages > 1}
           <nav class="pager" aria-label="Pages of the library">
             <button class="btn" disabled={page === 0} onclick={() => turn(page - 1)}><Icon name="back" size={18} stroke={3} />Previous</button>
@@ -705,9 +821,192 @@
     justify-content: center;
     width: 40px;
     height: 40px;
-    border: 3px solid var(--ink);
+    border: var(--frame);
     background: var(--spot);
     color: var(--on-spot);
+  }
+
+  /* ---------- Obi ---------- */
+
+  .obi .page-head {
+    position: relative;
+    z-index: 3;
+  }
+
+  .obi .shelf {
+    gap: 22px;
+  }
+
+  .shelf-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 24px;
+    container: head / inline-size;
+  }
+
+  .named {
+    display: flex;
+    align-items: baseline;
+    gap: 16px;
+    min-width: 0;
+  }
+
+  .named h2 {
+    font-size: 24px;
+    overflow-wrap: anywhere;
+  }
+
+  .stats {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+    font-size: 15px;
+    font-weight: 700;
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+
+  /* At the end of the heading's line, or the whole of a line of its own. */
+  .obi:not(.narrow) .named {
+    flex: 999 0 auto;
+    max-width: 100%;
+  }
+
+  .strip {
+    flex: 1 1 700px;
+    min-width: 0;
+  }
+
+  /* Not room enough for one line: the search has the first, the buttons share the second. */
+  @container head (max-width: 690px) {
+    .cut.strip .find {
+      flex-basis: 100%;
+    }
+
+    .strip > :not(.find) {
+      flex: 1 1 auto;
+    }
+  }
+
+  .way {
+    display: flex;
+    transition: rotate 0.26s var(--spring);
+  }
+
+  .way.up {
+    rotate: -180deg;
+  }
+
+  .cut .find {
+    flex: 1 1 190px;
+  }
+
+  .cut .sorter {
+    flex: 0 1 auto;
+  }
+
+  .cut .icon {
+    border: 0;
+  }
+
+  .obi .grid {
+    gap: 32px 24px;
+    padding-top: 2px;
+  }
+
+  /* The books over them are on their way. */
+  .flying {
+    opacity: 0;
+  }
+
+  .obi .tick {
+    top: 0;
+    left: 0;
+    border: 0;
+    background: var(--ink);
+    color: var(--paper);
+  }
+
+  .obi.narrow .page-head {
+    flex-wrap: nowrap;
+    align-items: center;
+    margin-right: -11px;
+  }
+
+  .obi.narrow .page-head h1 {
+    margin: 0;
+  }
+
+  /* The categories stay while the shelf is scrolled. */
+  .stuck {
+    position: sticky;
+    top: var(--safe-top);
+    z-index: 4;
+    margin: -14px calc(-1 * var(--gutter)) -4px;
+    padding: 0 var(--gutter);
+    background: var(--paper);
+  }
+
+  .obi.narrow .bulk {
+    top: calc(var(--safe-top) + 56px);
+  }
+
+  /* Room for the strip with Resume over the tabs. */
+  .obi.narrow {
+    padding-bottom: 96px;
+  }
+
+  .obi.narrow .shelf {
+    gap: 14px;
+  }
+
+  .obi.narrow .shelf-head {
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+
+  .obi.narrow .named {
+    flex: 1;
+    gap: 12px;
+  }
+
+  .obi.narrow .named h2 {
+    overflow: hidden;
+    font-size: 20px;
+    line-height: 1.44;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .obi.narrow .shelf-head .cut {
+    flex: none;
+    flex-wrap: nowrap;
+  }
+
+  .obi.narrow .shelf-head > .btn {
+    position: relative;
+  }
+
+  .lit {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    width: 9px;
+    height: 9px;
+    background: var(--ink);
+  }
+
+  .obi .order .sorter {
+    display: flex;
+    flex: 1;
+  }
+
+  .obi.narrow .grid {
+    gap: 20px 14px;
   }
 
   .pager {

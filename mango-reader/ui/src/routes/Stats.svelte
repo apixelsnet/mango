@@ -2,6 +2,10 @@
   import Icon from '../lib/Icon.svelte';
   import { get, message, type Count, type Stats } from '../lib/api';
   import Notice from '../lib/Notice.svelte';
+  import Year from '../lib/obi/Year.svelte';
+  import Pile from '../lib/obi/Pile.svelte';
+  import Band from '../lib/obi/Band.svelte';
+  import { banded } from '../lib/theme.svelte';
 
   let data = $state<Stats | null>(null);
   let loading = $state(true);
@@ -24,6 +28,18 @@
     const [year, month] = key.split('-').map(Number);
     return new Date(year, month - 1, 1).toLocaleDateString(undefined, { month: 'short' });
   };
+
+  const many = (n: number, one: string, more: string) => `${n.toLocaleString()} ${n === 1 ? one : more}`;
+  /** The library in three parts that add up to it. */
+  const parts = $derived(
+    data
+      ? [
+          { name: 'Read to the end', count: data.finished, look: 'full' },
+          { name: 'In progress', count: data.started - data.finished, look: 'half' },
+          { name: 'Not begun', count: data.titles - data.started, look: 'none' },
+        ]
+      : [],
+  );
 </script>
 
 {#snippet bars(title: string, list: Count[])}
@@ -56,7 +72,42 @@
 
   <Notice {loading} {error} retry={load} />
 
-  {#if data}
+  {#if data && banded()}
+    <Band label="What you have read" done>
+      <div class="sum">
+        <p><span class="display huge">{data.read.toLocaleString()}</span><span class="display">{data.read === 1 ? 'chapter' : 'chapters'} read<br />on {many(data.days, 'day', 'days')}</span></p>
+        <p><span class="display huge">{data.streak.toLocaleString()}</span><span class="display">{data.streak === 1 ? 'day' : 'days'}<br />in a row</span></p>
+      </div>
+    </Band>
+
+    <section class="part">
+      <div class="section-head"><h2 class="display">{many(data.titles, 'title', 'titles')} in your library</h2></div>
+      {#if data.titles}
+        <div class="whole" aria-hidden="true">
+          {#each parts.filter((part) => part.count > 0) as part (part.name)}<span class={part.look} style:flex-grow={part.count}></span>{/each}
+        </div>
+      {/if}
+      <ul class="figures">
+        {#each parts as part (part.name)}
+          <li><span class="display">{part.count.toLocaleString()}</span><span class="what"><span class="swatch {part.look}" aria-hidden="true"></span>{part.name}</span></li>
+        {/each}
+        {#each [['Chapters saved', data.downloaded], ['Bookmarks', data.bookmarks], ['Saved pages', data.pageMarks]] as [label, value] (label)}
+          <li><span class="display">{value.toLocaleString()}</span><span class="what">{label}</span></li>
+        {/each}
+      </ul>
+    </section>
+
+    <section class="part">
+      <div class="section-head"><h2 class="display">Chapters read, month by month</h2></div>
+      <Year months={data.months} />
+    </section>
+
+    <div class="piles">
+      <Pile title="Sources" list={data.sources} cloth="var(--cloth-browse)" />
+      <Pile title="Genres" list={data.genres} cloth="var(--cloth-updates)" />
+      <Pile title="Status" list={data.statuses} cloth="var(--cloth-downloads)" />
+    </div>
+  {:else if data}
     <div class="tiles">
       {#each [['Titles', data.titles], ['Begun', data.started], ['Read to the end', data.finished], ['Chapters read', data.read], ['Days with reading', data.days], ['Days in a row', data.streak], ['Chapters saved', data.downloaded], ['Bookmarks', data.bookmarks], ['Saved pages', data.pageMarks]] as [label, value] (label)}
         <div class="panel tile"><span class="display">{value.toLocaleString()}</span><span>{label}</span></div>
@@ -106,8 +157,8 @@
   .tile span:last-child {
     font-size: 11px;
     font-weight: 900;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
+    letter-spacing: calc(0.1em * var(--loose));
+    text-transform: var(--capitals);
   }
 
   .block {
@@ -140,8 +191,8 @@
   .column {
     width: 100%;
     min-height: 2px;
-    border: 2px solid var(--ink);
-    background: var(--spot);
+    border: var(--frame-thin);
+    background: var(--mark);
   }
 
   .label {
@@ -180,10 +231,122 @@
   .bar {
     display: flex;
     height: 12px;
-    border: 2px solid var(--ink);
+    border: var(--frame-thin);
   }
 
   .bar span {
     background: var(--ink);
+  }
+
+  /* ---------- Obi ---------- */
+
+  .sum {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 22px clamp(36px, 9vw, 150px);
+    padding: 40px 0;
+
+    /* A number too long for its line has its words under it. */
+    & p {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 18px;
+      font-size: clamp(16px, 2.3vw, 29px);
+      line-height: 1.2;
+    }
+
+    & .huge {
+      font-size: clamp(50px, 8vw, 104px);
+      line-height: 0.86;
+    }
+  }
+
+  .part {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+
+  /* Ink for what is read, screentone for what is left, as in every bar. */
+  .whole {
+    display: flex;
+    gap: 3px;
+    height: 34px;
+  }
+
+  .whole span {
+    flex: 0 1 0;
+    min-width: 3px;
+  }
+
+  .full {
+    background: var(--ink);
+  }
+
+  .half {
+    background: var(--tone);
+  }
+
+  .none {
+    box-shadow: inset 0 0 0 1.5px var(--ink);
+  }
+
+  .figures {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 20px;
+  }
+
+  .figures li {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+  }
+
+  .figures .display {
+    font-size: 32px;
+    line-height: 1.1;
+  }
+
+  .what {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 15px;
+  }
+
+  .swatch {
+    flex: none;
+    width: 14px;
+    height: 14px;
+  }
+
+  .piles {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+    align-items: start;
+    gap: 34px 48px;
+  }
+
+  @media (max-width: 640px) {
+    .sum {
+      padding: 24px 0;
+    }
+
+    .whole {
+      height: 26px;
+    }
+
+    .figures {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .figures .display {
+      font-size: 26px;
+    }
   }
 </style>

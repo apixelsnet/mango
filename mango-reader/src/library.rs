@@ -113,7 +113,12 @@ pub struct LibraryView {
     pub items: Vec<LibraryItem>,
     pub categories: Vec<Category>,
     pub resume: Option<Resume>,
+    /// The same for the other titles in progress, the one read last first.
+    pub open: Vec<Resume>,
 }
+
+/// How many titles in progress are told of beside the one read last.
+const OPEN: usize = 6;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -190,7 +195,37 @@ pub fn read(conn: &Connection) -> Result<LibraryView> {
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(LibraryView { items, categories: categories(conn)?, resume: resume(conn)? })
+    let resume = resume(conn)?;
+    let open = open(conn, &items, resume.as_ref().map(|r| r.manga_id))?;
+    Ok(LibraryView { items, categories: categories(conn)?, resume, open })
+}
+
+/// Where to pick up each of the titles read last, but for the one that `resume` names.
+fn open(conn: &Connection, items: &[LibraryItem], resume: Option<i64>) -> Result<Vec<Resume>> {
+    let mut started: Vec<&LibraryItem> = items.iter().filter(|i| i.last_read_at > 0 && i.unread > 0 && Some(i.id) != resume).collect();
+    started.sort_by_key(|i| std::cmp::Reverse(i.last_read_at));
+    let mut open = Vec::new();
+    for item in started {
+        if open.len() == OPEN {
+            break;
+        }
+        let last: Option<i64> = conn
+            .query_row(
+                &format!(
+                    "SELECT h.chapter_id FROM history h JOIN manga part ON part.id = h.manga_id
+                     JOIN manga m ON m.id = ?1
+                     WHERE h.manga_id IN ({}) AND part.barred = 0 AND m.barred = 0 ORDER BY h.read_at DESC LIMIT 1",
+                    id_list(&members(conn, item.id)?)
+                ),
+                [item.id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(chapter) = last {
+            open.extend(resume_title(conn, item.id, chapter)?);
+        }
+    }
+    Ok(open)
 }
 
 fn resume(conn: &Connection) -> Result<Option<Resume>> {
@@ -205,9 +240,13 @@ fn resume(conn: &Connection) -> Result<Option<Resume>> {
         )
         .optional()?;
     let Some((manga, chapter)) = last else { return Ok(None) };
-    // The chapter last opened if it is unfinished; else the oldest unread one of that title,
-    // which with titles merged into it goes by number.
     let Ok(head) = head_of(conn, manga) else { return Ok(None) };
+    resume_title(conn, head, chapter)
+}
+
+/// The chapter last opened if it is unfinished; else the oldest unread one of that title,
+/// which with titles merged into it goes by number.
+fn resume_title(conn: &Connection, head: i64, chapter: i64) -> Result<Option<Resume>> {
     let parts = members(conn, head)?;
     let order = if parts.len() > 1 { "c.chapter_number < 0, c.chapter_number" } else { "c.source_order DESC" };
     let resume = conn
@@ -640,6 +679,11 @@ mod tests {
         assert_eq!(read(&conn).unwrap().resume.unwrap().chapter_id, 11, "after it, the next one up the list");
         assert!(read(&conn).unwrap().items.iter().find(|i| i.id == 1).unwrap().last_read_at > 0);
 
+        let open = read(&conn).unwrap().open;
+        assert_eq!(open.iter().map(|r| (r.manga_id, r.chapter_id)).collect::<Vec<_>>(), [(2, 20)], "the other title in progress, never the one resumed");
+        conn.execute("UPDATE chapters SET read = 1 WHERE manga_id = 2", []).unwrap();
+        assert!(read(&conn).unwrap().open.is_empty(), "one read to its end is done with");
+
         forget(&conn, Some(12)).unwrap();
         assert_eq!(history(&conn, 10, 0).unwrap().len(), 1);
         forget(&conn, None).unwrap();
@@ -716,5 +760,12 @@ mod tests {
         assert_eq!(read(&conn).unwrap().resume.unwrap().manga_id, 2);
         conn.execute("UPDATE manga SET barred = 2, in_library = 0 WHERE id = 2", []).unwrap();
         assert_eq!(read(&conn).unwrap().resume.unwrap().manga_id, 1, "the last one the account may open");
+
+        // Nor beside the one read last, even while it is still in the library.
+        conn.execute("UPDATE manga SET barred = 0, in_library = 1 WHERE id = 2", []).unwrap();
+        conn.execute("UPDATE history SET read_at = 5 WHERE chapter_id = 20", []).unwrap();
+        assert_eq!(read(&conn).unwrap().open.len(), 1);
+        conn.execute("UPDATE manga SET barred = 2 WHERE id = 2", []).unwrap();
+        assert!(read(&conn).unwrap().open.is_empty());
     }
 }

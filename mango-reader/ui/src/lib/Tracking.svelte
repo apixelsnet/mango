@@ -227,12 +227,12 @@
     gap: 6px;
     min-height: 44px;
     padding: 0 10px;
-    border: 2px solid var(--ink);
+    border: var(--frame-thin);
     background: var(--surface);
     font-size: 12px;
     font-weight: 900;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
+    letter-spacing: calc(0.08em * var(--loose));
+    text-transform: var(--capitals);
     white-space: nowrap;
   }
 

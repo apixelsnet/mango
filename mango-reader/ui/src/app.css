@@ -1,5 +1,6 @@
-/* Tankōbon: manga print. Ink lines, hard offset shadows, halftone dots, one spot color.
-   Everything is drawn from the tokens below; lib/theme.svelte.ts sets them. */
+/* Two designs over one set of tokens and classes; lib/theme.svelte.ts sets the tokens.
+   Classic, in this file: manga print. Ink lines, hard offset shadows, halftone dots, one spot color.
+   Obi, in obi.css, lies over it: paper bands, a paper for each part, thin lines, no shadows. */
 
 @import '@fontsource/dela-gothic-one/latin-400.css';
 @import '@fontsource/zen-kaku-gothic-new/latin-400.css';
@@ -19,6 +20,18 @@
   --sh-5: 5px 5px 0 var(--ink);
   --sh-8: 8px 8px 0 var(--ink);
   --dots: radial-gradient(var(--ink) 1.6px, transparent 2px);
+  /* The lines everything is drawn with: a box, a small one, the end of a part, the end of a row. */
+  --frame: 3px solid var(--ink);
+  --frame-thin: 2px solid var(--ink);
+  --part: 3px solid var(--ink);
+  --row: 2px solid var(--ink);
+  /* What a small mark is filled with that is not about reading: a step's number, a lock, a bar. */
+  --mark: var(--spot);
+  --on-mark: var(--on-spot);
+  --round: 50%;
+  /* Whether small headings are set in capitals, and how far apart. */
+  --capitals: uppercase;
+  --loose: 1;
   --gutter: clamp(16px, 4vw, 40px);
   /* Behind a phone's own clock; lib/theme.svelte.ts keeps it the darker of paper and ink. */
   --bar: #111111;
@@ -183,7 +196,7 @@ p {
 
 /* Capitals are set here, not typed: a screen reader spells out a word written in capitals. */
 .caps {
-  text-transform: uppercase;
+  text-transform: var(--capitals);
 }
 
 .muted {
@@ -239,7 +252,7 @@ h1[tabindex='-1']:focus {
   gap: 8px;
   min-height: 44px;
   padding: 0 14px;
-  border: 2px solid var(--ink);
+  border: var(--frame-thin);
   background: var(--surface);
   font-size: 14px;
   font-weight: 700;
@@ -259,7 +272,7 @@ h1[tabindex='-1']:focus {
   box-shadow: var(--sh-4);
   font-size: 15px;
   font-weight: 900;
-  letter-spacing: 0.06em;
+  letter-spacing: calc(0.06em * var(--loose));
 }
 
 .btn.lift {
@@ -309,7 +322,7 @@ h1[tabindex='-1']:focus {
   min-width: 0;
   min-height: 44px;
   padding: 0 14px;
-  border: 2px solid var(--ink);
+  border: var(--frame-thin);
   background: var(--surface);
   box-shadow: var(--sh-4);
 }
@@ -365,7 +378,7 @@ select.btn {
 /* One of a few, side by side: the one picked is ink. */
 .seg {
   display: inline-flex;
-  border: 2px solid var(--ink);
+  border: var(--frame-thin);
 }
 
 .seg button {
@@ -373,7 +386,7 @@ select.btn {
   min-height: 40px;
   padding: 0 14px;
   border: 0;
-  border-right: 2px solid var(--ink);
+  border-right: var(--row);
   background: var(--surface);
   font-size: 14px;
   font-weight: 700;
@@ -401,8 +414,8 @@ select.btn {
   margin: -10px 0 -8px;
   font-size: 13px;
   font-weight: 900;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: calc(0.08em * var(--loose));
+  text-transform: var(--capitals);
 }
 
 /* With the menu along the bottom, the arrow in the bar at the top is the way back. */
@@ -427,11 +440,11 @@ select.btn {
 .tag {
   display: inline-block;
   padding: 1px 8px;
-  border: 2px solid var(--ink);
+  border: var(--frame-thin);
   font-size: 11px;
   font-weight: 900;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  letter-spacing: calc(0.14em * var(--loose));
+  text-transform: var(--capitals);
   white-space: nowrap;
 }
 
@@ -444,7 +457,7 @@ select.btn {
   border-radius: 999px;
   background: var(--spot);
   color: var(--on-spot);
-  letter-spacing: 0.08em;
+  letter-spacing: calc(0.08em * var(--loose));
 }
 
 .badge {
@@ -454,7 +467,7 @@ select.btn {
   min-width: 24px;
   height: 24px;
   padding: 0 6px;
-  border: 2px solid var(--ink);
+  border: var(--frame-thin);
   border-radius: 12px;
   background: var(--spot);
   color: var(--on-spot);
@@ -489,7 +502,7 @@ select.btn {
 }
 
 .panel {
-  border: 3px solid var(--ink);
+  border: var(--frame);
   background: var(--surface);
   box-shadow: var(--sh-8);
 }
@@ -497,7 +510,7 @@ select.btn {
 .meter {
   display: block;
   height: 14px;
-  border: 2px solid var(--ink);
+  border: var(--frame-thin);
   background: var(--surface);
 }
 
@@ -511,7 +524,7 @@ select.btn {
 
 /* Settings that belong together, one to a row, under a CardHead. */
 .card {
-  border: 3px solid var(--ink);
+  border: var(--frame);
   background: var(--surface);
   box-shadow: var(--sh-5);
 }
@@ -523,7 +536,7 @@ select.btn {
   justify-content: space-between;
   gap: 10px 24px;
   padding: 14px 16px;
-  border-bottom: 2px solid var(--ink);
+  border-bottom: var(--row);
 }
 
 .set:last-child {
@@ -532,7 +545,7 @@ select.btn {
 
 /* One form over several rows: Enter in any of them saves, and each field is checked. */
 .whole:not(:last-child) > .set:last-child {
-  border-bottom: 2px solid var(--ink);
+  border-bottom: var(--row);
 }
 
 .set.stack {
@@ -554,7 +567,7 @@ select.btn {
 .afloat {
   position: fixed;
   bottom: var(--foot);
-  border: 3px solid var(--ink);
+  border: var(--frame);
   background: var(--surface);
   color: var(--ink);
   box-shadow: var(--sh-5);
@@ -618,7 +631,7 @@ select.btn {
   justify-content: space-between;
   gap: 12px;
   padding-bottom: 12px;
-  border-bottom: 3px solid var(--ink);
+  border-bottom: var(--part);
 }
 
 .section-head h2 {
@@ -653,7 +666,7 @@ select.btn {
   gap: 12px;
   min-height: 58px;
   padding: 6px 0;
-  border-bottom: 2px solid var(--ink);
+  border-bottom: var(--row);
 }
 
 /* With less room than this for the words, the buttons beside them go to a line of their own. */
@@ -850,7 +863,7 @@ select.btn {
   display: block;
   overflow: hidden;
   aspect-ratio: 2 / 3;
-  border: 3px solid var(--ink);
+  border: var(--frame);
   box-shadow: var(--sh-5);
   background-image: radial-gradient(rgb(128 128 128 / 0.35) 1.3px, transparent 1.7px);
   background-size: 7px 7px;

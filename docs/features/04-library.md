@@ -109,6 +109,13 @@ Checked by unit tests (export and import, moving), `e2e/searches.spec.ts`, and o
 
 Checked: `e2e/linking.spec.ts`, and in a browser on a real source.
 
+## Spines, and the titles in progress (2026-12-26)
+
+- The library can be shown as spines on a shelf, beside covers and list: each as thick and tall as the series is long, in its cover's color, banded with its unread chapters. It is a view of the Obi design (07); Classic shows covers for it. A shelf is filled to its end, and no spine is thinner than 44 pixels.
+- `GET /api/library` gives `open`, the other titles in progress, up to six, the one read last first. It is worked out as `resume` is and leaves out the same titles: removed from the library, merged into another, past an account's limits, or read to the end.
+
+Checked by unit tests and `e2e/obi.spec.ts`.
+
 ## When something is refused (2026-12-24)
 
 - **The reason is told where it is seen.** An action that did not work says "That did not work: …" with its reason at the foot of the screen (`fail()` in `lib/undoing.svelte.ts`), wherever the page was scrolled to. What was shown ahead of the answer goes back: a pin, a folder, a setting, a queued chapter, a title added. Only a screen, or a part of it, that could not load shows a notice in its place, with "Try again".

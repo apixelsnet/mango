@@ -2,6 +2,8 @@
   import type { Snippet } from 'svelte';
   import Cover from './Cover.svelte';
   import Icon from './Icon.svelte';
+  import Count from './obi/Count.svelte';
+  import { banded } from './theme.svelte';
 
   let {
     id,
@@ -9,6 +11,7 @@
     cover,
     inLibrary = false,
     unread = 0,
+    part,
     problem,
     onLibrary,
     href,
@@ -20,6 +23,8 @@
     cover: string | null;
     inLibrary?: boolean;
     unread?: number;
+    /** How much of it is read, from 0 to 1. Obi draws that under the name. */
+    part?: number;
     /** What keeps the title from being checked for new chapters; the card then carries a sign. */
     problem?: string;
     /** Given, the card gets a button that adds the title to the library or takes it out. */
@@ -32,13 +37,18 @@
   } = $props();
 </script>
 
-<div class="title-card">
+<div class="title-card" class:obi={banded()}>
   <div class="art">
-    <a class="face" href={href ?? `#/title/${id}`} onclick={(e) => pick && (e.preventDefault(), pick())}>
+    <a class="face" href={href ?? `#/title/${id}`} aria-label={banded() ? `${title}${unread > 0 ? `, unread chapters: ${unread}` : ''}` : undefined} onclick={(e) => pick && (e.preventDefault(), pick())}>
       <Cover src={cover} {title} />
-      <span class="name"><span>{title}</span></span>
+      {#if banded()}
+        <!-- Its name stands under it, and leads there too. -->
+        <Count n={unread} />
+      {:else}
+        <span class="name"><span>{title}</span></span>
+      {/if}
     </a>
-    {#if unread > 0}
+    {#if unread > 0 && !banded()}
       <span class="unread"><span class="sr">Unread chapters: </span>{unread}</span>
     {/if}
     {#if problem}
@@ -56,6 +66,10 @@
       </button>
     {/if}
   </div>
+  {#if banded()}
+    <a class="under" href={href ?? `#/title/${id}`} tabindex="-1" aria-hidden="true" onclick={(e) => pick && (e.preventDefault(), pick())}>{title}</a>
+    {#if part !== undefined}<span class="meter" aria-hidden="true"><span style:transform="scaleX({part})"></span></span>{/if}
+  {/if}
   {#if meta}
     <span class="meta">{@render meta()}</span>
   {/if}
@@ -95,7 +109,7 @@
     bottom: 8px;
     left: 8px;
     padding: 6px 8px;
-    border: 2px solid var(--ink);
+    border: var(--frame-thin);
     background: var(--surface);
     font-size: 13px;
     font-weight: 900;
@@ -121,7 +135,7 @@
     min-width: 38px;
     height: 38px;
     padding: 0 8px;
-    border: 3px solid var(--ink);
+    border: var(--frame);
     border-radius: 19px;
     background: var(--spot);
     color: var(--on-spot);
@@ -138,7 +152,7 @@
     justify-content: center;
     width: 28px;
     height: 28px;
-    border: 2px solid var(--ink);
+    border: var(--frame-thin);
     background: var(--surface);
     font-size: 17px;
     font-weight: 900;
@@ -153,7 +167,7 @@
     justify-content: center;
     width: 44px;
     height: 44px;
-    border: 2px solid var(--ink);
+    border: var(--frame-thin);
     background: var(--surface);
   }
 
@@ -169,6 +183,75 @@
     gap: 0 8px;
     font-size: 12.5px;
     font-weight: 700;
+  }
+
+  /* ---------- Obi ---------- */
+
+  /* Nothing hangs over the cover but the ends of its band, and it rises a little under the mouse. */
+  .obi {
+    gap: 9px;
+    margin: -8px -4px;
+    padding: 8px 4px;
+  }
+
+  .under {
+    display: -webkit-box;
+    overflow: hidden;
+    font-size: 14.5px;
+    font-weight: 900;
+    line-height: 1.2;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+  }
+
+  .obi .meter {
+    height: 6px;
+  }
+
+  .obi .meta {
+    flex-wrap: nowrap;
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 500;
+  }
+
+  .obi .meta :global(span:first-child) {
+    flex: none;
+  }
+
+  .obi .meta :global(span:not(:first-child)) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .obi .mark {
+    right: 0;
+    left: auto;
+    top: 0;
+    border: 0;
+    background: var(--surface);
+  }
+
+  .obi .mark.on {
+    background: var(--ink);
+    color: var(--paper);
+  }
+
+  @media (max-width: 640px) {
+    .obi {
+      gap: 7px;
+    }
+
+    .under {
+      font-size: 13px;
+    }
+
+    .obi .meter {
+      height: 5px;
+    }
   }
 
   /* A small cover, three across a phone: the name and the count take less of it. */

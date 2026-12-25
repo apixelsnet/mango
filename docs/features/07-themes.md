@@ -1,6 +1,9 @@
 # 07 — Themes
 
-Design direction "Tankōbon": manga-print look. Heavy ink lines, hard offset shadows, halftone dots, one spot color.
+Two designs over one set of tokens and classes, picked under Settings › Appearance › Design:
+
+- **Obi**, the default since 1.9: the paper band around a Japanese paperback. Described at the end of this page.
+- **Classic**, how Mango looked before: manga print. Heavy ink lines, hard offset shadows, halftone dots, one spot color. The rules below are Classic's where the two differ.
 
 ## Tokens
 
@@ -65,6 +68,44 @@ Checked in a browser: Paper, Midnight, Ink blue with another spot color, and a c
 - **Motion** is CSS alone, told in seconds, and only on `transform`, `translate` and `opacity`, so the browser draws it at the screen's own refresh rate and lays nothing out again. Progress bars are scaled, not widened. The reader's auto-scroll goes by elapsed time. "Reduce motion" (Settings › Appearance) and the system's setting turn it off.
 
 Checked in Chromium, a phone-sized Chromium and Firefox by `e2e/tips.spec.ts`, which opens every tip at the largest size and fails on motion that lays out. Auto-scroll was measured at 30, 60, 120, 144 and 240 frames a second: 80 px/s at each. Not checked: a real high-refresh monitor.
+
+## Obi (2026-12-26)
+
+**What it is made of.** Each part means one thing, so that a color or a shape can be read:
+
+| Part | Means |
+|---|---|
+| The band, in the accent color | Something here to read: where to go on, and how many chapters are unread. Nothing else wears the accent; the button to press is ink |
+| The number on a cover's band | Unread chapters. The number alone; the name stands under the cover |
+| The paper of a screen | Which part of Mango it is: Library plain, Updates pink, Browse green, Downloads blue, History lilac. Its tab in the menu is cut from the same paper |
+| Ink in a bar or on a band | What has been read. The band in Stats is printed in ink: the accent is kept for what is still to read |
+| Screentone in a bar | The part left to read |
+| The size of a book | How many chapters there are: a longer series is taller and thicker |
+| Slanted edges | The menu's tabs, and only those |
+
+Lines are thin, corners square, headings in normal case. There are no shadows, no box around every button, and no capitals.
+
+**Where it differs from Classic in more than its drawing:**
+
+- **Library.** The band goes on with the title read last; the other titles in progress stand beside it as spines, and pressing one puts it on the band. On a phone the band is swiped, and a strip with Resume stays over the tabs once it is scrolled away. Categories that do not fit the line are behind a little shelf with their number. The covers can be turned to show their spines (04).
+- **Updates.** The band says how many chapters are new and starts with the one waiting longest. Under it each day is a section of books. A title's words open its oldest new chapter, its cover the title.
+- **A title.** The band runs across the page from the cover, with the chapter to go on with. A title with two or more named volumes has them on a shelf: pale when read, banded with what waits inside. Pressing one shows its chapters alone.
+- **Stats.** Chapters read and the days in a row are on a band. The library is one bar in three parts: read to the end, in progress, not begun. The last twelve months are the volumes of one series on a shelf, and sources, genres and status are piles of lying books, one color each (`lib/obi/Year.svelte`, `Pile.svelte`).
+- **The reader** is the same. What comes after the last page of a chapter is on the band.
+
+**Every width.** Tools that belong together are one strip of cells (`.cut`); on more than one line each line is filled. Rows go on in another column where the window has room for 640 pixels each, except where their order counts (`.rows.queue`) and in Settings, which stop at 1,100 pixels. A list to pick from has an arrow of Mango's own, solid, so that it is not taken for the button beside it.
+
+**Colors.** `lib/colors.ts` works out every color from the same three the reader picks: text on the band, the section papers, the quiet text and the lines. A tint is as strong as the text on it allows: 7:1, or what the reader's own two colors give if that is less. So presets and custom colors, light and dark, need no tuning of their own. **Section colors** turns the papers off. Settings shows a preview of all of it.
+
+**A book's color** is read from its cover once it has loaded, on the device and when nothing else is going on (`lib/obi/back.svelte.ts`). A title without a cover gets one by its name.
+
+**Motion.** A book turns as it goes from the pile to the band, covers turn into spines, a shelf leans when it is thrown, a section's paper slides in, a title's band unrolls. The book under the mouse comes up out of its shelf and the ones beside it lean away (`.pulls` in `obi.css`). All of it is `transform` and `opacity`, told in seconds, and nothing waits for it: what is pressed has happened already. "Reduce motion" and the system's setting turn all of it off (`moves()` in `lib/obi/moving.ts`).
+
+**How it is built.** `lib/theme.svelte.ts` puts `data-design` on the page and sets the colors. `obi.css` redraws the shared classes of `app.css` for Obi only. Lines, capitals and small marks are tokens (`--frame`, `--frame-thin`, `--part`, `--row`, `--capitals`, `--loose`, `--mark`, `--round`), so components carry one style for both. Where a screen is built another way, it asks `banded()`, and the pieces are in `lib/obi/`. A theme saved before there were two designs opens in Obi; its colors stay.
+
+No screen makes a request it did not make before: `GET /api/library` gives the other titles in progress as `open` in the same answer.
+
+Checked: the whole browser suite in Obi (desktop, phone, Firefox), and the suite as it was before this change, unedited, with Classic picked. `e2e/obi.spec.ts` covers what is new, `e2e/colors.spec.ts` the contrast of every preset with every accent and of 400 random color sets. 21 screens at 1280 and 390 pixels in seven themes, the largest size included: every text on them at 4.5:1 or more, nothing running off the side. While 30 covers turned into spines no frame took longer than 8 ms. 23 screens at 14 widths from 320 to 2,465 pixels, opened at each and resized to it: nothing runs off the side and both ways end the same. Not checked: a real phone, and a browser without `overflow: clip`.
 
 ## Done when
 
