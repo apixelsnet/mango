@@ -2,7 +2,7 @@
 
 What changed for people who read with Mango, in plain words. Changes to how Mango is built and tested are left out; the release pages list every pull request. Versions follow `MAJOR.MINOR.PATCH`. Notes for versions before 1.5.2 are on the [releases page](https://github.com/apixelsnet/mango/releases).
 
-## Unreleased
+## 1.9.0 — 2026-12-26
 
 ### Added
 - **A new look, Obi**, named after the paper band around a Japanese paperback. The band in your accent color marks what there is to read: where to go on, what is new, how many chapters wait. Each part of Mango has a color of its own in the menu. All of it works with your theme, your accent and your custom colors, light or dark.
