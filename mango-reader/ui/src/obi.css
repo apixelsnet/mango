@@ -462,7 +462,8 @@
     & :is(.btn, a, .crumb) > svg[data-icon] {
       transition:
         translate 0.24s var(--spring),
-        rotate 0.32s var(--spring);
+        rotate 0.32s var(--spring),
+        scale 0.24s var(--spring);
     }
 
     & a:has(> .cover) > :is(.cover, .count) {
@@ -507,22 +508,33 @@
     }
   }
 
-  /* A sign on a button does what it stands for, by a hair. */
-  :root[data-design='obi']:not([data-still='on']) :is(.btn, a, .crumb):not(:disabled):hover > svg {
-    &[data-icon='arrow'] {
+  /* Every sign on a button moves, by a hair: it comes closer, and one that stands for a movement makes it. */
+  :root[data-design='obi']:not([data-still='on']) :is(.btn, a, .crumb):not(:disabled):hover > svg[data-icon] {
+    scale: 1.12;
+
+    &:is([data-icon='arrow'], [data-icon='forward'], [data-icon='last']) {
       translate: 4px;
     }
 
-    &[data-icon='back'] {
+    &:is([data-icon='back'], [data-icon='first']) {
       translate: -3px;
     }
 
-    &:is([data-icon='download'], [data-icon='down']) {
+    &:is([data-icon='download'], [data-icon='down'], [data-icon='fall']) {
       translate: 0 2px;
     }
 
-    &:is([data-icon='upload'], [data-icon='up'], [data-icon='bookmark']) {
+    &:is([data-icon='upload'], [data-icon='up'], [data-icon='bookmark'], [data-icon='user']) {
       translate: 0 -2px;
+    }
+
+    /* Opens a little wider. */
+    &:is([data-icon='eye'], [data-icon='book'], [data-icon='expand']) {
+      scale: 1.22;
+    }
+
+    &:is([data-icon='puzzle'], [data-icon='link'], [data-icon='pin'], [data-icon='info']) {
+      rotate: 14deg;
     }
 
     &:is([data-icon='refresh'], [data-icon='close'], [data-icon='plus']) {

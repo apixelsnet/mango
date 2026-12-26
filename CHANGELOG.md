@@ -23,6 +23,7 @@ What changed for people who read with Mango, in plain words. Changes to how Mang
 - **Lists use the room of a wide window**: extensions, sources and history go on in a second column.
 
 ### Fixed
+- **Remote backups**: a destination picked right after opening Settings › Sources is no longer reset when the saved one loads.
 - **Fields that a button brings up have the cursor in them**: the folder of a source, the library's search on a phone, the note of a saved page.
 
 ## 1.8.2 — 2026-12-24

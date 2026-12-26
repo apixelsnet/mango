@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 // The two designs, and what only Obi has: the band, the colors of the menu, the shelves.
 // docs/features/07-themes.md says what each part is for.
@@ -89,6 +89,24 @@ test.describe('which design', () => {
 
     await page.getByRole('group', { name: 'Design' }).getByRole('button', { name: 'Obi' }).click();
     await expect.poll(() => design(page)).toBe('obi');
+  });
+
+  test('every sign in the settings menu moves under the mouse, unless less motion is asked for', async ({ page, isMobile }) => {
+    test.skip(isMobile, 'a finger does not hover');
+    await page.goto('/#/settings/appearance');
+    const entries = page.getByRole('navigation', { name: 'Settings groups' }).getByRole('link');
+    await expect(entries).toHaveCount(8);
+    const moved = (sign: Locator) => sign.evaluate((svg) => { const { translate, rotate, scale } = getComputedStyle(svg); return [translate, rotate, scale].some((value) => value !== 'none'); });
+    for (const entry of await entries.all()) {
+      const sign = entry.locator('svg');
+      expect(await moved(sign)).toBe(false);
+      await entry.hover();
+      expect(await moved(sign), await entry.innerText()).toBe(true);
+      await page.mouse.move(700, 5);
+    }
+    await page.evaluate(() => (document.documentElement.dataset.still = 'on'));
+    await entries.first().hover();
+    expect(await moved(entries.first().locator('svg'))).toBe(false);
   });
 
   test('all sections share one background, and each has its own color in the menu, until section colors are off', async ({ page }) => {

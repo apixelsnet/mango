@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import Switch from '../lib/Switch.svelte';
   import AccountLimits from '../lib/AccountLimits.svelte';
   import { get, message, send, type Backup, type Category, type Orphan, type ReadFiles, type Tracker } from '../lib/api';
@@ -875,7 +876,16 @@
   }
 
   $effect(() => {
-    if (tab.id === 'sources') get<{ place: RemotePlace | null; last: RemoteSent | null }>('/backups/remote').then(shownRemote).catch(() => {});
+    if (tab.id !== 'sources') return;
+    const before: Record<string, unknown> = untrack(() => ({ ...remote }));
+    get<{ place: RemotePlace | null; last: RemoteSent | null }>('/backups/remote')
+      .then((kept) => {
+        // What was picked or typed while the answer was on its way stays.
+        const mine = Object.fromEntries(Object.entries(remote).filter(([key, value]) => value !== before[key]));
+        shownRemote(kept);
+        Object.assign(remote, mine);
+      })
+      .catch(() => {});
   });
 
   async function saveRemote(event: SubmitEvent) {
