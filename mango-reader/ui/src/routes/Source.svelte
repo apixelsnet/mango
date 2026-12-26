@@ -3,6 +3,7 @@
   import { name } from '../lib/named.svelte';
   import { get, message, send, type Card, type FilterChange, type Listing, type Source } from '../lib/api';
   import { onDestroy } from 'svelte';
+  import { banded } from '../lib/theme.svelte';
   import Icon from '../lib/Icon.svelte';
   import { keep, recall } from '../lib/keep';
   import Notice from '../lib/Notice.svelte';
@@ -165,7 +166,7 @@
         <button class="btn pill" aria-pressed="true" onclick={() => open('search')}>{query ? `“${query}”` : 'Filtered'}</button>
       {/if}
     </div>
-    <div class="tools">
+    <div class="tools" class:cut={banded()}>
       {#if id !== '0'}
         <button class="btn" aria-expanded={filtering} onclick={toggleFilters}>
           <Icon name="filter" size={18} />Filter{tab === 'search' && changes.length ? ' on' : ''}

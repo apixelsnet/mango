@@ -50,7 +50,7 @@ test('"Updated this week" shows only titles with a chapter out in the last seven
   await expect(page.getByText('Old one')).toHaveCount(0);
   await expect(page.getByText('Fresh one')).toBeVisible();
   await expect(page.getByText('Also fresh')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Filter on' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Filter.* on$/ })).toBeVisible();
 });
 
 test('a view saved under a name opens again with its filters, and can be forgotten', async ({ page }) => {

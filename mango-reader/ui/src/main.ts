@@ -1,4 +1,5 @@
 import './app.css';
+import './obi.css';
 import { mount } from 'svelte';
 import App from './App.svelte';
 import { initDisplay } from './lib/display.svelte';

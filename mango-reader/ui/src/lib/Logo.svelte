@@ -20,7 +20,7 @@
     flex: none;
     width: 30px;
     height: 30px;
-    border: 3px solid var(--ink);
+    border: var(--frame);
     border-radius: 50%;
     background: var(--spot);
   }
@@ -32,10 +32,10 @@
 
   .kana {
     padding: 3px 6px;
-    border: 2px solid var(--ink);
+    border: var(--frame-thin);
     font-size: 11px;
     font-weight: 900;
-    letter-spacing: 0.18em;
+    letter-spacing: calc(0.18em * var(--loose));
   }
 
   @media (max-width: 640px) {

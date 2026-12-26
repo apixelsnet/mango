@@ -3,10 +3,17 @@
   import { name } from '../lib/named.svelte';
   import { api, get, message, pending, send, type Category, type Chapter, type Gap, type Namesake, type PageMark, type Queued, type Title } from '../lib/api';
   import Cover from '../lib/Cover.svelte';
+  import { display } from '../lib/display.svelte';
   import DownloadTag from '../lib/DownloadTag.svelte';
   import Icon from '../lib/Icon.svelte';
   import { keep, recall } from '../lib/keep';
   import Notice from '../lib/Notice.svelte';
+  import Count from '../lib/obi/Count.svelte';
+  import Focus from '../lib/obi/Focus.svelte';
+  import { slipOff } from '../lib/obi/moving';
+  import Save from '../lib/obi/Save.svelte';
+  import Volumes from '../lib/obi/Volumes.svelte';
+  import { banded } from '../lib/theme.svelte';
   import { dayOf } from '../lib/problems';
   import { canKeep, forget as forgetHere, keep as keepHere, keptChapters, roomTaken } from '../lib/offline';
   import { lacks } from '../lib/plan.svelte';
@@ -15,6 +22,7 @@
   import { pref, setPref } from '../lib/prefs.svelte';
   import { left, moving, queueOf, waiting, WHY, type Waits } from '../lib/queue';
   import { back, go } from '../lib/router.svelte';
+  import { lands } from '../lib/obi/carry';
   import Similar from '../lib/Similar.svelte';
   import Sure from '../lib/Sure.svelte';
   import Tracking from '../lib/Tracking.svelte';
@@ -73,6 +81,8 @@
   // What the list is narrowed to lasts as long as the page: the next title opened shows whole.
   let show = $state<Show>('all');
   let group = $state('');
+  // The volume taken off the shelf, in Obi: null is what is in none, undefined every one of them.
+  let volume = $state<number | null | undefined>(undefined);
   // The uploads a title that shows one per chapter does not prefer, shown anyway.
   let others = $state(false);
   // Library titles of the same name, found when this one was about to be added.
@@ -111,9 +121,12 @@
   // A group a refresh took away narrows nothing.
   const from = $derived(groups.includes(group) ? group : '');
   const filtering = $derived(show !== 'all' || from !== '');
+  // One volume makes no shelf, and many sources name none.
+  const shelved = $derived(banded() && new Set(chapters.map((c) => c.volume).filter((v) => v !== null)).size > 1);
+  const only = $derived(shelved && chapters.some((c) => c.volume === volume) ? volume : undefined);
   const listed = $derived.by(() => {
     const shown: Record<Show, (c: Chapter) => boolean> = { all: () => true, unread: (c) => !c.read, downloaded: (c) => c.downloaded, bookmarked: (c) => c.bookmark };
-    const list = chapters.filter((c) => shown[show](c) && (!from || c.scanlator === from));
+    const list = chapters.filter((c) => shown[show](c) && (!from || c.scanlator === from) && (only === undefined || c.volume === only));
     // Sources list the newest first, and so does every order here until it is turned round.
     if (view.sort !== 'source') {
       const key = view.sort === 'number' ? (c: Chapter) => c.number : (c: Chapter) => c.dateUpload || c.fetchedAt * 1000;
@@ -127,7 +140,7 @@
     const open = (title?.gaps ?? []).filter((gap) => !gap.hidden);
     const over: Record<number, Gap[]> = {};
     const end: Gap[] = [];
-    if (filtering || view.sort === 'date') return { over, end, loose: open };
+    if (filtering || only !== undefined || view.sort === 'date') return { over, end, loose: open };
     const left = new Set(open);
     const take = (low: number, high: number) => {
       const found = [...left].filter((gap) => gap.from > low && gap.to < high);
@@ -697,12 +710,31 @@
       .join(' · ');
   }
 
+  /** What sort of title it is, in one line. */
+  const told = $derived(
+    !title
+      ? ''
+      : [STATUS[title.status] ?? 'Unknown', title.sourceLang && langName(title.sourceLang), title.releaseDays && title.status !== 2 && title.status !== 4 && pace(title.releaseDays).toLowerCase()].filter(Boolean).join(' · '),
+  );
+
   const volumeName = (volume: number | null) => (volume === null ? 'No volume' : `Volume ${+volume.toFixed(2)}`);
 
   function isNew(chapter: Chapter): boolean {
     return !chapter.read && chapter.lastPageRead === 0 && !!title?.addedAt && chapter.fetchedAt > title.addedAt && Date.now() / 1000 - chapter.fetchedAt < WEEK;
   }
 </script>
+
+<!-- The chapter to go on with, on the band. -->
+{#snippet nextUp(chapter: Chapter)}
+  {@const read = chapter.lastPageRead > 0 && chapter.pageCount ? chapter.lastPageRead + 1 : 0}
+  <strong>{chapter.name}</strong>
+  {#if read}
+    <div class="way">
+      <span class="meter"><span style:transform="scaleX({read / (chapter.pageCount ?? read)})"></span></span>
+      <span>page {read} of {chapter.pageCount}</span>
+    </div>
+  {/if}
+{/snippet}
 
 {#snippet missing(gap: Gap)}
   <li class="gap">
@@ -712,13 +744,320 @@
   </li>
 {/snippet}
 
+{#snippet myWord(title: Title)}
+  <div class="own-word">
+    <label>
+      <span>My rating</span>
+      <select class="btn" value={title.rating ?? 0} onchange={(e) => keepNote(title?.note ?? '', Number(e.currentTarget.value) || null)}>
+        <option value={0}>None</option>
+        {#each [10, 9, 8, 7, 6, 5, 4, 3, 2, 1] as n (n)}<option value={n}>{n} / 10</option>{/each}
+      </select>
+    </label>
+    {#if !noting}
+      <button class="btn" onclick={() => ((noteText = title?.note ?? ''), (noting = true))}>{title.note ? 'Edit my note' : 'Write a note'}</button>
+    {/if}
+  </div>
+  {#if noting}
+    <form class="panel editor" onsubmit={(e) => (e.preventDefault(), keepNote(noteText, title?.rating ?? null))}>
+      <label class="field">
+        <span>My note, seen only in this account</span>
+        <!-- svelte-ignore a11y_autofocus -->
+        <textarea rows="5" bind:value={noteText} maxlength="10000" autofocus></textarea>
+      </label>
+      <div class="tools">
+        <button class="btn ink">Save</button>
+        <button class="btn" type="button" onclick={() => (noting = false)}>Cancel</button>
+      </div>
+    </form>
+  {:else if title.note}
+    <p class="my-note">{title.note}</p>
+  {/if}
+{/snippet}
+
+{#snippet panels(title: Title)}
+  {#if panel === 'edit'}
+    <form class="panel editor" onsubmit={saveEdit}>
+      <h2 class="display caps">Edit details</h2>
+      <p class="muted">What you change stays as you wrote it; refreshing from the source leaves it alone.</p>
+      <label class="field"><span>Name</span><input bind:value={form.title} required maxlength="300" /></label>
+      <label class="field"><span>Author</span><input bind:value={form.author} maxlength="300" /></label>
+      <label class="field"><span>Artist</span><input bind:value={form.artist} maxlength="300" /></label>
+      <label class="field"><span>Genres, with commas between</span><input bind:value={form.genres} /></label>
+      <label class="field">
+        <span>Status</span>
+        <select bind:value={form.status}>
+          {#each STATUS as label, value (value)}<option {value}>{label}</option>{/each}
+        </select>
+      </label>
+      <label class="field"><span>Description</span><textarea rows="6" bind:value={form.description} maxlength="20000"></textarea></label>
+      <label class="btn picker">
+        <Icon name="upload" size={18} />A cover of your own
+        <input type="file" accept="image/*" onchange={(e) => setCover(e.currentTarget.files?.[0])} />
+      </label>
+      <div class="tools">
+        <button class="btn ink">Save</button>
+        <button class="btn" type="button" onclick={() => (panel = null)}>Cancel</button>
+        {#if title.locked.length}
+          <button class="btn" type="button" onclick={unlock} title="Edited: {title.locked.join(', ')}">Follow the source again</button>
+        {/if}
+      </div>
+    </form>
+  {:else if panel === 'groups'}
+    <div class="panel editor">
+      <h2 class="display caps">Scanlation groups</h2>
+      <p class="muted">The groups whose uploads you want first. With one upload per chapter, the others are hidden from the list.</p>
+      <p class="muted">The next chapter comes from the group you are reading. When it has not uploaded one, the group that goes on longest fills in, and reading goes back once yours has the next. Stay with one group to pass over those chapters instead.</p>
+      {#if merged}
+        <p class="muted">Sources come before groups: {title.members.map((m) => m.sourceName ?? m.title).join(', ')}.</p>
+      {/if}
+      <ul class="rows">
+        {#each order as name, at (name)}
+          <li>
+            <span class="main"><strong>{at + 1}. {name}</strong></span>
+            <span class="tools">
+              <button class="btn icon" aria-label="Move {name} up" disabled={at === 0} onclick={() => moveGroup(at, -1)}><Icon name="up" /></button>
+              <button class="btn icon" aria-label="Move {name} down" disabled={at === order.length - 1} onclick={() => moveGroup(at, 1)}><Icon name="down" /></button>
+            </span>
+          </li>
+        {/each}
+      </ul>
+      <button class="btn" aria-pressed={dedupe} onclick={() => (dedupe = !dedupe)}>
+        {#if dedupe}<Icon name="check" size={18} stroke={3} />{/if}One upload per chapter
+      </button>
+      <button class="btn" aria-pressed={groupOnly} onclick={() => (groupOnly = !groupOnly)}>
+        {#if groupOnly}<Icon name="check" size={18} stroke={3} />{/if}Stay with one group
+      </button>
+      <div class="tools">
+        <button class="btn ink" onclick={saveGroups}>Save</button>
+        <button class="btn" onclick={() => (panel = null)}>Cancel</button>
+      </div>
+    </div>
+  {/if}
+{/snippet}
+
+{#snippet sources(title: Title)}
+  {#if merged}
+    <section class="panel editor" aria-label="Sources">
+      <strong>Read from {title.members.length} sources</strong>
+      <ul class="rows">
+        {#each title.members as member, at (member.id)}
+          <li>
+            <span class="main">
+              <strong>{member.sourceName ?? 'Its extension is not installed'}</strong>
+              <span>{member.title}{member.sourceLang ? ` · ${langName(member.sourceLang)}` : ''}{at === 0 ? ' · this title' : ''}</span>
+            </span>
+            {#if at > 0}<button class="btn" onclick={() => unmerge(member.id)}>Take out</button>{/if}
+          </li>
+        {/each}
+      </ul>
+    </section>
+  {/if}
+{/snippet}
+
+{#snippet summary(title: Title)}
+  {#if title.description}
+    {@const long = title.description.length > 280}
+    <!-- The description is escaped before it is read as Markdown: only the tags markdown() makes get here. -->
+    <div class="text" class:clamp={long && !summaryOpen}>{@html markdown(title.description)}</div>
+    {#if long}
+      <button class="btn more" aria-expanded={summaryOpen} onclick={() => (wholeText = !summaryOpen)}>{summaryOpen ? 'Less' : 'More'}</button>
+    {/if}
+  {/if}
+{/snippet}
+
+{#snippet genres(title: Title)}
+  {#if title.genres.length}
+    <div class="tools genres">
+      {#each title.genres as genre (genre)}<a class="tag" href="#/?q={encodeURIComponent(genre)}" title="Find {genre} in your library">{genre}</a>{/each}
+    </div>
+  {/if}
+{/snippet}
+
+{#snippet keptPages()}
+  {#if marks.length}
+    <section class="panel editor" aria-label="Saved pages">
+      <strong>Saved pages</strong>
+      <ul class="rows">
+        {#each marks as kept (`${kept.chapterId}:${kept.page}`)}
+          <li>
+            <a class="main" href="#/read/{kept.chapterId}?page={kept.page}">
+              <strong>{kept.chapterName}, page {kept.page + 1}</strong>
+              {#if kept.note}<span>{kept.note}</span>{/if}
+            </a>
+            <button class="btn icon" aria-label="Remove saved page {kept.page + 1} of {kept.chapterName}" onclick={() => unmarkPage(kept)}><Icon name="trash" /></button>
+          </li>
+        {/each}
+      </ul>
+    </section>
+  {/if}
+{/snippet}
+
+{#snippet sorting()}
+  {#if filters}
+    <div class="tools" role="group" aria-label="Sort and filter">
+      <label class="sorter">
+        <span class="sr">Sort by</span>
+        <select class="btn" value={view.sort} onchange={(e) => setView({ sort: e.currentTarget.value as Sort })}>
+          {#each SORTS as [value, label] (value)}<option {value}>{label}</option>{/each}
+        </select>
+      </label>
+      <button class="btn icon" aria-label={view.down ? 'Sorted downwards. Sort upwards' : 'Sorted upwards. Sort downwards'} title={view.down ? 'Sort upwards' : 'Sort downwards'} onclick={() => setView({ down: !view.down })}>
+        <Icon name={view.down ? 'down' : 'up'} />
+      </button>
+      <label class="sorter">
+        <span class="sr">Show</span>
+        <select class="btn" bind:value={show}>
+          {#each SHOWS as [value, label] (value)}<option {value}>{label}</option>{/each}
+        </select>
+      </label>
+      {#if groups.length > 1}
+        <label class="sorter">
+          <span class="sr">Translated by</span>
+          <select class="btn" value={from} onchange={(e) => (group = e.currentTarget.value)}>
+            <option value="">Every group</option>
+            {#each groups as name (name)}<option value={name}>{name}</option>{/each}
+          </select>
+        </label>
+      {/if}
+      <button class="btn" aria-pressed={view.volumes} onclick={() => setView({ volumes: !view.volumes })}>
+        {#if view.volumes}<Icon name="check" size={18} stroke={3} />{/if}By volume
+      </button>
+      {#if duplicates}
+        <button class="btn" aria-pressed={others} onclick={() => (others = !others)}>
+          {#if others}<Icon name="check" size={18} stroke={3} />{/if}Other uploads ({duplicates})
+        </button>
+      {/if}
+    </div>
+  {/if}
+{/snippet}
+
+{#snippet list()}
+  <Notice loading={refreshing} error={refreshError} retry={refresh} />
+  {#if inQueue.length || note}<p role="status"><strong>{inQueue.length ? queueLine : note}</strong> <a class="link" href="#/downloads">See downloads</a></p>{/if}
+  {#if keeping}<p role="status"><strong>{keeping}</strong></p>{/if}
+  {#if gaps.loose.length && !picking}
+    <ul class="rows">
+      {#each gaps.loose as gap (gap.from)}{@render missing(gap)}{/each}
+    </ul>
+  {/if}
+  <ul class="rows">
+    {#each listed as chapter, at (chapter.id)}
+      {@const fetch = queued[chapter.id]}
+      {#if !picking}
+        {#each gaps.over[chapter.id] ?? [] as gap (gap.from)}{@render missing(gap)}{/each}
+      {/if}
+      {#if view.volumes && (at === 0 || listed[at - 1].volume !== chapter.volume)}
+        <li class="volume" aria-hidden="true"><strong>{volumeName(chapter.volume)}</strong></li>
+      {/if}
+      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+      <li
+        class:done={chapter.read}
+        onclickcapture={(e) => pick(e, chapter)}
+        onpointerdown={(e) => pressStart(e, chapter)}
+        onpointermove={pressMove}
+        onpointerup={pressEnd}
+        onpointercancel={pressEnd}
+        onpointerleave={pressEnd}
+        oncontextmenu={(e) => (held || press) && e.preventDefault()}
+      >
+        <a class="main" href="#/read/{chapter.id}">
+          <strong>
+            {#if chapter.bookmark}<span class="kept"><Icon name="bookmark" size={14} fill /><span class="sr">Bookmarked.</span></span>{/if}
+            {chapter.name}
+          </strong>
+          <span>{about(chapter)}</span>
+        </a>
+        {#if isNew(chapter)}
+          <span class="tag spot">New</span>
+        {:else if !chapter.read && chapter.lastPageRead > 0 && chapter.pageCount}
+          <span class="meter" aria-hidden="true"><span style:transform="scaleX({(chapter.lastPageRead + 1) / chapter.pageCount})"></span></span>
+        {/if}
+        <!-- In Obi the button itself says that a chapter is saved, by its check. -->
+        {#if !banded() || !chapter.downloaded || picking}<DownloadTag saved={chapter.downloaded} entry={fetch} {waits} />{/if}
+        {#if picking}
+          {#if picked[chapter.id]}<span class="tag ink">Selected</span>{/if}
+        {:else}
+          {#if banded()}
+            {#if chapter.downloaded || !isLocal(chapter)}
+              <Save
+                state={chapter.downloaded ? 'yes' : fetch?.state === 'failed' ? 'failed' : fetch ? 'wait' : 'no'}
+                part={fetch?.total ? Math.min(1, fetch.done / fetch.total) : 0}
+                label={chapter.downloaded
+                  ? `Delete the saved file of ${chapter.name}`
+                  : fetch?.state === 'failed'
+                    ? `Try downloading ${chapter.name} again`
+                    : fetch
+                      ? `Cancel the download of ${chapter.name}`
+                      : `Download ${chapter.name}`}
+                title={chapter.downloaded ? 'Saved. Press to delete the file' : fetch?.state === 'failed' ? 'Try again' : fetch ? 'Cancel the download' : 'Download'}
+                onclick={() => (chapter.downloaded ? deleteFiles([chapter]) : fetch?.state === 'failed' ? retryDownload(chapter) : fetch ? cancelDownload(chapter) : download([chapter]))}
+              />
+            {/if}
+          {:else if chapter.downloaded}
+            <button class="btn icon" aria-label="Delete the saved file of {chapter.name}" title="Delete the saved file" onclick={() => deleteFiles([chapter])}><Icon name="trash" /></button>
+          {:else if fetch?.state === 'failed'}
+            <button class="btn icon" aria-label="Try downloading {chapter.name} again" title="Try again" onclick={() => retryDownload(chapter)}><Icon name="refresh" /></button>
+          {:else if fetch}
+            <button class="btn icon" aria-label="Cancel the download of {chapter.name}" title="Cancel the download" onclick={() => cancelDownload(chapter)}><Icon name="close" /></button>
+          {:else if !isLocal(chapter)}
+            <button class="btn icon" aria-label="Download {chapter.name}" title="Download" onclick={() => download([chapter])}><Icon name="download" /></button>
+          {/if}
+          <!-- What is seldom wanted waits behind one button, so a row keeps to two. -->
+          <div class="menu own">
+            <button class="btn icon" aria-label="More for {chapter.name}" title="More" aria-expanded={opened === chapter.id} onclick={() => (opened = opened === chapter.id ? null : chapter.id)}>
+              <Icon name="more" fill />
+            </button>
+            {#if opened === chapter.id}
+              <div class="panel sheet">
+                <button class="btn" onclick={() => mark([chapter], !chapter.read)}>
+                  <Icon name="check" size={18} stroke={3} />{chapter.read ? 'Mark unread' : 'Mark read'}
+                </button>
+                <!-- Only what is unread is sent: marking a chapter again would move its read date. -->
+                {#if unreadBefore(chapter).length}
+                  <button class="btn" onclick={() => markUpTo(chapter)}>
+                    <Icon name="check" size={18} stroke={3} />Mark read up to here
+                  </button>
+                {/if}
+                <button class="btn" onclick={() => setBookmark([chapter], !chapter.bookmark)}>
+                  <Icon name="bookmark" size={18} fill={chapter.bookmark} />{chapter.bookmark ? 'Take the bookmark off' : 'Bookmark'}
+                </button>
+                {#if canKeep}
+                  {#if here.has(chapter.id)}
+                    <button class="btn" onclick={() => ((opened = null), forgetOnDevice([chapter]))}>Off this device</button>
+                  {:else}
+                    <button class="btn" onclick={() => ((opened = null), keepOnDevice([chapter]))}>Keep on this device</button>
+                  {/if}
+                {/if}
+                <a class="btn" href="api/chapters/{chapter.id}/file" download onclick={() => (opened = null)}><Icon name="download" size={18} />Save as a CBZ file</a>
+                {#if !chapter.downloaded && !isLocal(chapter)}
+                  <button class="btn" onclick={() => ((opened = null), fetchAgain(chapter))}><Icon name="refresh" size={18} />Fetch pages again</button>
+                {/if}
+                <button class="btn" onclick={() => startPicking(chapter)}>Select</button>
+              </div>
+            {/if}
+          </div>
+        {/if}
+      </li>
+    {/each}
+    {#if !picking}
+      {#each gaps.end as gap (gap.from)}{@render missing(gap)}{/each}
+    {/if}
+  </ul>
+  {#if putAway.length}
+    <p class="quiet">Not counted as missing: {runs(putAway.flatMap(({ from, to }) => Array.from({ length: to - from + 1 }, (_, k) => from + k)))}. <button class="link" onclick={missingAgain}>Count again</button></p>
+  {/if}
+  {#if !refreshing && listed.length === 0}
+    <Notice>{nothing}</Notice>
+  {/if}
+{/snippet}
+
 <!-- A chapter's menu closes when anything else is pressed. -->
 <svelte:window
   onclick={(e) => opened !== null && !(e.target as Element).closest?.('.own') && (opened = null)}
   onkeydown={(e) => e.key === 'Escape' && picking && stopPicking()}
 />
 
-<div class="page" style:--dock={dock ? `${dock}px` : null}>
+<div class="page" class:obi={banded()} class:narrow={display.narrow} style:--dock={dock ? `${dock}px` : null}>
   <Notice {loading} {error} retry={load} />
 
   {#if title}
@@ -727,6 +1066,9 @@
         <Icon name="back" stroke={3} />
       </a>
       <div class="tools">
+        {#if banded() && title.webUrl}
+          <a class="btn icon lift" href={title.webUrl} target="_blank" rel="noreferrer noopener" aria-label="Open on the source’s site" title="Open on the source’s site"><Icon name="globe" /></a>
+        {/if}
         <button
           class="btn lift spot-on"
           aria-pressed={title.inLibrary}
@@ -811,341 +1153,186 @@
       </div>
     {/if}
 
-    <div class="columns">
-      <div class="about">
-        <div class="hero">
-          <div class="art"><Cover src={title.cover} title={title.title} tilt full /></div>
-          <div class="facts">
-            <div class="tools">
-              <span class="tag ink">{STATUS[title.status] ?? 'Unknown'}</span>
-              {#if title.sourceLang}<span class="tag">{langName(title.sourceLang)}</span>{/if}
-              {#if title.releaseDays && title.status !== 2 && title.status !== 4}
-                <span class="tag" title="How often it gets a chapter, going by the source’s dates">{pace(title.releaseDays)}</span>
-              {/if}
-            </div>
-            <div class="named">
-              <h1 class="display">
-                <a href="#/search?q={encodeURIComponent(title.title)}" title="Search all sources for this title">{title.title}</a>
-              </h1>
-              <button class="btn icon" aria-label="Copy the title" title="Copy the title" onclick={copyTitle}><Icon name="copy" size={16} /></button>
-            </div>
-            <strong>{title.sourceName ?? 'Its extension is not installed'}</strong>
+    {#if banded()}
+      <div class="opening" class:belted={resume && !display.narrow} class:long={summaryOpen}>
+        <div class="art" use:lands={id}>
+          <Cover src={title.cover} title={title.title} full />
+          {#if display.narrow}<Count n={unread} word="unread" />{/if}
+        </div>
+        <div class="facts">
+          <div class="named">
+            <h1 class="display" class:lengthy={title.title.length > 36} class:endless={title.title.length > 72}>
+              <a href="#/search?q={encodeURIComponent(title.title)}" title="Search all sources for this title">{title.title}</a>
+            </h1>
+            <button class="btn icon" aria-label="Copy the title" title="Copy the title" onclick={copyTitle}><Icon name="copy" size={16} /></button>
+          </div>
+          <p class="line-of">
             {#if makers.length}
-              <span class="makers">
-                {#each makers as maker, at (maker)}{#if at > 0}{' · '}{/if}<a href="#/?q={encodeURIComponent(maker)}" title="Find {maker} in your library"
-                    >{maker}</a
-                  >{/each}
-              </span>
+              <span class="makers">{#each makers as maker, at (maker)}{#if at > 0}{', '}{/if}<a href="#/?q={encodeURIComponent(maker)}" title="Find {maker} in your library">{maker}</a>{/each}</span>
             {/if}
-          </div>
-        </div>
-
-        <div class="stats">
-          <div><span class="display">{chapters.length}</span><span>Chapters</span></div>
-          <div class:hot={unread > 0}><span class="display">{unread}</span><span>Unread</span></div>
-          <div><span class="display">{saved}</span><span>Saved</span></div>
-        </div>
-
-        <div class="own-word">
-          <label>
-            <span>My rating</span>
-            <select class="btn" value={title.rating ?? 0} onchange={(e) => keepNote(title?.note ?? '', Number(e.currentTarget.value) || null)}>
-              <option value={0}>None</option>
-              {#each [10, 9, 8, 7, 6, 5, 4, 3, 2, 1] as n (n)}<option value={n}>{n} / 10</option>{/each}
-            </select>
-          </label>
-          {#if !noting}
-            <button class="btn" onclick={() => ((noteText = title?.note ?? ''), (noting = true))}>{title.note ? 'Edit my note' : 'Write a note'}</button>
+            <span class="muted">{told}</span>
+          </p>
+          {#if display.narrow}
+            <p class="muted">{chapters.length} {chapters.length === 1 ? 'chapter' : 'chapters'}{saved ? `, ${saved === chapters.length ? 'all' : saved} saved` : ''}</p>
+          {:else}
+            {@render summary(title)}
+            {@render genres(title)}
+            {#if !resume && chapters.length}
+              <a class="btn big again" href="#/read/{chapters[chapters.length - 1].id}">Read again<Icon name="arrow" size={18} stroke={3} /></a>
+            {/if}
           {/if}
         </div>
-        {#if noting}
-          <form class="panel editor" onsubmit={(e) => (e.preventDefault(), keepNote(noteText, title?.rating ?? null))}>
-            <label class="field">
-              <span>My note, seen only in this account</span>
-              <!-- svelte-ignore a11y_autofocus -->
-              <textarea rows="5" bind:value={noteText} maxlength="10000" autofocus></textarea>
-            </label>
-            <div class="tools">
-              <button class="btn ink">Save</button>
-              <button class="btn" type="button" onclick={() => (noting = false)}>Cancel</button>
-            </div>
-          </form>
-        {:else if title.note}
-          <p class="my-note">{title.note}</p>
-        {/if}
-
-        {#if panel === 'edit'}
-          <form class="panel editor" onsubmit={saveEdit}>
-            <h2 class="display caps">Edit details</h2>
-            <p class="muted">What you change stays as you wrote it; refreshing from the source leaves it alone.</p>
-            <label class="field"><span>Name</span><input bind:value={form.title} required maxlength="300" /></label>
-            <label class="field"><span>Author</span><input bind:value={form.author} maxlength="300" /></label>
-            <label class="field"><span>Artist</span><input bind:value={form.artist} maxlength="300" /></label>
-            <label class="field"><span>Genres, with commas between</span><input bind:value={form.genres} /></label>
-            <label class="field">
-              <span>Status</span>
-              <select bind:value={form.status}>
-                {#each STATUS as label, value (value)}<option {value}>{label}</option>{/each}
-              </select>
-            </label>
-            <label class="field"><span>Description</span><textarea rows="6" bind:value={form.description} maxlength="20000"></textarea></label>
-            <label class="btn picker">
-              <Icon name="upload" size={18} />A cover of your own
-              <input type="file" accept="image/*" onchange={(e) => setCover(e.currentTarget.files?.[0])} />
-            </label>
-            <div class="tools">
-              <button class="btn ink">Save</button>
-              <button class="btn" type="button" onclick={() => (panel = null)}>Cancel</button>
-              {#if title.locked.length}
-                <button class="btn" type="button" onclick={unlock} title="Edited: {title.locked.join(', ')}">Follow the source again</button>
-              {/if}
-            </div>
-          </form>
-        {:else if panel === 'groups'}
-          <div class="panel editor">
-            <h2 class="display caps">Scanlation groups</h2>
-            <p class="muted">The groups whose uploads you want first. With one upload per chapter, the others are hidden from the list.</p>
-            <p class="muted">The next chapter comes from the group you are reading. When it has not uploaded one, the group that goes on longest fills in, and reading goes back once yours has the next. Stay with one group to pass over those chapters instead.</p>
-            {#if merged}
-              <p class="muted">Sources come before groups: {title.members.map((m) => m.sourceName ?? m.title).join(', ')}.</p>
-            {/if}
-            <ul class="rows">
-              {#each order as name, at (name)}
-                <li>
-                  <span class="main"><strong>{at + 1}. {name}</strong></span>
-                  <span class="tools">
-                    <button class="btn icon" aria-label="Move {name} up" disabled={at === 0} onclick={() => moveGroup(at, -1)}><Icon name="up" /></button>
-                    <button class="btn icon" aria-label="Move {name} down" disabled={at === order.length - 1} onclick={() => moveGroup(at, 1)}><Icon name="down" /></button>
-                  </span>
-                </li>
-              {/each}
-            </ul>
-            <button class="btn" aria-pressed={dedupe} onclick={() => (dedupe = !dedupe)}>
-              {#if dedupe}<Icon name="check" size={18} stroke={3} />{/if}One upload per chapter
-            </button>
-            <button class="btn" aria-pressed={groupOnly} onclick={() => (groupOnly = !groupOnly)}>
-              {#if groupOnly}<Icon name="check" size={18} stroke={3} />{/if}Stay with one group
-            </button>
-            <div class="tools">
-              <button class="btn ink" onclick={saveGroups}>Save</button>
-              <button class="btn" onclick={() => (panel = null)}>Cancel</button>
-            </div>
+        {#if resume && !display.narrow}
+          <!-- The cover's band, unrolled across the page. -->
+          <div class="belt on-band" out:slipOff>
+            <div class="roll" aria-hidden="true"><Focus /></div>
+            <div class="count"><strong class="display">{unread}</strong> unread</div>
+            <div class="next">{@render nextUp(resume)}</div>
+            <a class="btn big" href="#/read/{resume.id}">{started ? 'Resume' : 'Start'} {chapterShort(resume)}<Icon name="arrow" size={18} stroke={3} /></a>
           </div>
-        {/if}
-
-        {#if merged}
-          <section class="panel editor" aria-label="Sources">
-            <strong>Read from {title.members.length} sources</strong>
-            <ul class="rows">
-              {#each title.members as member, at (member.id)}
-                <li>
-                  <span class="main">
-                    <strong>{member.sourceName ?? 'Its extension is not installed'}</strong>
-                    <span>{member.title}{member.sourceLang ? ` · ${langName(member.sourceLang)}` : ''}{at === 0 ? ' · this title' : ''}</span>
-                  </span>
-                  {#if at > 0}<button class="btn" onclick={() => unmerge(member.id)}>Take out</button>{/if}
-                </li>
-              {/each}
-            </ul>
-          </section>
-        {/if}
-
-        {#if title.description}
-          {@const long = title.description.length > 280}
-          <!-- The description is escaped before it is read as Markdown: only the tags markdown() makes get here. -->
-          <div class="text" class:clamp={long && !summaryOpen}>{@html markdown(title.description)}</div>
-          {#if long}
-            <button class="btn more" aria-expanded={summaryOpen} onclick={() => (wholeText = !summaryOpen)}>{summaryOpen ? 'Less' : 'More'}</button>
-          {/if}
-        {/if}
-        {#if title.genres.length}
-          <div class="tools genres">
-            {#each title.genres as genre (genre)}<a class="tag" href="#/?q={encodeURIComponent(genre)}" title="Find {genre} in your library">{genre}</a>{/each}
-          </div>
-        {/if}
-        <Tracking {id} title={title.title} />
-        <Similar {title} />
-
-        {#if marks.length}
-          <section class="panel editor" aria-label="Saved pages">
-            <strong>Saved pages</strong>
-            <ul class="rows">
-              {#each marks as kept (`${kept.chapterId}:${kept.page}`)}
-                <li>
-                  <a class="main" href="#/read/{kept.chapterId}?page={kept.page}">
-                    <strong>{kept.chapterName}, page {kept.page + 1}</strong>
-                    {#if kept.note}<span>{kept.note}</span>{/if}
-                  </a>
-                  <button class="btn icon" aria-label="Remove saved page {kept.page + 1} of {kept.chapterName}" onclick={() => unmarkPage(kept)}><Icon name="trash" /></button>
-                </li>
-              {/each}
-            </ul>
-          </section>
         {/if}
       </div>
 
-      <div class="chapters">
-        <div class="section-head part">
-          <h2 class="display caps">Chapters</h2>
-          <div class="tools">
-            <button class="btn" aria-expanded={filters} onclick={() => (filters = !filters)}>
-              <Icon name="filter" size={18} />Sort &amp; filter{filtering ? ' on' : ''}
-            </button>
-            <button class="btn" aria-pressed={picking} onclick={() => (picking ? stopPicking() : startPicking())}>Select</button>
-            <button
-              class="btn icon"
-              aria-label="Download the unread chapters"
-              title="Download the unread chapters"
-              disabled={!chapters.some((c) => !c.read && canDownload(c))}
-              onclick={() => download(chapters.filter((c) => !c.read && canDownload(c)))}
-            >
-              <Icon name="download" />
-            </button>
-            <button class="btn icon" aria-label="Refresh from the source" title="Refresh the chapter list from the source" disabled={refreshing} onclick={refresh}><Icon name="refresh" /></button>
+      {#if display.narrow}
+        {@render summary(title)}
+        {@render genres(title)}
+      {/if}
+
+      <div class="below">
+        <div class="aside">
+          {#if !display.narrow}
+            <div class="figures">
+              <div><span class="display">{chapters.length}</span>{chapters.length === 1 ? 'chapter' : 'chapters'}</div>
+              <div><span class="display">{chapters.length - unread}</span>read</div>
+              <div><span class="display">{saved}</span>saved</div>
+            </div>
+          {/if}
+          <div class="pairs">
+            {@render myWord(title)}
+            <p class="pair"><span>Source</span><strong>{title.sourceName ?? 'Its extension is not installed'}</strong></p>
           </div>
+          {@render sources(title)}
+          <Tracking {id} title={title.title} />
+          <Similar {title} />
+          {@render keptPages()}
         </div>
 
-        {#if filters}
-          <div class="tools" role="group" aria-label="Sort and filter">
-            <label class="sorter">
-              <span class="sr">Sort by</span>
-              <select class="btn" value={view.sort} onchange={(e) => setView({ sort: e.currentTarget.value as Sort })}>
-                {#each SORTS as [value, label] (value)}<option {value}>{label}</option>{/each}
-              </select>
-            </label>
-            <button class="btn icon" aria-label={view.down ? 'Sorted downwards. Sort upwards' : 'Sorted upwards. Sort downwards'} title={view.down ? 'Sort upwards' : 'Sort downwards'} onclick={() => setView({ down: !view.down })}>
-              <Icon name={view.down ? 'down' : 'up'} />
-            </button>
-            <label class="sorter">
-              <span class="sr">Show</span>
-              <select class="btn" bind:value={show}>
-                {#each SHOWS as [value, label] (value)}<option {value}>{label}</option>{/each}
-              </select>
-            </label>
-            {#if groups.length > 1}
-              <label class="sorter">
-                <span class="sr">Translated by</span>
-                <select class="btn" value={from} onchange={(e) => (group = e.currentTarget.value)}>
-                  <option value="">Every group</option>
-                  {#each groups as name (name)}<option value={name}>{name}</option>{/each}
-                </select>
-              </label>
-            {/if}
-            <button class="btn" aria-pressed={view.volumes} onclick={() => setView({ volumes: !view.volumes })}>
-              {#if view.volumes}<Icon name="check" size={18} stroke={3} />{/if}By volume
-            </button>
-            {#if duplicates}
-              <button class="btn" aria-pressed={others} onclick={() => (others = !others)}>
-                {#if others}<Icon name="check" size={18} stroke={3} />{/if}Other uploads ({duplicates})
-              </button>
-            {/if}
-          </div>
-        {/if}
-
-        <Notice loading={refreshing} error={refreshError} retry={refresh} />
-        {#if inQueue.length || note}<p role="status"><strong>{inQueue.length ? queueLine : note}</strong> <a class="link" href="#/downloads">See downloads</a></p>{/if}
-        {#if keeping}<p role="status"><strong>{keeping}</strong></p>{/if}
-
-        {#if gaps.loose.length && !picking}
-          <ul class="rows">
-            {#each gaps.loose as gap (gap.from)}{@render missing(gap)}{/each}
-          </ul>
-        {/if}
-        <ul class="rows">
-          {#each listed as chapter, at (chapter.id)}
-            {@const fetch = queued[chapter.id]}
-            {#if !picking}
-              {#each gaps.over[chapter.id] ?? [] as gap (gap.from)}{@render missing(gap)}{/each}
-            {/if}
-            {#if view.volumes && (at === 0 || listed[at - 1].volume !== chapter.volume)}
-              <li class="volume" aria-hidden="true"><strong>{volumeName(chapter.volume)}</strong></li>
-            {/if}
-            <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-            <li
-              class:done={chapter.read}
-              onclickcapture={(e) => pick(e, chapter)}
-              onpointerdown={(e) => pressStart(e, chapter)}
-              onpointermove={pressMove}
-              onpointerup={pressEnd}
-              onpointercancel={pressEnd}
-              onpointerleave={pressEnd}
-              oncontextmenu={(e) => (held || press) && e.preventDefault()}
-            >
-              <a class="main" href="#/read/{chapter.id}">
-                <strong>
-                  {#if chapter.bookmark}<span class="kept"><Icon name="bookmark" size={14} fill /><span class="sr">Bookmarked.</span></span>{/if}
-                  {chapter.name}
-                </strong>
-                <span>{about(chapter)}</span>
-              </a>
-              {#if isNew(chapter)}
-                <span class="tag spot">New</span>
-              {:else if !chapter.read && chapter.lastPageRead > 0 && chapter.pageCount}
-                <span class="meter" aria-hidden="true"><span style:transform="scaleX({(chapter.lastPageRead + 1) / chapter.pageCount})"></span></span>
-              {/if}
-              <DownloadTag saved={chapter.downloaded} entry={fetch} {waits} />
-              {#if picking}
-                {#if picked[chapter.id]}<span class="tag ink">Selected</span>{/if}
+        <div class="chapters">
+          {@render panels(title)}
+          {#if shelved}
+            <section class="shelf">
+              <div class="heads"><h2 class="display">Volumes</h2>{#if !display.narrow}<span class="muted">Pale: read. Banded: unread chapters inside.</span>{/if}</div>
+              <Volumes title={title.title} cover={title.cover} {chapters} now={resume?.volume} picked={only} onpick={(one) => (volume = one)} />
+            </section>
+          {/if}
+          <div class="heads">
+            <h2 class="display">{only === undefined ? 'Chapters' : volumeName(only)}</h2>
+            <div class:cut={!display.narrow} class:icons={display.narrow}>
+              {#if only !== undefined}<button class="btn" onclick={() => (volume = undefined)}>All</button>{/if}
+              {#if display.narrow}
+                <button class="btn icon" aria-label="Sort &amp; filter{filtering ? ' on' : ''}" aria-expanded={filters} onclick={() => (filters = !filters)}><Icon name="filter" size={22} /></button>
+                <button class="btn icon" aria-label="Select" title="Select" aria-pressed={picking} onclick={() => (picking ? stopPicking() : startPicking())}><Icon name="check" size={22} /></button>
               {:else}
-                {#if chapter.downloaded}
-                  <button class="btn icon" aria-label="Delete the saved file of {chapter.name}" title="Delete the saved file" onclick={() => deleteFiles([chapter])}><Icon name="trash" /></button>
-                {:else if fetch?.state === 'failed'}
-                  <button class="btn icon" aria-label="Try downloading {chapter.name} again" title="Try again" onclick={() => retryDownload(chapter)}><Icon name="refresh" /></button>
-                {:else if fetch}
-                  <button class="btn icon" aria-label="Cancel the download of {chapter.name}" title="Cancel the download" onclick={() => cancelDownload(chapter)}><Icon name="close" /></button>
-                {:else if !isLocal(chapter)}
-                  <button class="btn icon" aria-label="Download {chapter.name}" title="Download" onclick={() => download([chapter])}><Icon name="download" /></button>
-                {/if}
-                <!-- What is seldom wanted waits behind one button, so a row keeps to two. -->
-                <div class="menu own">
-                  <button class="btn icon" aria-label="More for {chapter.name}" title="More" aria-expanded={opened === chapter.id} onclick={() => (opened = opened === chapter.id ? null : chapter.id)}>
-                    <Icon name="more" fill />
-                  </button>
-                  {#if opened === chapter.id}
-                    <div class="panel sheet">
-                      <button class="btn" onclick={() => mark([chapter], !chapter.read)}>
-                        <Icon name="check" size={18} stroke={3} />{chapter.read ? 'Mark unread' : 'Mark read'}
-                      </button>
-                      <!-- Only what is unread is sent: marking a chapter again would move its read date. -->
-                      {#if unreadBefore(chapter).length}
-                        <button class="btn" onclick={() => markUpTo(chapter)}>
-                          <Icon name="check" size={18} stroke={3} />Mark read up to here
-                        </button>
-                      {/if}
-                      <button class="btn" onclick={() => setBookmark([chapter], !chapter.bookmark)}>
-                        <Icon name="bookmark" size={18} fill={chapter.bookmark} />{chapter.bookmark ? 'Take the bookmark off' : 'Bookmark'}
-                      </button>
-                      {#if canKeep}
-                        {#if here.has(chapter.id)}
-                          <button class="btn" onclick={() => ((opened = null), forgetOnDevice([chapter]))}>Off this device</button>
-                        {:else}
-                          <button class="btn" onclick={() => ((opened = null), keepOnDevice([chapter]))}>Keep on this device</button>
-                        {/if}
-                      {/if}
-                      <a class="btn" href="api/chapters/{chapter.id}/file" download onclick={() => (opened = null)}><Icon name="download" size={18} />Save as a CBZ file</a>
-                      {#if !chapter.downloaded && !isLocal(chapter)}
-                        <button class="btn" onclick={() => ((opened = null), fetchAgain(chapter))}><Icon name="refresh" size={18} />Fetch pages again</button>
-                      {/if}
-                      <button class="btn" onclick={() => startPicking(chapter)}>Select</button>
-                    </div>
-                  {/if}
-                </div>
+                <button class="btn" aria-expanded={filters} onclick={() => (filters = !filters)}><Icon name="filter" size={18} />Sort &amp; filter{filtering ? ' on' : ''}</button>
+                <button class="btn" aria-pressed={picking} onclick={() => (picking ? stopPicking() : startPicking())}>Select</button>
               {/if}
-            </li>
-          {/each}
-          {#if !picking}
-            {#each gaps.end as gap (gap.from)}{@render missing(gap)}{/each}
-          {/if}
-        </ul>
-        {#if putAway.length}
-          <p class="quiet">Not counted as missing: {runs(putAway.flatMap(({ from, to }) => Array.from({ length: to - from + 1 }, (_, k) => from + k)))}. <button class="link" onclick={missingAgain}>Count again</button></p>
-        {/if}
-        {#if !refreshing && listed.length === 0}
-          <Notice>{nothing}</Notice>
-        {/if}
+              <button
+                class="btn icon"
+                aria-label="Download the unread chapters"
+                title="Download the unread chapters"
+                disabled={!chapters.some((c) => !c.read && canDownload(c))}
+                onclick={() => download(chapters.filter((c) => !c.read && canDownload(c)))}
+              >
+                <Icon name="download" />
+              </button>
+              <button class="btn icon" aria-label="Refresh from the source" title="Refresh the chapter list from the source" disabled={refreshing} onclick={refresh}><Icon name="refresh" /></button>
+            </div>
+          </div>
+          {@render sorting()}
+          {@render list()}
+        </div>
       </div>
-    </div>
+    {:else}
+      <div class="columns">
+        <div class="about">
+          <div class="hero">
+            <div class="art"><Cover src={title.cover} title={title.title} tilt full /></div>
+            <div class="facts">
+              <div class="tools">
+                <span class="tag ink">{STATUS[title.status] ?? 'Unknown'}</span>
+                {#if title.sourceLang}<span class="tag">{langName(title.sourceLang)}</span>{/if}
+                {#if title.releaseDays && title.status !== 2 && title.status !== 4}
+                  <span class="tag" title="How often it gets a chapter, going by the source’s dates">{pace(title.releaseDays)}</span>
+                {/if}
+              </div>
+              <div class="named">
+                <h1 class="display">
+                  <a href="#/search?q={encodeURIComponent(title.title)}" title="Search all sources for this title">{title.title}</a>
+                </h1>
+                <button class="btn icon" aria-label="Copy the title" title="Copy the title" onclick={copyTitle}><Icon name="copy" size={16} /></button>
+              </div>
+              <strong>{title.sourceName ?? 'Its extension is not installed'}</strong>
+              {#if makers.length}
+                <span class="makers">
+                  {#each makers as maker, at (maker)}{#if at > 0}{' · '}{/if}<a href="#/?q={encodeURIComponent(maker)}" title="Find {maker} in your library"
+                      >{maker}</a
+                    >{/each}
+                </span>
+              {/if}
+            </div>
+          </div>
 
+          <div class="stats">
+            <div><span class="display">{chapters.length}</span><span>Chapters</span></div>
+            <div class:hot={unread > 0}><span class="display">{unread}</span><span>Unread</span></div>
+            <div><span class="display">{saved}</span><span>Saved</span></div>
+          </div>
+
+          {@render myWord(title)}
+          {@render panels(title)}
+          {@render sources(title)}
+          {@render summary(title)}
+          {@render genres(title)}
+          <Tracking {id} title={title.title} />
+          <Similar {title} />
+
+          {@render keptPages()}
+        </div>
+
+        <div class="chapters">
+          <div class="section-head part">
+            <h2 class="display caps">Chapters</h2>
+            <div class="tools">
+              <button class="btn" aria-expanded={filters} onclick={() => (filters = !filters)}>
+                <Icon name="filter" size={18} />Sort &amp; filter{filtering ? ' on' : ''}
+              </button>
+              <button class="btn" aria-pressed={picking} onclick={() => (picking ? stopPicking() : startPicking())}>Select</button>
+              <button
+                class="btn icon"
+                aria-label="Download the unread chapters"
+                title="Download the unread chapters"
+                disabled={!chapters.some((c) => !c.read && canDownload(c))}
+                onclick={() => download(chapters.filter((c) => !c.read && canDownload(c)))}
+              >
+                <Icon name="download" />
+              </button>
+              <button class="btn icon" aria-label="Refresh from the source" title="Refresh the chapter list from the source" disabled={refreshing} onclick={refresh}><Icon name="refresh" /></button>
+            </div>
+          </div>
+
+          {@render sorting()}
+          {@render list()}
+        </div>
+      </div>
+    {/if}
+
+    {#if banded() && !picking && resume && display.narrow}
+      <!-- The band again, under the thumb. -->
+      <div class="dock belted on-band" bind:offsetHeight={dock}>
+        <div class="next">{@render nextUp(resume)}</div>
+        <a class="btn big" href="#/read/{resume.id}">{started ? 'Resume' : 'Start'} {chapterShort(resume)}<Icon name="arrow" size={18} stroke={3} /></a>
+      </div>
+    {:else if !banded() || picking || (display.narrow && chapters.length)}
     <div class="dock" class:picking bind:offsetHeight={dock}>
       {#if picking}
         <div class="line">
@@ -1183,12 +1370,13 @@
       {:else if chapters.length}
         <a class="btn big" href="#/read/{chapters[chapters.length - 1].id}">Read again<Icon name="arrow" size={18} stroke={3} /></a>
       {/if}
-      {#if title.webUrl}
+      {#if title.webUrl && !banded()}
         <a class="btn big icon" href={title.webUrl} target="_blank" rel="noreferrer noopener" aria-label="Open on the source’s site" title="Open on the source’s site">
           <Icon name="globe" />
         </a>
       {/if}
     </div>
+    {/if}
   {/if}
 </div>
 
@@ -1217,7 +1405,7 @@
     z-index: 5;
     margin: 0 calc(-1 * var(--gutter));
     padding: 10px var(--gutter);
-    border-bottom: 3px solid var(--ink);
+    border-bottom: var(--part);
     background: var(--paper);
   }
 
@@ -1262,7 +1450,7 @@
 
   .my-note {
     padding-left: 12px;
-    border-left: 3px solid var(--ink);
+    border-left: var(--part);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
@@ -1276,8 +1464,8 @@
     padding: 10px 14px 6px;
     font-size: 11px;
     font-weight: 900;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
+    letter-spacing: calc(0.12em * var(--loose));
+    text-transform: var(--capitals);
   }
 
   .columns {
@@ -1360,7 +1548,7 @@
   .stats {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    border: 3px solid var(--ink);
+    border: var(--frame);
     background: var(--surface);
   }
 
@@ -1369,7 +1557,7 @@
     flex-direction: column;
     align-items: center;
     padding: 10px 4px;
-    border-right: 3px solid var(--ink);
+    border-right: var(--part);
   }
 
   .stats div:last-child {
@@ -1389,8 +1577,8 @@
   .stats span:last-child {
     font-size: 11px;
     font-weight: 900;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
+    letter-spacing: calc(0.1em * var(--loose));
+    text-transform: var(--capitals);
   }
 
   .text {
@@ -1422,7 +1610,7 @@
 
   .text :global(blockquote) {
     padding-left: 10px;
-    border-left: 3px solid var(--ink);
+    border-left: var(--part);
   }
 
   .text :global(pre) {
@@ -1442,7 +1630,7 @@
 
   .text :global(hr) {
     border: 0;
-    border-top: 2px solid var(--ink);
+    border-top: var(--row);
   }
 
   .more {
@@ -1450,7 +1638,7 @@
   }
 
   .genres .tag {
-    letter-spacing: 0.06em;
+    letter-spacing: calc(0.06em * var(--loose));
   }
 
   .chapters {
@@ -1588,8 +1776,8 @@
     background: none;
     box-shadow: none;
     font-size: 12px;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
+    letter-spacing: calc(0.1em * var(--loose));
+    text-transform: var(--capitals);
   }
 
   .dock {
@@ -1602,7 +1790,7 @@
     justify-content: center;
     gap: 14px;
     padding: 14px max(var(--gutter), var(--safe-right)) calc(14px + var(--safe-bottom)) max(var(--gutter), var(--safe-left));
-    border-top: 3px solid var(--ink);
+    border-top: var(--part);
     background: var(--paper);
   }
 
@@ -1612,5 +1800,526 @@
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  /* ---------- Obi ---------- */
+
+  .obi {
+    padding-top: 18px;
+    padding-bottom: calc(var(--dock, 32px) + 24px);
+  }
+
+  .obi .bar {
+    margin: 0 -12px;
+  }
+
+  .obi .sheet .btn {
+    border-width: 0 0 1px;
+    border-color: var(--rule);
+  }
+
+  .opening {
+    position: relative;
+    display: flex;
+    align-items: flex-end;
+    gap: 24px 44px;
+    padding-bottom: 26px;
+  }
+
+  /* The whole summary pushes the band down; the cover stays where it was. */
+  .opening.long {
+    align-items: flex-start;
+  }
+
+  .opening .art {
+    position: relative;
+    flex: 0 0 262px;
+    container-type: inline-size;
+  }
+
+  .opening .facts {
+    flex: 1;
+    align-self: flex-start;
+    gap: 14px;
+    padding-top: 4px;
+  }
+
+  .belted .facts {
+    padding-bottom: 126px;
+  }
+
+  .opening h1 {
+    font-size: clamp(32px, 4.6vw, 58px);
+    line-height: 1.02;
+  }
+
+  .opening .named h1 {
+    flex: 0 1 auto;
+  }
+
+  /* A title that is a whole sentence is set smaller, so that it leaves the first screen to the rest. */
+  .opening h1.lengthy {
+    font-size: clamp(26px, 3.4vw, 42px);
+    line-height: 1.08;
+  }
+
+  .opening h1.endless {
+    font-size: clamp(20px, 2.4vw, 30px);
+    line-height: 1.14;
+  }
+
+  .line-of {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 8px;
+    font-size: 16px;
+  }
+
+  .line-of .makers {
+    font-weight: 700;
+  }
+
+  .obi .text {
+    max-width: 66ch;
+    font-size: 16px;
+    line-height: 1.6;
+  }
+
+  .obi .clamp {
+    max-height: 6.4em;
+  }
+
+  .obi .more {
+    min-height: 44px;
+    margin-top: -14px;
+    padding: 0;
+    border: 0;
+    background: none;
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+
+  .obi .genres {
+    gap: 0 18px;
+  }
+
+  .obi .genres .tag {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    margin: -8px 0;
+    padding: 0;
+    border: 0;
+    font-size: 14px;
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 4px;
+  }
+
+  .obi .genres a:hover {
+    background: none;
+    color: inherit;
+    text-decoration-thickness: 3px;
+  }
+
+  .again {
+    align-self: flex-start;
+  }
+
+  .belt {
+    position: absolute;
+    right: calc(-1 * var(--gutter));
+    bottom: 52px;
+    left: calc(-1 * var(--gutter));
+    display: flex;
+    align-items: center;
+    gap: 44px;
+    min-height: 96px;
+    padding: 0 var(--gutter);
+  }
+
+  .roll {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    border: solid var(--edge);
+    border-width: 2px 0;
+    background: var(--spot);
+    transform-origin: 0 50%;
+  }
+
+  /* Where the band folds over the edges of the book. */
+  .roll::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: var(--gutter);
+    width: 262px;
+    box-shadow:
+      inset 7px 0 0 color-mix(in srgb, var(--on-spot) 12%, transparent),
+      inset -7px 0 0 color-mix(in srgb, var(--on-spot) 12%, transparent);
+  }
+
+  .belt > :not(.roll) {
+    position: relative;
+  }
+
+  .belt .count {
+    display: flex;
+    flex: 0 0 262px;
+    align-items: baseline;
+    justify-content: center;
+    gap: 9px;
+    font-size: 18px;
+    font-weight: 900;
+  }
+
+  .belt .count .display {
+    font-size: 44px;
+    line-height: 1;
+  }
+
+  .next {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .next strong {
+    display: -webkit-box;
+    overflow: hidden;
+    font-size: 18px;
+    font-weight: 900;
+    line-height: 1.2;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+
+  .way {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    max-width: 440px;
+    font-size: 14px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  .way .meter {
+    flex: 1;
+    height: 9px;
+  }
+
+  .belt .btn {
+    min-width: 190px;
+    min-height: 54px;
+  }
+
+  .below {
+    display: flex;
+    align-items: flex-start;
+    gap: 36px 44px;
+  }
+
+  .aside {
+    display: flex;
+    flex: 0 0 262px;
+    flex-direction: column;
+    gap: 24px;
+    min-width: 0;
+  }
+
+  .aside :global(.similar .grid) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .below .chapters {
+    flex: 1;
+  }
+
+  .figures {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+  }
+
+  .figures div {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    color: var(--muted);
+    font-size: 14px;
+  }
+
+  .figures .display {
+    color: var(--ink);
+    font-size: 30px;
+    line-height: 1;
+  }
+
+  .pairs {
+    display: flex;
+    flex-direction: column;
+    border-top: var(--row);
+  }
+
+  .pair {
+    display: flex;
+    order: -1;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    min-height: 52px;
+    border-bottom: var(--row);
+    font-size: 15px;
+  }
+
+  .pair strong {
+    font-weight: 900;
+    text-align: right;
+  }
+
+  .obi .own-word {
+    justify-content: space-between;
+    min-height: 52px;
+    padding: 4px 0;
+  }
+
+  .obi .own-word label {
+    flex: 1 0 170px;
+    white-space: nowrap;
+    justify-content: space-between;
+    font-size: 15px;
+    font-weight: 500;
+  }
+
+  .obi .my-note {
+    padding: 0 0 8px;
+    border: 0;
+    font-size: 15px;
+    line-height: 1.55;
+  }
+
+  .shelf {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 18px;
+  }
+
+  .heads {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+  }
+
+  .heads h2 {
+    font-size: 24px;
+  }
+
+  .heads .muted {
+    font-size: 14px;
+  }
+
+  .icons {
+    display: flex;
+    margin-right: -11px;
+  }
+
+  .obi .rows .main strong {
+    font-weight: 700;
+  }
+
+  .obi .rows .main span:not(.kept, .sr) {
+    font-size: 13px;
+    color: var(--muted);
+  }
+
+  .obi .rows .done .main strong {
+    font-weight: 500;
+  }
+
+  .obi .rows .meter {
+    flex-basis: 90px;
+  }
+
+  .obi .rows .volume {
+    font-size: 14px;
+  }
+
+  /* On one line where there is room for it: the chapter, then what there is to say of it. */
+  @media (min-width: 1100px) {
+    .obi .chapters .rows li:not(.gap) .main {
+      flex-direction: row;
+      align-items: baseline;
+      gap: 16px;
+      padding: 10px 0;
+    }
+
+    .obi .chapters .rows li:not(.gap) .main strong {
+      flex: 1;
+    }
+  }
+
+  /* Between a phone and a desk there is no room for a side column. */
+  @media (max-width: 860px) {
+    .below {
+      flex-direction: column;
+      align-items: stretch;
+    }
+
+    .aside {
+      flex: none;
+    }
+
+    .aside :global(.similar .grid) {
+      grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+    }
+
+    .opening .art,
+    .belt .count {
+      flex-basis: 200px;
+    }
+
+    .roll::after {
+      width: 200px;
+    }
+
+    .belt,
+    .opening {
+      gap: 28px;
+    }
+  }
+
+  /* ---------- Obi on a phone ---------- */
+
+  :global(:root[data-nav='tabs']) .obi {
+    padding-top: 0;
+  }
+
+  :global(:root[data-nav='tabs']) .obi .bar {
+    margin: 0 calc(-1 * var(--gutter)) -8px;
+    padding: 6px calc(var(--gutter) - 11px) 4px;
+    border-bottom: 0;
+  }
+
+  .obi.narrow {
+    gap: 16px;
+  }
+
+  .narrow .opening {
+    align-items: flex-start;
+    gap: 16px;
+    padding: 0;
+  }
+
+  .narrow .opening .art {
+    flex-basis: 138px;
+  }
+
+  .narrow .opening .facts {
+    gap: 9px;
+    font-size: 14px;
+  }
+
+  .narrow .opening h1 {
+    font-size: 25px;
+    line-height: 1.06;
+  }
+
+  .narrow .opening h1.lengthy {
+    font-size: 20px;
+    line-height: 1.12;
+  }
+
+  .narrow .opening h1.endless {
+    font-size: 16px;
+    line-height: 1.2;
+  }
+
+  .narrow .line-of {
+    flex-direction: column;
+    font-size: 15px;
+  }
+
+  .narrow .line-of .muted {
+    font-size: 14px;
+  }
+
+  .narrow .text {
+    font-size: 15px;
+    line-height: 1.55;
+  }
+
+  .narrow .below {
+    gap: 22px;
+  }
+
+  .narrow .aside {
+    gap: 14px;
+  }
+
+  .narrow .heads h2 {
+    font-size: 20px;
+  }
+
+  .dock.belted {
+    align-items: center;
+    justify-content: space-between;
+    min-height: 88px;
+    padding-top: 10px;
+    padding-bottom: calc(10px + var(--safe-bottom));
+    border-top: 2px solid var(--edge);
+    background: var(--spot);
+  }
+
+  .dock.belted .btn {
+    flex: none;
+    max-width: 62%;
+    min-height: 52px;
+  }
+
+  .dock .next {
+    gap: 6px;
+  }
+
+  .dock .next strong {
+    font-size: 15px;
+  }
+
+  .dock .way {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 5px;
+    font-size: 13px;
+  }
+
+  .dock .way .meter {
+    flex: none;
+    height: 7px;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .roll {
+      animation: unroll 0.4s var(--glide);
+    }
+
+    .belt > :not(.roll) {
+      animation: appear 0.18s linear 0.2s backwards;
+    }
+  }
+
+  /* From the cover it was wound round. */
+  @keyframes unroll {
+    from {
+      transform: scaleX(0.25);
+    }
   }
 </style>

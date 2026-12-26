@@ -6,12 +6,15 @@
   import { display } from './lib/display.svelte';
   import Icon, { type IconName } from './lib/Icon.svelte';
   import Notice from './lib/Notice.svelte';
+  import { carries } from './lib/obi/carry';
+  import Menu from './lib/obi/Menu.svelte';
   import Tour from './lib/Tour.svelte';
   import { tour } from './lib/guide.svelte';
   import { ask, asksOn, loadPlan, plan } from './lib/plan.svelte';
   import { back, go, route } from './lib/router.svelte';
   import { loadSession, session } from './lib/session.svelte';
   import StorageFull from './lib/StorageFull.svelte';
+  import { banded } from './lib/theme.svelte';
   import Undo from './lib/Undo.svelte';
   import { lazy } from './lib/lazy';
   import { loadVersion, version } from './lib/version.svelte';
@@ -40,9 +43,11 @@
     welcome: lazy(() => import('./routes/Welcome.svelte')),
   };
 
+  $effect(carries);
+
   // `under` lists the first path segments that light the entry up.
   const NAV: { to: string; label: string; icon: IconName; under: string[] }[] = [
-    { to: '/', label: 'Library', icon: 'book', under: [''] },
+    { to: '/', label: 'Library', icon: 'book', under: ['', 'stats'] },
     { to: '/updates', label: 'Updates', icon: 'refresh', under: ['updates'] },
     { to: '/browse', label: 'Browse', icon: 'globe', under: ['browse', 'source', 'search', 'extensions', 'extension'] },
     { to: '/downloads', label: 'Downloads', icon: 'download', under: ['downloads'] },
@@ -51,12 +56,15 @@
 
   const parts = $derived(route.path.split('/').filter(Boolean));
   const area = $derived(parts[0] ?? '');
+  const menued = $derived(NAV.find((item) => item.under.includes(area)));
   // On a narrow screen the menu is a row of tabs along the bottom, under the thumb.
   const tabbed = $derived(display.tabs);
   // There a title is a screen of its own: it brings its own way back, and the menu makes room for its buttons.
   const pushed = $derived(tabbed && area === 'title');
   // Any other screen that is not one of the menu's gets a way back: an app on a phone's home screen has no other.
   const deep = $derived(tabbed && !NAV.some((item) => item.to === route.path));
+  // How many buttons sit in the corner beside a screen's name, in Obi on a phone (lib/obi/Menu.svelte).
+  const corner = $derived(1 + (session.account ? 1 : 0) + (display.value.incognito ? 1 : 0));
   // Unread chapters found lately, shown beside Updates. Looked up again on each change of screen.
   let fresh = $state(0);
 
@@ -211,9 +219,11 @@
     {/key}
   {/await}
 {:else}
-  <div class="shell" class:tabbed={tabbed && !pushed}>
+  <div class="shell" class:tabbed={tabbed && !pushed} class:obi={banded()} style:--corner={tabbed && !deep ? `${corner * 44}px` : null}>
     <button class="btn skip" onclick={() => focusScreen()}>Skip to content</button>
-    {#if !pushed}
+    {#if banded()}
+      {#if !pushed}<Menu part="top" items={NAV} current={menued?.to} {deep} at={route.path} {news} {fresh} />{/if}
+    {:else if !pushed}
       <header class="top">
         {#if deep}
           <button class="btn icon" aria-label="Back" onclick={() => back()}><Icon name="back" stroke={3} /></button>
@@ -225,7 +235,7 @@
         {#if !tabbed}
           <nav aria-label="Primary">
             {#each NAV as item (item.to)}
-              <a href="#{item.to}" aria-current={item.under.includes(area) ? 'page' : undefined}>
+              <a href="#{item.to}" aria-current={item === menued ? 'page' : undefined}>
                 {item.label}
                 {#if item.to === '/updates'}{@render badge()}{/if}
               </a>
@@ -311,10 +321,12 @@
       {/if}
     </main>
 
-    {#if tabbed && !pushed}
+    {#if banded()}
+      {#if tabbed && !pushed}<Menu part="tabs" items={NAV} current={menued?.to} {fresh} {again} />{/if}
+    {:else if tabbed && !pushed}
       <nav class="tabs" aria-label="Primary">
         {#each NAV as item (item.to)}
-          <a href="#{item.to}" aria-current={item.under.includes(area) ? 'page' : undefined} onclick={(e) => again(e, item.to)}>
+          <a href="#{item.to}" aria-current={item === menued ? 'page' : undefined} onclick={(e) => again(e, item.to)}>
             <Icon name={item.icon} size={22} />
             <span class="label">{item.label}</span>
             {#if item.to === '/updates'}{@render badge()}{/if}
@@ -385,6 +397,14 @@
     --tabs: calc(59px + var(--safe-bottom));
   }
 
+  .shell.obi {
+    position: relative;
+  }
+
+  .shell.obi.tabbed {
+    --tabs: calc(64px + var(--safe-bottom));
+  }
+
   main {
     padding-bottom: var(--tabs);
   }
@@ -395,7 +415,7 @@
     align-items: center;
     gap: 12px 28px;
     padding: 14px var(--gutter);
-    border-bottom: 3px solid var(--ink);
+    border-bottom: var(--part);
   }
 
   .incognito {
@@ -420,8 +440,8 @@
     padding: 0 14px;
     font-size: 13px;
     font-weight: 900;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
+    letter-spacing: calc(0.08em * var(--loose));
+    text-transform: var(--capitals);
   }
 
   nav a[aria-current='page'] {
@@ -450,7 +470,7 @@
     right: -6px;
     width: 14px;
     height: 14px;
-    border: 2px solid var(--ink);
+    border: var(--frame-thin);
     border-radius: 50%;
     background: var(--spot);
   }
@@ -486,7 +506,7 @@
     gap: 0;
     padding: 0 var(--safe-right) var(--safe-bottom) var(--safe-left);
     overflow: visible;
-    border-top: 3px solid var(--ink);
+    border-top: var(--part);
     background: var(--paper);
     user-select: none;
     -webkit-touch-callout: none;
@@ -501,7 +521,7 @@
     padding: 0 2px;
     /* The names keep to their tabs: on a small screen at a large size they stop growing. */
     font-size: min(10px, calc(2.6vw / var(--zoom)));
-    letter-spacing: 0.04em;
+    letter-spacing: calc(0.04em * var(--loose));
   }
 
   .tabs a:focus-visible {

@@ -61,8 +61,8 @@
     background: none;
     font-size: 11px;
     font-weight: 900;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
+    letter-spacing: calc(0.14em * var(--loose));
+    text-transform: var(--capitals);
     text-decoration: underline;
   }
 
@@ -97,7 +97,7 @@
     width: 52px;
     height: 36px;
     padding: 0;
-    border: 2px solid var(--ink);
+    border: var(--frame-thin);
     background: none;
   }
 </style>

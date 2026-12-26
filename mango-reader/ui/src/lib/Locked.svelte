@@ -18,13 +18,13 @@
     gap: 6px;
     min-height: 28px;
     padding: 3px 9px;
-    border: 2px solid var(--ink);
-    background: var(--spot);
-    color: var(--on-spot);
+    border: var(--frame-thin);
+    background: var(--mark);
+    color: var(--on-mark);
     font-size: 11px;
     font-weight: 900;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
+    letter-spacing: calc(0.1em * var(--loose));
+    text-transform: var(--capitals);
     text-decoration: none;
     white-space: nowrap;
   }

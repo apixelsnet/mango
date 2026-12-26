@@ -159,7 +159,7 @@
   .or::before,
   .or::after {
     flex: 1;
-    border-top: 3px solid var(--ink);
+    border-top: var(--part);
     content: '';
   }
 

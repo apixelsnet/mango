@@ -7,7 +7,7 @@
   import { lightParam } from '../lib/saver';
   import { aheadFor, marginFor, stopwatch, timing } from '../lib/pace.svelte';
   import { name } from '../lib/named.svelte';
-  import { flushSync, untrack } from 'svelte';
+  import { flushSync, tick, untrack } from 'svelte';
   import { get, message, send, type PageMark, type ReaderInfo } from '../lib/api';
   import Sure from '../lib/Sure.svelte';
   import { hold, sent, worthHolding } from '../lib/unsent';
@@ -38,9 +38,16 @@
     type Prefs,
   } from '../lib/reader';
   import { pref, prefs, setPref } from '../lib/prefs.svelte';
-  import { chapterRange } from '../lib/util';
+  import { chapterRange, takesFocus } from '../lib/util';
   import { go, rename, route, up } from '../lib/router.svelte';
   import Zones from '../lib/Zones.svelte';
+  import Focus from '../lib/obi/Focus.svelte';
+  import { away, enters } from '../lib/obi/moving';
+  import Pages from '../lib/obi/Pages.svelte';
+  import Ribbon from '../lib/obi/Ribbon.svelte';
+  import Rolls from '../lib/obi/Rolls.svelte';
+  import { turnOver, type Way } from '../lib/obi/turning';
+  import { banded } from '../lib/theme.svelte';
 
   // The chapter the reader was opened on. The one being read is `id`, below.
   let { id: first }: { id: number } = $props();
@@ -77,6 +84,8 @@
   let error = $state<string | null>(null);
   let note = $state('');
   let flash = $state('');
+  /** What flashes is the name of the chapter that begins: in Obi it comes on the band. */
+  let arrived = $state(false);
   let full = $state(false);
   let broken = $state<Record<number, boolean>>({});
   let tries = $state<Record<number, number>>({});
@@ -92,6 +101,15 @@
   let help = $state(false);
   // The page under the slider while it is being dragged.
   let peek = $state<number | null>(null);
+  /** How the little page leans while it is dragged along: with the speed, and upright again at rest. */
+  let lean = $state(0);
+  let leaning: ReturnType<typeof setTimeout> | undefined;
+  function drag(to: number) {
+    lean = Math.max(-14, Math.min(14, (((to - (peek ?? to)) * (mode === 'rtl' ? -1 : 1)) / count) * 160));
+    peek = to;
+    clearTimeout(leaning);
+    leaning = setTimeout(() => (lean = 0), 90);
+  }
   // What a screen reader is told: the page that is up, a page that failed.
   let spoken = $state('');
   // Webtoon only: which pages are close enough to be in the document, and their shapes once seen.
@@ -251,8 +269,9 @@
   let flashing: ReturnType<typeof setTimeout> | undefined;
 
   /** A word on screen for a moment, for what the keys change while the controls are away. */
-  function say(text: string) {
+  function say(text: string, chapter = false) {
     flash = text;
+    arrived = chapter;
     clearTimeout(flashing);
     flashing = setTimeout(() => (flash = ''), 1400);
   }
@@ -442,7 +461,7 @@
       rename(`/read/${now.id}${query}`);
       if (now.id !== first && !entered.has(now.id)) {
         entered.add(now.id);
-        say(now.info.chapter.name);
+        say(now.info.chapter.name, true);
         // Auto-scroll told not to carry on stops as the next chapter comes up.
         if (auto && !p.autoNext) {
           auto = false;
@@ -476,9 +495,20 @@
     go(`/read/${chapter}${asked ? `?${asked}` : ''}`, true);
   }
 
+  /** In Obi a page turns as paper does. Called just before the page changes; the change waits for nothing. */
+  function leaf(way: Way) {
+    if (!paged || !stage || !p.paper || zoom !== 1 || !banded()) return;
+    const up = () => `${shown.join()}:${half}`;
+    const was = up();
+    const turned = turnOver(stage, way, mode as 'rtl' | 'ltr' | 'vertical');
+    if (turned) tick().then(() => turned(up() !== was));
+  }
+
   /** Opens a page, on its first half when it is split, or on its second with `last`. */
   function show(i: number, last = false) {
-    index = Math.max(0, Math.min(total - 1, i));
+    const to = Math.max(0, Math.min(total - 1, i));
+    leaf(to < index ? -1 : 1);
+    index = to;
     half = last && splitting(index) ? 1 : 0;
     zoom = 1;
     note = '';
@@ -545,6 +575,7 @@
 
   function next() {
     if (splitting(index) && half === 0) {
+      leaf(1);
       half = 1;
       stage?.scrollTo({ top: 0, left: 0 });
     } else if (stopsAtGap()) return;
@@ -558,6 +589,7 @@
 
   function prev() {
     if (splitting(index) && half === 1) {
+      leaf(-1);
       half = 0;
       stage?.scrollTo({ top: 0, left: 0 });
     } else if (shown[0] > 0) show(shown[0] - 1, true);
@@ -881,7 +913,9 @@
     return {
       destroy: () => {
         node.removeEventListener('keydown', round);
-        if (before instanceof HTMLElement && before.isConnected) before.focus();
+        // Unless something else was given it while this one slid away.
+        const at = document.activeElement;
+        if (before instanceof HTMLElement && before.isConnected && (!at || at === document.body || node.contains(at))) before.focus();
       },
     };
   }
@@ -1351,6 +1385,35 @@
   }
 </script>
 
+<!-- What else can be done with the page: at the top, or in Obi on a phone with the rest at the foot, where the title has its line to itself. -->
+{#snippet extras()}
+  <button
+    class="btn icon"
+    aria-label={marked ? `Page ${num(reached)} is saved: change its note` : `Save page ${num(reached)} with a note`}
+    aria-pressed={!!marked}
+    onclick={() => ((noting = marked?.note ?? ''), (overlay = false))}
+  >
+    <Icon name="bookmark" fill={!!marked} />
+  </button>
+  {#if document.fullscreenEnabled}
+    <button class="btn icon" aria-label="Full screen" aria-pressed={full} onclick={fullscreen}><Icon name="expand" /></button>
+  {/if}
+  {#if thisDevice() === 'computer'}
+    <button class="btn icon" aria-label="Show keyboard shortcuts" onclick={() => ((help = true), (overlay = false))}><Icon name="info" /></button>
+  {/if}
+  {#if p.zones !== 'off'}
+    <button class="btn icon" aria-label="Show the tap zones" onclick={() => ((zones = true), (overlay = false))}><Icon name="grid" /></button>
+  {/if}
+{/snippet}
+
+{#snippet band(called: string, chapter?: number)}
+  <div class="onward on-band" use:enters>
+    <span class="lines"><Focus middle /></span>
+    <strong class="display">{called}</strong>
+    {#if chapter}<button class="btn big" onclick={() => turnTo(chapter)}>Next chapter<Icon name="arrow" size={18} stroke={3} /></button>{/if}
+  </div>
+{/snippet}
+
 <svelte:window
   onkeydown={key}
   onpagehide={() => save(true)}
@@ -1386,7 +1449,7 @@
 {/snippet}
 <svelte:document onfullscreenchange={() => (full = !!document.fullscreenElement)} />
 
-<div class="reader" data-ground={p.ground} data-scaling={p.scaling} style:--filter={filterOf(p)}>
+<div class="reader" class:obi={banded()} data-ground={p.ground} data-scaling={p.scaling} style:--filter={filterOf(p)}>
   {#if p.sharpen > 0}
     <svg class="defs" aria-hidden="true" width="0" height="0">
       <filter id="mango-sharpen"><feConvolveMatrix order="3" kernelMatrix={sharpenKernel(p.sharpen)} preserveAlpha="true" /></filter>
@@ -1465,9 +1528,13 @@
         {@const skipped = k > 0 ? chain[k - 1].info.skipped : null}
         {#if k > 0 && (p.breaks || skipped)}
           <div class="break" role="separator" aria-label="{chain[k - 1].info.chapter.name} ends, {each.info.chapter.name} begins">
-            <span>Finished <strong>{chain[k - 1].info.chapter.name}</strong></span>
+            <span>{banded() ? 'End of' : 'Finished'} <strong>{chain[k - 1].info.chapter.name}</strong></span>
             {#if skipped}<span class="lacks">{chapterRange(skipped)} missing · <a class="link" href={elsewhere}>Find elsewhere</a></span>{/if}
-            <span>Next <strong>{each.info.chapter.name}</strong></span>
+            {#if banded()}
+              {@render band(each.info.chapter.name)}
+            {:else}
+              <span>Next <strong>{each.info.chapter.name}</strong></span>
+            {/if}
           </div>
         {/if}
         {#each pagesOf(each) as i (i)}
@@ -1520,12 +1587,18 @@
           {:else}
             {#if info?.skipped}<span class="lacks">{chapterRange(info.skipped)} missing · <a class="link" href={elsewhere}>Find elsewhere</a></span>{/if}
             {#if stalled}<span class="why">The next chapter did not load: {stalled}</span>{/if}
-            <div class="tools">
-              {#if stalled}
-                <button class="btn" onclick={() => ((stalled = ''), extend())}><Icon name="refresh" size={16} />Try again</button>
-              {/if}
-              <button class="btn big spot" onclick={() => turnTo(beyond)}>Next chapter<Icon name="arrow" size={18} stroke={3} /></button>
-            </div>
+            {#if banded()}
+              {#if stalled}<button class="btn" onclick={() => ((stalled = ''), extend())}><Icon name="refresh" size={16} />Try again</button>{/if}
+              <span class="ends">End of <strong>{chain[chain.length - 1]?.info.chapter.name}</strong></span>
+              {@render band(info?.chapters.find((chapter) => chapter.id === beyond)?.name ?? 'The next chapter', beyond)}
+            {:else}
+              <div class="tools">
+                {#if stalled}
+                  <button class="btn" onclick={() => ((stalled = ''), extend())}><Icon name="refresh" size={16} />Try again</button>
+                {/if}
+                <button class="btn big spot" onclick={() => turnTo(beyond)}>Next chapter<Icon name="arrow" size={18} stroke={3} /></button>
+              </div>
+            {/if}
           {/if}
         </div>
       </div>
@@ -1541,17 +1614,18 @@
       <div class="tint" style:background={p.tint} style:opacity={p.tintAmount / 100} style:mix-blend-mode={p.blend}></div>
     {/if}
     {#if p.bar}
-      <div class="progress" class:rtl={mode === 'rtl'} aria-hidden="true"><span style:width="{(num(reached) / count) * 100}%"></span></div>
+      <div class="progress" class:rtl={mode === 'rtl'} aria-hidden="true"><span style:width={banded() ? null : `${(num(reached) / count) * 100}%`} style:transform={banded() ? `scaleX(${num(reached) / count})` : null}></span></div>
     {/if}
     {#if p.number && !overlay && !panel}
-      <span class="hud" aria-hidden="true">{shown.length > 1 ? `${num(shown[0])}–${num(reached)}` : num(reached)} / {count}{marked ? ' · saved' : ''}</span>
+      {@const at = `${shown.length > 1 ? `${num(shown[0])}–${num(reached)}` : num(reached)} / ${count}`}
+      <span class="hud" aria-hidden="true">{#if banded()}<Rolls value={at} />{:else}{at}{/if}{marked ? ' · saved' : ''}</span>
     {/if}
+    {#if marked && banded()}{#key reached}<Ribbon />{/key}{/if}
     {#if noting !== null}
       <form class="note" onsubmit={(e) => (e.preventDefault(), keepPage(noting ?? ''))}>
         <label>
           <span>A note for page {num(reached)}</span>
-          <!-- svelte-ignore a11y_autofocus -->
-          <span class="field"><input bind:value={noting} maxlength="2000" placeholder="What is on this page" autofocus /></span>
+          <span class="field"><input bind:value={noting} maxlength="2000" placeholder="What is on this page" use:takesFocus /></span>
         </label>
         <div class="tools">
           <button class="btn ink">Save</button>
@@ -1560,11 +1634,15 @@
         </div>
       </form>
     {/if}
-    {#if flash}<span class="flash" role="status">{flash}</span>{/if}
+    {#if flash && arrived && banded()}
+      <div class="flash arrives on-band" role="status" out:away={{ y: -100, duration: 240 }}><Focus middle /><strong class="display">{flash}</strong></div>
+    {:else if flash}
+      <span class="flash" role="status">{flash}</span>
+    {/if}
   {/if}
 
   {#if overlay && info && ready}
-    <div class="bar top">
+    <div class="bar top" out:away={{ y: -100 }}>
       <!-- Back to the title this was opened from, not on to a second copy of it: or its own way back would lead here again. -->
       <a class="btn icon" href="#/title/{info.mangaId}" aria-label="Back to the title" onclick={(e) => (e.preventDefault(), up(`/title/${info?.mangaId}`))}>
         <Icon name="back" stroke={3} />
@@ -1573,26 +1651,10 @@
         <strong>{info.title}</strong>
         <span>{info.chapter.name}{incognito ? ' · Incognito' : ''}</span>
       </div>
-      <button
-        class="btn icon"
-        aria-label={marked ? `Page ${num(reached)} is saved: change its note` : `Save page ${num(reached)} with a note`}
-        aria-pressed={!!marked}
-        onclick={() => ((noting = marked?.note ?? ''), (overlay = false))}
-      >
-        <Icon name="bookmark" fill={!!marked} />
-      </button>
-      {#if document.fullscreenEnabled}
-        <button class="btn icon" aria-label="Full screen" aria-pressed={full} onclick={fullscreen}><Icon name="expand" /></button>
-      {/if}
-      {#if thisDevice() === 'computer'}
-        <button class="btn icon" aria-label="Show keyboard shortcuts" onclick={() => ((help = true), (overlay = false))}><Icon name="info" /></button>
-      {/if}
-      {#if p.zones !== 'off'}
-        <button class="btn icon" aria-label="Show the tap zones" onclick={() => ((zones = true), (overlay = false))}><Icon name="grid" /></button>
-      {/if}
+      {#if !(banded() && display.narrow)}{@render extras()}{/if}
       <button class="btn icon" aria-label="Hide the controls" onclick={() => (overlay = false)}><Icon name="close" /></button>
     </div>
-    <div class="bar bottom">
+    <div class="bar bottom" out:away={{ y: 100 }}>
       {#if note}
         <p role="status">{note}{#if info.skipped && warned === info.chapter.id}{' '}<a class="link" href={elsewhere}>Find elsewhere</a>{/if}</p>
       {/if}
@@ -1603,11 +1665,12 @@
         <div class="scrub">
           {#if peek !== null}
             <!-- While the slider is dragged, the page under it is shown small; the reader turns to it on letting go. -->
-            <div class="peek" aria-hidden="true" style:--at={count > 1 ? peek / (count - 1) : 0} class:rtl={mode === 'rtl'}>
+            <div class="peek" aria-hidden="true" style:--lean="{lean}deg" style:--at={count > 1 ? peek / (count - 1) : 0} class:rtl={mode === 'rtl'}>
               <img src={src(start + peek)} alt="" draggable="false" />
               <strong>{peek + 1}</strong>
             </div>
           {/if}
+          {#if banded()}<Pages {count} at={peek ?? index - start} rtl={mode === 'rtl'} />{/if}
           <input
             type="range"
             min="0"
@@ -1620,7 +1683,7 @@
             oninput={(e) => {
               const to = Number(e.currentTarget.value);
               if (peek === null) show(start + to);
-              else peek = to;
+              else drag(to);
             }}
             onpointerup={(e) => {
               if (peek !== null) show(start + Number(e.currentTarget.value));
@@ -1629,12 +1692,12 @@
             onpointercancel={() => (peek = null)}
           />
         </div>
-        <strong class="count">{num(reached)} / {count}</strong>
+        <strong class="count">{#if banded()}<Rolls value="{num(reached)} / {count}" />{:else}{num(reached)} / {count}{/if}</strong>
         <button class="btn icon" aria-label="Next chapter" disabled={!info.next} onclick={() => jump(info?.next)}>
           <Icon name="last" />
         </button>
       </div>
-      <div class="line">
+      <div class="line" class:cut={banded()} class:tools={banded()}>
         <select class="btn" aria-label="Chapter" value={id} onchange={(e) => pick(Number(e.currentTarget.value))}>
           {#each info.chapters as chapter (chapter.id)}
             <option value={chapter.id}>{chapter.name}</option>
@@ -1644,6 +1707,7 @@
           {#each MODES as [value, label] (value)}<option {value}>{label}</option>{/each}
         </select>
         <button class="btn" aria-pressed={auto} onclick={toggleAuto}><Icon name={auto ? 'pause' : 'play'} size={16} fill />Auto</button>
+        {#if banded() && display.narrow}{@render extras()}{/if}
         <button class="btn icon" aria-label="Reader settings" onclick={() => ((panel = true), (overlay = false))}><Icon name="sliders" /></button>
         <button class="btn icon" aria-label={canShare ? `Share page ${num(reached)}` : `Download page ${num(reached)}`} disabled={handing} onclick={handPage}>
           <Icon name={canShare ? 'share' : 'download'} />
@@ -1658,7 +1722,7 @@
 
   {#if panel && info && ready}
     {@const entry = KINDS.find((each) => each.id === kind) ?? KINDS[0]}
-    <div class="sheet" role="dialog" aria-modal="true" aria-label="Reader settings" tabindex="-1" use:focusIn>
+    <div class="sheet" role="dialog" aria-modal="true" aria-label="Reader settings" tabindex="-1" use:focusIn out:away={vw > 700 ? { x: 100 } : { y: 100 }}>
       <header>
         <strong class="display caps">Reader</strong>
         <button class="btn icon" aria-label="Close the settings" onclick={() => (panel = false)}><Icon name="close" /></button>
@@ -1933,7 +1997,7 @@
     gap: 12px;
     width: min(440px, calc(100% - 32px));
     padding: 16px;
-    border: 3px solid var(--ink);
+    border: var(--frame);
     background: var(--paper);
     color: var(--ink);
     box-shadow: var(--sh-5);
@@ -2035,6 +2099,96 @@
     font-size: 14px;
     font-weight: 900;
     text-align: center;
+  }
+
+  /* ---------- Obi: what comes next is on the band ---------- */
+
+  .onward {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    align-self: stretch;
+    padding: 24px 18px 26px;
+    overflow: hidden;
+    border: solid var(--edge);
+    border-width: 2px 0;
+    background: var(--spot);
+  }
+
+  .onward > :global(:not(.lines)) {
+    position: relative;
+  }
+
+  .onward .lines {
+    position: absolute;
+    inset: 0;
+  }
+
+  /* Drawn as it comes into sight: the lines run in, then the name and the button come up. */
+  @media (prefers-reduced-motion: no-preference) {
+    .onward:global(:not(.in)) .lines {
+      opacity: 0;
+    }
+
+    .onward:global(.in) {
+      .lines {
+        animation: draw-in 0.3s steps(4);
+      }
+
+      .display {
+        animation: comes-up 0.42s var(--spring);
+      }
+
+      .btn {
+        animation: comes-up 0.42s var(--spring) 0.08s backwards;
+      }
+    }
+  }
+
+  @keyframes draw-in {
+    from {
+      opacity: 0;
+      transform: scale(1.35);
+    }
+  }
+
+  @keyframes comes-up {
+    from {
+      transform: translateY(26px);
+    }
+  }
+
+  .onward .display {
+    font-size: 28px;
+    overflow-wrap: anywhere;
+  }
+
+  .onward .btn {
+    min-width: 220px;
+    min-height: 52px;
+  }
+
+  .tail:has(.onward) {
+    padding-right: 0;
+    padding-left: 0;
+  }
+
+  .break:has(.onward) {
+    max-width: none;
+    padding: 28px 0;
+    gap: 18px;
+    opacity: 1;
+  }
+
+  .break .onward .display {
+    font-size: 24px;
+  }
+
+  .sideways .onward {
+    align-self: center;
+    width: 320px;
   }
 
   /* Larger than the one in a button, and in colors that show on a page of any color. */
@@ -2273,7 +2427,7 @@
     align-items: center;
     width: 96px;
     padding: 4px;
-    border: 3px solid var(--ink);
+    border: var(--frame);
     background: var(--paper);
     box-shadow: var(--sh-4);
     pointer-events: none;
@@ -2317,7 +2471,7 @@
     display: flex;
     flex-direction: column;
     width: min(420px, 100%);
-    border-left: 3px solid var(--ink);
+    border-left: var(--part);
     background: var(--paper);
     color: var(--ink);
   }
@@ -2328,7 +2482,7 @@
     align-items: center;
     justify-content: space-between;
     padding: 10px 12px 10px 16px;
-    border-bottom: 3px solid var(--ink);
+    border-bottom: var(--part);
     font-size: 20px;
   }
 
@@ -2383,7 +2537,7 @@
     max-height: calc(100% - 32px);
     padding: 12px 16px 16px;
     overflow-y: auto;
-    border: 3px solid var(--ink);
+    border: var(--frame);
     background: var(--paper);
     color: var(--ink);
     box-shadow: var(--sh-5);
@@ -2416,7 +2570,7 @@
     display: inline-block;
     min-width: 26px;
     padding: 1px 6px;
-    border: 2px solid var(--ink);
+    border: var(--frame-thin);
     background: var(--surface);
     font-family: inherit;
     font-size: 13px;
@@ -2436,8 +2590,225 @@
       width: auto;
       max-height: 62dvh;
       animation-name: from-bottom;
-      border-top: 3px solid var(--ink);
+      border-top: var(--part);
       border-left: 0;
+    }
+  }
+
+  /* ---------- Obi ---------- */
+
+  /* The bar at the top is the menu's: ink, whatever the page. The one at the foot is paper. */
+  .obi .top {
+    padding-block: 8px;
+    border: 0;
+    background: var(--bar);
+    color: var(--on-bar);
+  }
+
+  .obi .bottom {
+    gap: 10px;
+    padding-top: 14px;
+    border-top-width: 2px;
+  }
+
+  .obi .top :focus-visible {
+    outline-color: var(--on-bar);
+    outline-offset: -5px;
+  }
+
+  .obi .top .btn[aria-pressed='true'] {
+    border-color: transparent;
+    background: var(--on-bar);
+    color: var(--bar);
+  }
+
+  .obi .what strong {
+    font: 400 17px/1.45 'Dela Gothic One', 'Arial Black', sans-serif;
+  }
+
+  .obi .what span {
+    opacity: 0.8;
+  }
+
+  .obi .line {
+    flex-wrap: nowrap;
+  }
+
+  .obi .line.cut {
+    flex-wrap: wrap;
+  }
+
+  .obi .cut select {
+    flex: 1 1 200px;
+  }
+
+  .obi .cut .icon {
+    min-width: 48px;
+  }
+
+  .obi .scrub {
+    align-items: center;
+    height: 48px;
+  }
+
+  /* The slider itself lies unseen over the pages, so that keys, fingers and screen readers have all they had. */
+  .obi .scrub input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  .obi .scrub:has(input:focus-visible) {
+    outline: 3px solid var(--ink);
+    outline-offset: 3px;
+  }
+
+  .obi .count {
+    display: flex;
+    justify-content: center;
+    min-width: 78px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .obi .peek {
+    transform: rotate(var(--lean, 0deg));
+    transform-origin: 50% 100%;
+  }
+
+  /* Over pages of any color: what is read is light, on a dark ground of its own. */
+  .obi .progress {
+    background: rgb(17 17 17 / 0.62);
+  }
+
+  .obi .progress span {
+    flex: 1;
+    background: #f1f1ec;
+    transform-origin: 0 50%;
+  }
+
+  .obi .progress.rtl span {
+    transform-origin: 100% 50%;
+  }
+
+  .obi .hud {
+    display: flex;
+    padding: 4px 12px 5px;
+    background: rgb(17 17 17 / 0.82);
+  }
+
+  .obi .flash:not(.arrives) {
+    background: rgb(17 17 17 / 0.88);
+  }
+
+  /* A chapter that begins is something to read: its name comes on the band. */
+  .arrives {
+    top: 0;
+    right: 0;
+    left: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 58px;
+    padding: 8px 18px;
+    border-bottom: 2px solid var(--edge);
+    overflow: hidden;
+    background: var(--spot);
+    color: var(--on-spot);
+    transform: none;
+  }
+
+  .arrives strong {
+    position: relative;
+    overflow: hidden;
+    font-size: clamp(17px, 2.4vw, 24px);
+    line-height: 1.4;
+    text-overflow: ellipsis;
+  }
+
+  .obi .sheet header strong,
+  .obi .keys header strong {
+    font-size: 22px;
+  }
+
+  .obi .spinner {
+    width: 54px;
+    height: 38px;
+    border-width: 2.5px;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .obi .bar.top {
+      animation: from-top 0.26s var(--glide);
+    }
+
+    .obi .bar.bottom {
+      animation: from-bottom 0.26s var(--glide);
+    }
+
+    .obi .note,
+    .obi .keys {
+      animation: lands 0.3s var(--spring);
+    }
+
+    .obi .peek {
+      transition: transform 0.26s var(--spring);
+      animation: pops 0.24s var(--spring);
+    }
+
+    .obi .progress span {
+      transition: transform 0.3s var(--glide);
+    }
+
+    .obi .flash:not(.arrives) {
+      animation: drops 0.28s var(--spring);
+    }
+
+    .arrives {
+      animation: from-top 0.3s var(--glide);
+    }
+
+    .arrives strong {
+      animation: rise 0.36s var(--spring) 0.12s backwards;
+    }
+  }
+
+  @keyframes lands {
+    from {
+      opacity: 0;
+      transform: translate(-50%, -42%) scale(0.96);
+    }
+  }
+
+  @keyframes pops {
+    from {
+      opacity: 0;
+      transform: translateY(18px) scale(0.7);
+    }
+  }
+
+  @keyframes drops {
+    from {
+      opacity: 0;
+      transform: translate(-50%, -120%);
+    }
+  }
+
+  /* On a phone the tools fill whole lines: the chapter, then how it is read, then the rest. */
+  @media (max-width: 640px) {
+    .obi .cut select:first-child {
+      flex-basis: 100%;
+    }
+
+    .obi .cut select {
+      flex-basis: 55%;
+    }
+
+    .obi .count {
+      min-width: 60px;
     }
   }
 </style>

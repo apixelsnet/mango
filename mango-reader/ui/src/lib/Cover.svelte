@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { hash } from './util';
+  import { printOf, readBack } from './obi/back.svelte';
+  import { banded } from './theme.svelte';
+  import { hash, smallCover } from './util';
 
   // Behind every cover sits a printed stand-in: a color and the title's first
   // character. It shows while the image loads, and stays when there is none.
@@ -15,15 +17,22 @@
   // Grids and lists show the cover's small copy; `full` asks for the cover itself.
   let { src: given, title, tilt = false, full = false }: { src: string | null; title: string; tilt?: boolean; full?: boolean } = $props();
 
-  const src = $derived(given && !full && /\/cover(\?|$)/.test(given) ? given + (given.includes('?') ? '&' : '?') + 'size=small' : given);
+  const src = $derived(given && !full ? smallCover(given) : given);
   let failedSrc = $state<string | null>(null);
-  const print = $derived(PRINTS[hash(title) % PRINTS.length]);
+  const print = $derived.by(() => {
+    if (!banded()) return PRINTS[hash(title) % PRINTS.length];
+    // The same as its spine, so that a book without a cover is one book from both sides.
+    const { back, text } = printOf(title);
+    return [back, text];
+  });
   const glyph = $derived([...title.trim()][0]?.toUpperCase() ?? '?');
 
   /** Fades the picture in when it comes from the network; one the browser has is there at once. */
   function arrives(img: HTMLImageElement) {
-    if (img.complete && img.naturalWidth) return;
-    const done = () => img.classList.remove('waiting');
+    // Its color is the title's own in Obi: on its spine, its volumes, its category.
+    const seen = () => banded() && given && img.naturalWidth && readBack(given, img);
+    if (img.complete && img.naturalWidth) return void seen();
+    const done = () => (img.classList.remove('waiting'), seen());
     img.classList.add('waiting');
     img.addEventListener('load', done, { once: true });
     img.addEventListener('error', done, { once: true });

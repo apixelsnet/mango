@@ -182,17 +182,17 @@
     place-items: center;
     width: 40px;
     height: 40px;
-    border: 3px solid var(--ink);
-    border-radius: 50%;
-    background: var(--spot);
-    color: var(--on-spot);
+    border: var(--frame);
+    border-radius: var(--round);
+    background: var(--mark);
+    color: var(--on-mark);
   }
 
   .step {
     margin-right: auto;
     font-size: 14px;
     font-weight: 900;
-    letter-spacing: 0.06em;
+    letter-spacing: calc(0.06em * var(--loose));
   }
 
   .where { color: var(--muted); }

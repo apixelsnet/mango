@@ -1,5 +1,6 @@
 <script lang="ts">
   import { get, message, send, type Queue, type Queued } from '../lib/api';
+  import { banded } from '../lib/theme.svelte';
   import Icon from '../lib/Icon.svelte';
   import Notice from '../lib/Notice.svelte';
   import { shortOf, toCome } from '../lib/queue';
@@ -78,7 +79,7 @@
       <strong>{queue.length} in the queue{data?.paused ? ', paused' : data?.held || data?.asks || data?.stopped ? ', waiting' : ''}</strong>
     </div>
     {#if data}
-      <div class="tools">
+      <div class="tools" class:cut={banded()}>
         {#if data.paused}
           <button class="btn spot" onclick={() => act('POST', '/downloads/resume')}><Icon name="play" size={18} fill />Resume</button>
         {:else}
@@ -124,7 +125,7 @@
         Nothing is waiting. Chapters are queued from a title’s page, from Updates, or by themselves for titles set to download new chapters.
       </Notice>
     {:else}
-      <ul class="rows">
+      <ul class="rows queue">
         {#each queue as entry (entry.chapterId)}
           {@const at = places.get(entry.chapterId) ?? -1}
           <li>

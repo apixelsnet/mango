@@ -2,6 +2,30 @@
 
 What changed for people who read with Mango, in plain words. Changes to how Mango is built and tested are left out; the release pages list every pull request. Versions follow `MAJOR.MINOR.PATCH`. Notes for versions before 1.5.2 are on the [releases page](https://github.com/apixelsnet/mango/releases).
 
+## 1.9.0 — 2026-12-26
+
+### Added
+- **A new look, Obi**, named after the paper band around a Japanese paperback. The band in your accent color marks what there is to read: where to go on, what is new, how many chapters wait. Each part of Mango has a color of its own in the menu. All of it works with your theme, your accent and your custom colors, light or dark.
+- **The look you know is one press away**: Settings › Appearance › Design › Classic. Nothing about it has changed.
+- **Your library as a shelf of spines.** The third view beside covers and list. "Taller books for longer series" in Settings › Library lets long series stand out.
+- **All the titles you are in the middle of** stand beside the one you read last, and go on from there.
+- **Updates by day, as books.** Press a title to start its oldest new chapter, or its cover to see the title.
+- **Volumes on a shelf** on a title's page, where its source names them. Press one to see its chapters alone.
+- **Stats in the new look**: what you have read on a band, your library as one bar, and each month a book on a shelf.
+- **Reading in the new look.** Pages turn like paper, the slider is your chapter's pages standing side by side, a saved page wears a ribbon, and the chapter that begins is named on the band. "Turn pages like paper" in the reader's settings switches the turning off.
+- **Books that move**: they turn, lean and slide as you go through them, open a little under the mouse, and go along to their own page when you press them. "Reduce motion" turns all of it off.
+- **Categories show what is in them**: the menu of all categories draws a few books of each, in their covers' colors.
+- **Continue reading can be switched off**: Settings › Library › Library page takes it off the top of the library, in both looks.
+- **Section colors**, a switch for the colors of the menu, and a preview of your colors in Settings.
+
+### Changed
+- **Adding a repository starts with a button.** The field for its address shows when you press it.
+- **Lists use the room of a wide window**: extensions, sources and history go on in a second column.
+
+### Fixed
+- **Remote backups**: a destination picked right after opening Settings › Sources is no longer reset when the saved one loads.
+- **Fields that a button brings up have the cursor in them**: the folder of a source, the library's search on a phone, the note of a saved page.
+
 ## 1.8.2 — 2026-12-24
 
 ### Fixed

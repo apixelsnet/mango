@@ -13,6 +13,7 @@
     download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
     check: '<path d="m5 12 5 5 9-10"/>',
     grid: '<rect x="4" y="4" width="6" height="6"/><rect x="14" y="4" width="6" height="6"/><rect x="4" y="14" width="6" height="6"/><rect x="14" y="14" width="6" height="6"/>',
+    spines: '<path d="M4 4h4v16H4zM10 4h4v16h-4zM17 5l3.5.8-3 14.5-3.5-.8"/>',
     list: '<path d="M4 6h16M4 12h16M4 18h16"/>',
     globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>',
     pin: '<path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7"/>',
@@ -29,6 +30,7 @@
     pause: '<path d="M8 5v14M16 5v14"/>',
     play: '<path d="M7 5l12 7-12 7z"/>',
     expand: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+    fall: '<path d="M12 4v15M6 13l6 6 6-6"/>',
     up: '<path d="M5 15l7-7 7 7"/>',
     down: '<path d="M5 9l7 7 7-7"/>',
     clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
@@ -47,7 +49,7 @@
   let { name, size = 20, stroke = 2.5, fill = false }: { name: IconName; size?: number; stroke?: number; fill?: boolean } = $props();
 </script>
 
-<svg width={size} height={size} viewBox="0 0 24 24" fill={fill ? 'currentColor' : 'none'} stroke="currentColor" stroke-width={stroke} aria-hidden="true">
+<svg data-icon={name} width={size} height={size} viewBox="0 0 24 24" fill={fill ? 'currentColor' : 'none'} stroke="currentColor" stroke-width={stroke} aria-hidden="true">
   {@html SHAPES[name]}
 </svg>
 

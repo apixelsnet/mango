@@ -230,7 +230,7 @@
     margin: 0;
     padding: 10px 14px;
     overflow: visible;
-    border: 2px solid var(--ink);
+    border: var(--frame-thin);
     background: var(--surface);
     box-shadow: var(--sh-4);
   }

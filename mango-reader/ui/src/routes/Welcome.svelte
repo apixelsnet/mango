@@ -159,8 +159,8 @@
   .mark {
     display: inline-block;
     padding: 0 0.12em;
-    background: var(--spot);
-    color: var(--on-spot);
+    background: var(--mark);
+    color: var(--on-mark);
     line-height: 1;
   }
 
@@ -204,7 +204,7 @@
     column-gap: 32px;
     margin: 0;
     padding: 0;
-    border-top: 3px solid var(--ink);
+    border-top: var(--part);
     list-style: none;
   }
 
@@ -213,7 +213,7 @@
     flex-direction: column;
     gap: 4px;
     padding: 14px 0;
-    border-bottom: 2px solid var(--ink);
+    border-bottom: var(--row);
   }
 
   .features strong {

@@ -130,7 +130,7 @@ A test in `api.rs` checks that every route the server answers is listed here.
 
 | Route | What it does |
 |---|---|
-| `GET /api/library` | Every library title with its counts, and the categories |
+| `GET /api/library` | Every library title with its counts, the categories, and where to go on reading: `resume` for the title read last, `open` for up to six others in progress |
 | `POST /api/library/bulk` | One change to many titles at once: `{action, ids}` |
 | `GET /api/categories` | The categories |
 | `POST /api/categories` | Adds one: `{name, parent}` |

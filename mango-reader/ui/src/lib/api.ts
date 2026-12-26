@@ -236,7 +236,8 @@ export type Resume = {
   pageCount: number | null;
 };
 
-export type Library = { items: LibraryItem[]; categories: Category[]; resume: Resume | null };
+/** `open` is where the other titles in progress go on, the one read last first. A library kept from before Mango sent it has none. */
+export type Library = { items: LibraryItem[]; categories: Category[]; resume: Resume | null; open?: Resume[] };
 
 export type HistoryEntry = {
   chapterId: number;

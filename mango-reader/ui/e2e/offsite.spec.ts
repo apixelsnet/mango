@@ -71,6 +71,44 @@ test('a kept secret is asked for again when the address or the name changes', as
   await expect.poll(sent).toBe(2);
 });
 
+test('a destination picked before the saved one has loaded stays picked', async ({ page }) => {
+  // The answer about what is saved comes when the test says so.
+  let answer = () => {};
+  await page.route('**/api/backups/remote', async (route) => {
+    if (route.request().method() === 'GET') await new Promise<void>((resolve) => (answer = resolve));
+    await route.continue();
+  });
+  const card = page.locator('section', { has: page.getByRole('heading', { name: 'Remote backups' }) });
+  const [kind, folder, name, password] = [card.getByRole('combobox', { name: 'Backup destination' }), card.getByRole('textbox', { name: 'Folder URL' }), card.getByRole('textbox', { name: 'User name' }), card.getByLabel('Password')];
+  const arrives = async () => {
+    const came = page.waitForResponse('**/api/backups/remote');
+    answer();
+    await (await came).finished();
+    await page.waitForTimeout(100);
+  };
+
+  await page.goto('/#/settings/sources');
+  await kind.selectOption('webdav');
+  await folder.fill('https://cloud.example.org/dav');
+  await arrives();
+  await expect(kind).toHaveValue('webdav');
+  await expect(folder).toHaveValue('https://cloud.example.org/dav');
+  await name.fill('me');
+  await password.fill('secret');
+  await card.getByRole('button', { name: 'Save' }).click();
+  await expect(card.getByRole('status')).toContainText('Last copied');
+
+  // With one saved, the rest of it fills in around what was picked.
+  await page.reload();
+  await kind.selectOption('webdav');
+  await folder.fill('https://other.example.org/dav');
+  await arrives();
+  await expect(folder).toHaveValue('https://other.example.org/dav');
+  await expect(name).toHaveValue('me');
+  await expect(card.getByRole('status')).toContainText('Last copied');
+  await expect(password).toHaveAttribute('placeholder', 'Enter the password again');
+});
+
 test('a WebDAV folder that turns the check away says why and keeps nothing', async ({ page }) => {
   await page.goto('/#/settings/sources');
   const card = page.locator('section', { has: page.getByRole('heading', { name: 'Remote backups' }) });

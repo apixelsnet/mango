@@ -109,6 +109,15 @@ Checked by unit tests (export and import, moving), `e2e/searches.spec.ts`, and o
 
 Checked: `e2e/linking.spec.ts`, and in a browser on a real source.
 
+## Spines, and the titles in progress (2026-12-26)
+
+- The library can be shown as spines on a shelf, beside covers and list: all of one size, in their covers' colors, banded with their unread chapters. Size said how long a series is at first, and the shelf looked uneven: one of 340 chapters took the room of three. "Taller books for longer series" (Settings › Library › Library page, `library.tall`, off by default) lets a book stand taller in five steps, under 25 chapters and from 25, 60, 120 and 250, here and beside the band. Books stay equally thick. It is a view of the Obi design (07); Classic shows covers for it. A full shelf is filled to its end, and no spine is thinner than 44 pixels.
+- **A category's little shelf** in the menu of all categories shows the books in it that were read last, four or on a phone three, each in its own cover's color and as tall as it is long, in the same five steps (`level()` in `lib/obi/back.svelte.ts`). Covers that have not been on the screen are fetched for their color when the menu opens: the small copies, four at a time, each once, and the menu does not wait for them.
+- **Continue reading can be switched off**: Settings › Library › Library page (`library.resume`, on by default, for the account and in both designs). The strip with Resume on a phone goes with it.
+- `GET /api/library` gives `open`, the other titles in progress, up to six, the one read last first. It is worked out as `resume` is and leaves out the same titles: removed from the library, merged into another, past an account's limits, or read to the end.
+
+Checked by unit tests and `e2e/obi.spec.ts`.
+
 ## When something is refused (2026-12-24)
 
 - **The reason is told where it is seen.** An action that did not work says "That did not work: …" with its reason at the foot of the screen (`fail()` in `lib/undoing.svelte.ts`), wherever the page was scrolled to. What was shown ahead of the answer goes back: a pin, a folder, a setting, a queued chapter, a title added. Only a screen, or a part of it, that could not load shows a notice in its place, with "Try again".

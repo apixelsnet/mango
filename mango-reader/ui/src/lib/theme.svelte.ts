@@ -1,11 +1,16 @@
 // The theme: three colors picked by the owner, the rest derived.
 // See docs/features/07-themes.md.
 
+import { AREAS, contrast, luminance, mix, print, quiet, type Area } from './colors';
 import { prefs, setPref } from './prefs.svelte';
 
 export type Palette = { paper: string; ink: string; surface: string };
 
+/** How Mango is drawn. Obi: paper bands, section colors, spines. Classic: ink boxes and hard shadows. */
+export type Design = 'obi' | 'classic';
+
 export type Theme = {
+  design: Design;
   /** Which of the two palettes shows: the system's choice, or one fixed. */
   follow: 'system' | 'light' | 'dark';
   /** A preset name, or "Custom". */
@@ -13,9 +18,17 @@ export type Theme = {
   dark: string;
   spot: string;
   custom: { paper: string; ink: string };
+  /** Classic only: the hard shadows. */
   shadows: boolean;
+  /** Obi only: a paper of its own for each part of Mango. */
+  sections: boolean;
   dots: boolean;
 };
+
+export const DESIGNS: [Design, string][] = [
+  ['obi', 'Obi'],
+  ['classic', 'Classic'],
+];
 
 export const PRESETS: Record<string, Palette> = {
   Paper: { paper: '#F1F1EC', ink: '#111111', surface: '#FFFFFF' },
@@ -36,6 +49,7 @@ export const SPOTS: Record<string, string> = {
 };
 
 export const DEFAULT_THEME: Theme = {
+  design: 'obi',
   // Day until the reader picks otherwise; System and Night are a choice in Settings.
   follow: 'light',
   light: 'Paper',
@@ -43,6 +57,7 @@ export const DEFAULT_THEME: Theme = {
   spot: '#FFC400',
   custom: { paper: '#F1F1EC', ink: '#111111' },
   shadows: true,
+  sections: true,
   dots: true,
 };
 
@@ -51,41 +66,19 @@ const system = matchMedia('(prefers-color-scheme: dark)');
 
 export const isHex = (value: unknown): value is string => typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value);
 
-function channels(hex: string): number[] {
-  const n = parseInt(hex.slice(1), 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
-
-export function luminance(hex: string): number {
-  const [r, g, b] = channels(hex).map((c) => {
-    const v = c / 255;
-    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-  });
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-
-/** WCAG contrast ratio, 1 to 21. */
-export function contrast(a: string, b: string): number {
-  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
-  return (hi + 0.05) / (lo + 0.05);
-}
-
-function mix(a: string, b: string, share: number): string {
-  const [from, to] = [channels(a), channels(b)];
-  return '#' + from.map((c, i) => Math.round(c + (to[i] - c) * share).toString(16).padStart(2, '0')).join('');
-}
-
 /** Fills in what is missing or broken, so a half-saved or hand-edited theme still works. */
 export function sound(raw: unknown): Theme {
   const t = { ...DEFAULT_THEME, ...(raw && typeof raw === 'object' ? (raw as Partial<Theme>) : {}) };
   const known = (name: unknown) => name === 'Custom' || (typeof name === 'string' && name in PRESETS);
   return {
+    design: t.design === 'classic' ? 'classic' : 'obi',
     follow: t.follow === 'system' || t.follow === 'dark' ? t.follow : 'light',
     light: known(t.light) ? t.light : DEFAULT_THEME.light,
     dark: known(t.dark) ? t.dark : DEFAULT_THEME.dark,
     spot: isHex(t.spot) ? t.spot : DEFAULT_THEME.spot,
     custom: isHex(t.custom?.paper) && isHex(t.custom?.ink) ? { paper: t.custom.paper, ink: t.custom.ink } : DEFAULT_THEME.custom,
     shadows: t.shadows !== false,
+    sections: t.sections !== false,
     dots: t.dots !== false,
   };
 }
@@ -107,26 +100,56 @@ function stored(): Theme {
 
 export const theme = $state<{ value: Theme }>({ value: stored() });
 
+/** Whether Obi is the design on screen: for the parts that are built another way, not only drawn. */
+export const banded = () => theme.value.design === 'obi';
+
 /** The palette name in use right now. */
 export function activeName(t: Theme = theme.value): string {
   const dark = t.follow === 'dark' || (t.follow === 'system' && system.matches);
   return dark ? t.dark : t.light;
 }
 
+/** What only Obi is drawn with; Classic takes these off again. */
+function obi(t: Theme, colors: Palette): Record<string, string> {
+  const p = print(colors.paper, colors.ink, t.spot, t.sections);
+  const paper = colors.paper;
+  return {
+    '--surface': activeName(t) === 'Custom' ? p.surface : colors.surface,
+    '--on-spot': p.onSpot,
+    '--bar': p.bar,
+    '--off-spot': p.offSpot,
+    '--edge': p.edge,
+    '--rays': p.rays,
+    '--on-bar': p.onBar,
+    '--fill': p.fill,
+    '--quiet': quiet(paper, colors.ink, 0.68),
+    '--rule': mix(paper, colors.ink, 0.24),
+    '--hair': p.dark ? 'rgb(255 255 255 / 0.2)' : 'rgb(0 0 0 / 0.3)',
+    ...Object.fromEntries(AREAS.flatMap((id) => [[`--tab-${id}`, p.tabs[id]], [`--cloth-${id}`, p.cloths[id]]])),
+  };
+}
+
 export function apply(t: Theme = theme.value) {
   const colors = palette(t, activeName(t));
   const root = document.documentElement;
-  root.style.setProperty('--paper', colors.paper);
-  root.style.setProperty('--ink', colors.ink);
-  root.style.setProperty('--surface', colors.surface);
-  root.style.setProperty('--spot', t.spot);
-  // Text on the spot color is whichever of dark and light reads better.
-  root.style.setProperty('--on-spot', contrast(t.spot, '#111111') >= contrast(t.spot, '#FFFFFF') ? '#111111' : '#FFFFFF');
-  // A phone draws its own clock in white over an app opened from its home screen: the band behind it is the darker of the two.
-  root.style.setProperty('--bar', luminance(colors.paper) < luminance(colors.ink) ? colors.paper : colors.ink);
-  for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.setAttribute('content', colors.paper);
+  const night = luminance(colors.paper) < luminance(colors.ink);
+  const plain: Record<string, string> = {
+    '--paper': colors.paper,
+    '--ink': colors.ink,
+    '--surface': colors.surface,
+    '--spot': t.spot,
+    // Text on the spot color is whichever of dark and light reads better.
+    '--on-spot': contrast(t.spot, '#111111') >= contrast(t.spot, '#FFFFFF') ? '#111111' : '#FFFFFF',
+    // A phone draws its own clock in white over an app opened from its home screen: the band behind it is the darker of the two.
+    '--bar': night ? colors.paper : colors.ink,
+  };
+  const extra = obi(t, colors);
+  for (const [name, value] of Object.entries(t.design === 'obi' ? { ...plain, ...extra } : plain)) root.style.setProperty(name, value);
+  if (t.design !== 'obi') for (const name of Object.keys(extra)) if (!(name in plain)) root.style.removeProperty(name);
+  for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.setAttribute('content', root.style.getPropertyValue('--paper'));
   root.style.colorScheme = luminance(colors.paper) < 0.4 ? 'dark' : 'light';
   root.dataset.themed = 'yes';
+  root.dataset.design = t.design;
   root.dataset.shadows = t.shadows ? 'on' : 'off';
   root.dataset.dots = t.dots ? 'on' : 'off';
 }

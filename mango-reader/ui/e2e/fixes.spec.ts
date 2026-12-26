@@ -47,11 +47,13 @@ test('a place Mango did not take in waits in the browser and goes once Mango ans
   expect(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('mango-unsent-')).length)).toBe(0);
 });
 
-test('library bulk actions touch only the titles still shown', async ({ page }) => {
+test('library bulk actions touch only the titles still shown', async ({ page, isMobile }) => {
   await page.goto('/#/');
   await expect(page.getByText('Test title 2').first()).toBeVisible();
+  if (isMobile) await page.getByRole('button', { name: 'Filter and order' }).click();
   await page.getByRole('button', { name: 'Select', exact: true }).click();
   await page.getByRole('button', { name: 'All shown' }).click();
+  if (isMobile) await page.getByRole('button', { name: 'Search the library' }).click();
   await page.getByPlaceholder('Search the library').fill('Test title 2');
   await page.getByRole('button', { name: 'Download unread' }).click();
   await expect.poll(async () => (await writes(page)).find((w) => w.path === '/api/library/bulk')?.body).toEqual({ ids: [2], action: 'download' });

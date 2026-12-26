@@ -74,8 +74,8 @@
     background: #ffffff;
     font-size: 18px;
     font-weight: 900;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
+    letter-spacing: calc(0.08em * var(--loose));
+    text-transform: var(--capitals);
     transform: translate(-50%, -50%);
   }
 

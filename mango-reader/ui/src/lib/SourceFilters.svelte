@@ -189,7 +189,7 @@
   hr {
     margin: 4px 0;
     border: 0;
-    border-top: 2px solid var(--ink);
+    border-top: var(--row);
   }
 
   .row {
@@ -208,7 +208,7 @@
   }
 
   .group {
-    border: 2px solid var(--ink);
+    border: var(--frame-thin);
   }
 
   summary {
