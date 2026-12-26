@@ -1279,6 +1279,14 @@
         </section>
 
         <section class="card">
+          <CardHead title="Library page" />
+          <div class="set" data-tips>
+            <What label="Continue reading" tip="Shows the title you read last at the top of the library, with a button to go on." />
+            <div class="how">{@render toggle(pref('library.resume', true), 'Continue reading', () => save('library.resume', !pref('library.resume', true)))}</div>
+          </div>
+        </section>
+
+        <section class="card">
           <CardHead title="Title page" />
           <div class="set" data-tips>
             <What label="Expand summaries" tip="Shows the full summary instead of the first few lines." />

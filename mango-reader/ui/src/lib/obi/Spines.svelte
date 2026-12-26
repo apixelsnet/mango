@@ -1,11 +1,11 @@
-<!-- The library as it stands on a shelf: every title by its back. Each row fills the shelf from
-     end to end, a longer series wider and taller. -->
+<!-- The library as it stands on a shelf: every title by its back. All are equally thick, and
+     a longer series stands taller, in steps. -->
 <script lang="ts">
   import type { LibraryItem } from '../api';
   import { display } from '../display.svelte';
   import Icon from '../Icon.svelte';
   import { says } from '../problems';
-  import { bulk } from './back.svelte';
+  import { level } from './back.svelte';
   import Spine from './Spine.svelte';
 
   let { items, picked = {}, onpick }: { items: LibraryItem[]; picked?: Record<number, boolean>; /** Sees each press first: while picking, it selects the title. */ onpick?: (event: MouseEvent, id: number) => void } = $props();
@@ -15,33 +15,15 @@
   const [GAP, SIDE] = [2, 6];
   const scale = $derived({ small: 0.84, medium: 1, large: 1.2 }[display.value.covers]);
 
-  /** Books are put on a shelf until it is full, then pressed together or apart to fill it. The last one ends where it ends. */
+  /** As many to a shelf as fit, all of one thickness, which fills the shelf from end to end. The last shelf ends where it ends. */
   const rows = $derived.by(() => {
     if (!room) return [];
+    const free = room - 2 * SIDE + GAP;
     // Never thinner than a finger.
-    const wide = (item: LibraryItem) => Math.max(44, (small ? 40 + Math.min(300, item.total) * 0.11 : 52 + Math.min(400, item.total) * 0.27) * scale);
-    const high = (item: LibraryItem) => Math.round((small ? 214 + 42 * bulk(item.total) : 328 + 36 * bulk(item.total)) * scale);
-    const out: { item: LibraryItem; w: number; h: number }[][] = [];
-    let row: LibraryItem[] = [];
-    const close = (last: boolean) => {
-      const free = room - 2 * SIDE - GAP * (row.length - 1);
-      const sum = row.reduce((total, item) => total + wide(item), 0);
-      const k = last ? Math.min(1, free / sum) : free / sum;
-      out.push(row.map((item) => ({ item, w: Math.floor(wide(item) * k * 10) / 10, h: high(item) })));
-      row = [];
-    };
-    let used = 0;
-    for (const item of items) {
-      // Half a book over is pressed in, where books are wide; more goes to the next shelf.
-      if (row.length && used + wide(item) / (small ? 1 : 2) > room - 2 * SIDE) {
-        close(false);
-        used = 0;
-      }
-      row.push(item);
-      used += wide(item) + GAP;
-    }
-    if (row.length) close(true);
-    return out;
+    const each = Math.max(1, Math.floor(free / (Math.max(44, (small ? 46 : 58) * scale) + GAP)));
+    const w = Math.floor((free / each - GAP) * 10) / 10;
+    const high = (item: LibraryItem) => Math.round((small ? 204 + 56 * level(item.total) : 312 + 84 * level(item.total)) * scale);
+    return Array.from({ length: Math.ceil(items.length / each) }, (_, k) => items.slice(k * each, (k + 1) * each).map((item) => ({ item, w, h: high(item) })));
   });
 </script>
 
@@ -86,7 +68,7 @@
     padding: 12px 6px 0;
     border-bottom: 10px solid var(--ink);
     content-visibility: auto;
-    contain-intrinsic-size: auto 386px;
+    contain-intrinsic-size: auto 418px;
   }
 
   .stands {
@@ -128,6 +110,6 @@
     padding-right: 5px;
     padding-left: 5px;
     border-bottom-width: 8px;
-    contain-intrinsic-size: auto 276px;
+    contain-intrinsic-size: auto 280px;
   }
 </style>

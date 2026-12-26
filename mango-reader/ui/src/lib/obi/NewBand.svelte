@@ -6,7 +6,6 @@
   import { display } from '../display.svelte';
   import Icon from '../Icon.svelte';
   import Band from './Band.svelte';
-  import { bulk } from './back.svelte';
   import Rolls from './Rolls.svelte';
   import Spine from './Spine.svelte';
 
@@ -39,7 +38,7 @@
     {#if !display.narrow && beside.length}
       <nav class="pile pulls" aria-label="Then">
         {#each beside as { item, n } (item.mangaId)}
-          <a href="#/title/{item.mangaId}" aria-label="{item.title}, {n} new" title={item.title} style:height="{Math.round(250 + 26 * bulk(n * 24))}px"><Spine title={item.title} src={item.cover} {n} /></a>
+          <a href="#/title/{item.mangaId}" aria-label="{item.title}, {n} new" title={item.title}><Spine title={item.title} src={item.cover} {n} /></a>
         {/each}
       </nav>
     {/if}
@@ -102,6 +101,7 @@
 
   .pile a {
     width: 54px;
+    height: 264px;
   }
 
   .narrow {

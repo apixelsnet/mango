@@ -80,14 +80,14 @@ Checked in Chromium, a phone-sized Chromium and Firefox by `e2e/tips.spec.ts`, w
 | The paper of a screen | Which part of Mango it is: Library plain, Updates pink, Browse green, Downloads blue, History lilac. Its tab in the menu is cut from the same paper |
 | Ink in a bar or on a band | What has been read. The band in Stats is printed in ink: the accent is kept for what is still to read |
 | Screentone in a bar | The part left to read |
-| The size of a book | How many chapters there are: a longer series is taller and thicker |
+| How tall a book is | How many chapters there are, in five steps, in the library and its categories. Books are all equally thick, and all of one size on Updates |
 | Slanted edges | The menu's tabs, and only those |
 
 Lines are thin, corners square, headings in normal case. There are no shadows, no box around every button, and no capitals.
 
 **Where it differs from Classic in more than its drawing:**
 
-- **Library.** The band goes on with the title read last; the other titles in progress stand beside it as spines, and pressing one puts it on the band. On a phone the band is swiped, and a strip with Resume stays over the tabs once it is scrolled away. Categories that do not fit the line are behind a little shelf with their number. The covers can be turned to show their spines (04).
+- **Library.** The band goes on with the title read last, unless it is switched off in Settings › Library; the other titles in progress stand beside it as spines, and pressing one puts it on the band. On a phone the band is swiped, and a strip with Resume stays over the tabs once it is scrolled away. Categories that do not fit the line are behind a little shelf with their number. The covers can be turned to show their spines (04).
 - **Updates.** The band says how many chapters are new and starts with the one waiting longest. Under it each day is a section of books. A title's words open its oldest new chapter, its cover the title.
 - **A title.** The band runs across the page from the cover, with the chapter to go on with. A title with two or more named volumes has them on a shelf: pale when read, banded with what waits inside. Pressing one shows its chapters alone.
 - **Stats.** Chapters read and the days in a row are on a band. The library is one bar in three parts: read to the end, in progress, not begun. The last twelve months are the volumes of one series on a shelf, and sources, genres and status are piles of lying books, one color each (`lib/obi/Year.svelte`, `Pile.svelte`).

@@ -436,7 +436,9 @@
   <Notice {loading} {error} retry={load} />
 
   {#if data}
-    {#if data.resume && banded()}
+    {#if !pref('library.resume', true)}
+      <!-- Switched off in Settings › Library. -->
+    {:else if data.resume && banded()}
       <Reading list={[data.resume, ...(data.open ?? [])]} items={data.items} />
     {:else if data.resume}
       {@const r = data.resume}

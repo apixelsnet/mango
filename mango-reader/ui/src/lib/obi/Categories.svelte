@@ -6,7 +6,7 @@
   import type { Category, LibraryItem } from '../api';
   import { display } from '../display.svelte';
   import Icon from '../Icon.svelte';
-  import { backOf, bulk } from './back.svelte';
+  import { backOf, level } from './back.svelte';
   import LittleShelf from './LittleShelf.svelte';
   import { GLIDE, moves } from './moving';
 
@@ -174,7 +174,7 @@
 
 {#snippet books(list: LibraryItem[])}
   <span class="few" aria-hidden="true">
-    {#each list.slice(0, display.narrow ? 3 : 4) as item (item.id)}<i style:height="{Math.round(11 + 19 * bulk(item.total))}px" style:background={backOf(item.cover, item.title).back}></i>{/each}
+    {#each list.slice(0, display.narrow ? 3 : 4) as item (item.id)}<i style:height="{Math.round(11 + 19 * level(item.total))}px" style:background={backOf(item.cover, item.title).back}></i>{/each}
   </span>
 {/snippet}
 

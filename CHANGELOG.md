@@ -7,13 +7,14 @@ What changed for people who read with Mango, in plain words. Changes to how Mang
 ### Added
 - **A new look, Obi**, named after the paper band around a Japanese paperback. The band in your accent color marks what there is to read: where to go on, what is new, how many chapters wait. Each part of Mango has a paper of its own color, and works with your theme, your accent and your custom colors, light or dark.
 - **The look you know is one press away**: Settings › Appearance › Design › Classic. Nothing about it has changed.
-- **Your library as a shelf of spines.** The third view beside covers and list: the longer the series, the thicker the book.
+- **Your library as a shelf of spines.** The third view beside covers and list: the longer the series, the taller the book.
 - **All the titles you are in the middle of** stand beside the one you read last, and go on from there.
 - **Updates by day, as books.** Press a title to start its oldest new chapter, or its cover to see the title.
 - **Volumes on a shelf** on a title's page, where its source names them. Press one to see its chapters alone.
 - **Stats in the new look**: what you have read on a band, your library as one bar, and each month a book on a shelf.
 - **Reading in the new look.** Pages turn like paper, the slider is your chapter's pages standing side by side, a saved page wears a ribbon, and the chapter that begins is named on the band. "Turn pages like paper" in the reader's settings switches the turning off.
 - **Books that move**: they turn, lean and slide as you go through them, open a little under the mouse, and go along to their own page when you press them. "Reduce motion" turns all of it off.
+- **Continue reading can be switched off**: Settings › Library › Library page takes it off the top of the library, in both looks.
 - **Section colors**, a switch for the paper of each part, and a preview of your colors in Settings.
 
 ### Changed

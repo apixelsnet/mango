@@ -90,5 +90,7 @@ export function dress(color: string): Back {
   return { back: readable(color, text), text };
 }
 
-/** How big a book is for how much there is of it, from 0 to 1: a longer series stands taller and thicker. */
-export const bulk = (chapters: number) => Math.max(0, Math.min(1, (Math.sqrt(chapters) - 3) / (Math.sqrt(180) - 3)));
+/** From this many chapters on, a book stands a step taller. */
+const STEPS = [25, 60, 120, 250];
+/** How tall a book stands for its chapters, from 0 to 1 in five steps. Books are all equally thick. */
+export const level = (chapters: number) => STEPS.filter((from) => chapters >= from).length / STEPS.length;

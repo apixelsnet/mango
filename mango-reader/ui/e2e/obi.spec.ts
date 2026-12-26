@@ -150,6 +150,33 @@ test.describe('the library', () => {
     await expect(opener).toBeFocused();
   });
 
+  test('on a shelf all books are equally thick, and a longer series stands taller, in steps', async ({ page }) => {
+    const long = [3, 24, 25, 60, 120, 250, 900, 340, 26, 112];
+    await library(page, long.length);
+    await page.route('**/api/library', async (route) => {
+      const items = long.map((total, k) => ({ id: k + 1, title: `Book ${k + 1}`, cover: null, sourceName: 'Mock', status: 1, addedAt: -k, total, unread: k % 2, downloaded: 0, lastReadAt: 100 - k, latestAt: 0, categories: [(k % 2) + 1] }));
+      await route.fulfill({ json: { items, categories: [{ id: 1, name: 'Weekly', parent: null }, { id: 2, name: 'Daily', parent: null }], resume: null, open: [] } });
+    });
+    await page.goto('/#/');
+    await page.getByRole('button', { name: 'Spine view' }).click();
+    const sizes = async () => {
+      const found = new Map<number, [number, number]>();
+      for (const book of await page.locator('.board [data-book]').all()) found.set(Number(await book.getAttribute('data-book')), await book.evaluate((node: HTMLElement) => [node.offsetWidth, node.offsetHeight] as [number, number]));
+      return found;
+    };
+    await expect(page.locator('.board [data-book]')).toHaveCount(long.length);
+    const all = await sizes();
+    expect(new Set([...all.values()].map(([wide]) => wide)).size).toBe(1);
+    const high = (id: number) => all.get(id)![1];
+    expect(high(2)).toBe(high(1));
+    for (const [less, more] of [[2, 3], [3, 4], [4, 5], [5, 6]]) expect(high(more)).toBeGreaterThan(high(less));
+    expect(high(7)).toBe(high(6));
+    // In a category a book is as big as it is in the whole library.
+    await page.getByRole('group', { name: 'Category' }).getByRole('button', { name: /^Weekly/ }).click();
+    await expect(page.locator('.board [data-book]')).toHaveCount(5);
+    for (const [id, size] of await sizes()) expect(size).toEqual(all.get(id));
+  });
+
   test('the books turn to show their spines, and back', async ({ page }) => {
     await library(page);
     await page.goto('/#/');
@@ -314,6 +341,37 @@ test.describe('stats', () => {
     await expect(page.getByRole('region', { name: 'What you have read' })).toHaveCount(0);
   });
 });
+
+for (const look of ['obi', 'classic']) {
+  test(`continue reading can be taken off the library, and put back (${look})`, async ({ page }) => {
+    // The stand-in API forgets a setting; this one keeps it, as Mango does.
+    let kept: Record<string, unknown> = { 'tour.done': true, 'tour.zones': true, theme: { design: look } };
+    await page.route('**/api/settings', async (route) => {
+      if (route.request().method() === 'PUT') kept = { ...kept, ...route.request().postDataJSON() };
+      await route.fulfill({ json: kept });
+    });
+    await library(page);
+    await page.goto('/#/');
+    const band = page.getByRole('region', { name: 'Continue reading' });
+    await expect(band).toBeVisible();
+    await page.goto('/#/settings/library');
+    const on = page.getByRole('switch', { name: 'Continue reading' });
+    await expect(on).toHaveAttribute('aria-checked', 'true');
+    await on.click();
+    await expect(on).toHaveAttribute('aria-checked', 'false');
+    await page.goto('/#/');
+    await expect(page.locator('.shelf a[href="#/title/1"]').first()).toBeVisible();
+    await expect(band).toHaveCount(0);
+    await expect(page.getByRole('link', { name: /^Resume/ })).toHaveCount(0);
+    await page.reload();
+    await expect(page.locator('.shelf a[href="#/title/1"]').first()).toBeVisible();
+    await expect(band).toHaveCount(0);
+    await page.goto('/#/settings/library');
+    await on.click();
+    await page.goto('/#/');
+    await expect(band).toBeVisible();
+  });
+}
 
 test('asked for less motion, nothing in Mango moves', async ({ page }) => {
   await library(page);
