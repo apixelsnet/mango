@@ -19,6 +19,7 @@
   import { go, ownScroll, route } from '../lib/router.svelte';
   import { banded } from '../lib/theme.svelte';
   import TitleCard from '../lib/TitleCard.svelte';
+  import { takesFocus } from '../lib/util';
   import { startTour, tour } from '../lib/guide.svelte';
 
   type Sort = 'lastRead' | 'latest' | 'unread' | 'title' | 'added' | 'rating';
@@ -372,8 +373,7 @@
   <label class="field find">
     <span class="sr">Search the library</span>
     <Icon name="search" size={18} />
-    <!-- svelte-ignore a11y_autofocus -->
-    <input type="search" bind:value={text} placeholder="Search the library" autofocus={seeking && !text} />
+    <input type="search" bind:value={text} placeholder="Search the library" use:takesFocus={seeking && !text} />
   </label>
 {/snippet}
 

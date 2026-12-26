@@ -7,7 +7,7 @@
   import { browseLangs, setPref } from '../lib/prefs.svelte';
   import { go } from '../lib/router.svelte';
   import { fail } from '../lib/undoing.svelte';
-  import { langName } from '../lib/util';
+  import { langName, takesFocus } from '../lib/util';
 
   // What was here last time shows at once; the sources are then asked for again.
   let sources = $state<Source[]>(recall('sources') ?? []);
@@ -102,8 +102,7 @@
       <form class="filing" onsubmit={(e) => file(e, source)}>
         <label class="field">
           <span class="sr">Folder for {source.name}</span>
-          <!-- svelte-ignore a11y_autofocus -->
-          <input bind:value={folderName} list="folders" maxlength="60" placeholder="Folder, or empty for none" autofocus />
+          <input bind:value={folderName} list="folders" maxlength="60" placeholder="Folder, or empty for none" use:takesFocus />
         </label>
         <button class="btn ink">Put</button>
         <button class="btn" type="button" onclick={() => (filing = null)}>Cancel</button>

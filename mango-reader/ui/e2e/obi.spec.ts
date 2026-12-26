@@ -6,6 +6,9 @@ import { expect, test, type Page } from '@playwright/test';
 const MOCK = 'http://127.0.0.1:8787';
 const DAY = 86_400;
 
+// The service worker would answer before what a test puts in the server's place.
+test.use({ serviceWorkers: 'block' });
+
 test.beforeEach(async ({ page }) => {
   await page.request.post(`${MOCK}/__reset`);
 });

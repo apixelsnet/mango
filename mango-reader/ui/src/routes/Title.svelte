@@ -22,6 +22,7 @@
   import { pref, setPref } from '../lib/prefs.svelte';
   import { left, moving, queueOf, waiting, WHY, type Waits } from '../lib/queue';
   import { back, go } from '../lib/router.svelte';
+  import { lands } from '../lib/obi/carry';
   import Similar from '../lib/Similar.svelte';
   import Sure from '../lib/Sure.svelte';
   import Tracking from '../lib/Tracking.svelte';
@@ -1154,7 +1155,7 @@
 
     {#if banded()}
       <div class="opening" class:belted={resume && !display.narrow} class:long={summaryOpen}>
-        <div class="art">
+        <div class="art" use:lands={id}>
           <Cover src={title.cover} title={title.title} full />
           {#if display.narrow}<Count n={unread} word="unread" />{/if}
         </div>

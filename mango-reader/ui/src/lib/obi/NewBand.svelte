@@ -7,6 +7,7 @@
   import Icon from '../Icon.svelte';
   import Band from './Band.svelte';
   import { bulk } from './back.svelte';
+  import Rolls from './Rolls.svelte';
   import Spine from './Spine.svelte';
 
   let { items, count }: { /** The unread ones, the newest first. */ items: UpdateItem[]; count: number } = $props();
@@ -27,7 +28,7 @@
     <a class="cover-link" href="#/title/{first.mangaId}" aria-label="{first.title}: its chapters"><Cover src={first.cover} title={first.title} /></a>
     <div class="words">
       <h2>
-        <span class="display huge">{count}</span>
+        <span class="display huge"><Rolls value={count.toLocaleString()} /></span>
         <span class="display">new {count === 1 ? 'chapter' : 'chapters'}<br />in {titles.length} {titles.length === 1 ? 'title' : 'titles'}</span>
       </h2>
       <div class="acts">

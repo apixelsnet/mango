@@ -4,6 +4,7 @@
   import Notice from '../lib/Notice.svelte';
   import Year from '../lib/obi/Year.svelte';
   import Pile from '../lib/obi/Pile.svelte';
+  import Rolls from '../lib/obi/Rolls.svelte';
   import Band from '../lib/obi/Band.svelte';
   import { banded } from '../lib/theme.svelte';
 
@@ -75,8 +76,8 @@
   {#if data && banded()}
     <Band label="What you have read" done>
       <div class="sum">
-        <p><span class="display huge">{data.read.toLocaleString()}</span><span class="display">{data.read === 1 ? 'chapter' : 'chapters'} read<br />on {many(data.days, 'day', 'days')}</span></p>
-        <p><span class="display huge">{data.streak.toLocaleString()}</span><span class="display">{data.streak === 1 ? 'day' : 'days'}<br />in a row</span></p>
+        <p><span class="display huge"><Rolls value={data.read.toLocaleString()} /></span><span class="display">{data.read === 1 ? 'chapter' : 'chapters'} read<br />on {many(data.days, 'day', 'days')}</span></p>
+        <p><span class="display huge"><Rolls value={data.streak.toLocaleString()} /></span><span class="display">{data.streak === 1 ? 'day' : 'days'}<br />in a row</span></p>
       </div>
     </Band>
 

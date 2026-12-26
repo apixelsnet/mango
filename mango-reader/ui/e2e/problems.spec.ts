@@ -104,8 +104,7 @@ test('A download whose source is down says it waits for it', async ({ page }) =>
   await page.goto('/#/downloads');
   await expect(page.getByText(/Waiting for its source, which is failing. Next try in (29|30) min/)).toBeVisible();
   await page.getByRole('button', { name: 'Try again now' }).click();
-  const writes = await (await page.request.get(`${MOCK}/__writes`)).json();
-  expect(writes.at(-1).path).toBe('/api/downloads/retry');
+  await expect.poll(async () => (await (await page.request.get(`${MOCK}/__writes`)).json()).at(-1)?.path).toEqual('/api/downloads/retry');
 });
 
 test('Settings says why the last backup could not be made, and turns word of problems on', async ({ page }) => {
@@ -114,6 +113,5 @@ test('Settings says why the last backup could not be made, and turns word of pro
   await expect(page.getByText(/Last backup failed 2 min ago: No space left on device/)).toBeVisible();
   await page.goto('/#/settings/library');
   await page.getByRole('switch', { name: 'Problem alerts' }).click();
-  const writes = await (await page.request.get(`${MOCK}/__writes`)).json();
-  expect(writes.at(-1).body).toEqual({ 'notify.problems': true });
+  await expect.poll(async () => (await (await page.request.get(`${MOCK}/__writes`)).json()).at(-1)?.body).toEqual({ 'notify.problems': true });
 });

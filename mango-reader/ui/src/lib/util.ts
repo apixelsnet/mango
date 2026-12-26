@@ -108,6 +108,11 @@ export function whenVisible(node: HTMLElement, run: () => void) {
   };
 }
 
+/** Gives a field the cursor as it comes up. `autofocus` does nothing while the button that was pressed for it still has the focus. */
+export function takesFocus(node: HTMLElement, when = true) {
+  if (when) node.focus();
+}
+
 /** Bytes the way a person reads them: "812 MB", "1.4 GB". Anything at all is at least 1 MB. */
 export const sized = (bytes: number) =>
   bytes >= 1 << 30 ? `${(bytes / (1 << 30)).toFixed(1).replace(/\.0$/, '')} GB` : `${Math.max(bytes ? 1 : 0, Math.round(bytes / (1 << 20)))} MB`;

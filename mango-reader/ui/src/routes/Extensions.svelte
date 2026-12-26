@@ -1,13 +1,12 @@
 <script lang="ts">
   import { get, message, send, type CatalogItem, type Installed, type Store } from '../lib/api';
-  import { tick } from 'svelte';
   import { banded } from '../lib/theme.svelte';
   import Icon from '../lib/Icon.svelte';
   import Notice from '../lib/Notice.svelte';
   import { route } from '../lib/router.svelte';
   import Sure from '../lib/Sure.svelte';
   import { fail } from '../lib/undoing.svelte';
-  import { ago, langName, whenVisible } from '../lib/util';
+  import { ago, langName, takesFocus, whenVisible } from '../lib/util';
 
   const PAGE = 60;
 
@@ -24,12 +23,6 @@
   let asked = $state(false);
   const adding = $derived(asked || stores.length === 0);
   let opener = $state<HTMLButtonElement>();
-  let field = $state<HTMLInputElement>();
-  async function ask() {
-    asked = true;
-    await tick();
-    field?.focus();
-  }
   /** The field goes, and the keyboard is back where it came from. */
   function putAway() {
     asked = false;
@@ -189,7 +182,7 @@
       <div class="section-head">
         <h2 class="display caps">Repositories</h2>
         {#if stores.length}
-          <button class="btn" aria-expanded={adding} bind:this={opener} onclick={() => (adding ? putAway() : ask())}>
+          <button class="btn" aria-expanded={adding} bind:this={opener} onclick={() => (adding ? putAway() : (asked = true))}>
             {#if adding}<Icon name="close" size={18} />Cancel{:else}<Icon name="plus" size={18} stroke={3} />Add repository{/if}
           </button>
         {/if}
@@ -199,7 +192,7 @@
           <label class="field">
             <span class="sr">Address of a repository’s repo.json or index.pb</span>
             <Icon name="link" size={18} />
-            <input type="url" bind:value={url} placeholder="https://…/index.pb" required bind:this={field} onkeydown={(e) => e.key === 'Escape' && putAway()} />
+            <input type="url" bind:value={url} placeholder="https://…/index.pb" required use:takesFocus={asked} onkeydown={(e) => e.key === 'Escape' && putAway()} />
           </label>
           <button class="btn ink" disabled={busy.add} aria-busy={busy.add}>{busy.add ? 'Adding…' : 'Add'}</button>
         </form>

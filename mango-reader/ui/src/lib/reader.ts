@@ -6,6 +6,7 @@
 
 import { DEVICES, thisDevice, type Device } from './display.svelte';
 import { loadPrefs, pref, prefs, setPrefs, unread } from './prefs.svelte';
+import { banded } from './theme.svelte';
 import { fail } from './undoing.svelte';
 
 export type Kind = 'manga' | 'manhwa' | 'manhua' | 'comic';
@@ -56,6 +57,8 @@ export type Prefs = {
   blend: 'normal' | 'multiply' | 'screen' | 'overlay' | 'darken' | 'lighten';
   number: boolean;
   bar: boolean;
+  /** Pages turn as paper does. Obi only. */
+  paper: boolean;
   awake: boolean;
 };
 
@@ -105,6 +108,7 @@ const BASE: Prefs = {
   blend: 'multiply',
   number: false,
   bar: false,
+  paper: true,
   awake: true,
 };
 
@@ -201,6 +205,7 @@ export const GROUPS: { title: string; fields: Field[] }[] = [
         ],
       },
       { key: 'flip', label: 'Invert tap zones', type: 'switch', when: (p) => p.zones !== 'off' },
+      { key: 'paper', label: 'Turn pages like paper', hint: 'A page turns over its spine. Turned quickly, pages change at once.', type: 'switch', when: (p) => paged(p) && banded() },
       { key: 'step', label: 'Scroll distance', hint: 'How far a tap or Space scrolls when a page is taller than the screen.', type: 'range', min: 25, max: 100, step: 5, unit: '%' },
       { key: 'ahead', label: 'Preloaded pages', type: 'range', min: 1, max: 10, step: 1, unit: '', when: paged },
       {

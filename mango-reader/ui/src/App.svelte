@@ -7,6 +7,7 @@
   import Icon, { type IconName } from './lib/Icon.svelte';
   import type { Area } from './lib/colors';
   import Notice from './lib/Notice.svelte';
+  import { carries } from './lib/obi/carry';
   import Menu from './lib/obi/Menu.svelte';
   import Paper from './lib/obi/Paper.svelte';
   import Tour from './lib/Tour.svelte';
@@ -43,6 +44,8 @@
     stats: lazy(() => import('./routes/Stats.svelte')),
     welcome: lazy(() => import('./routes/Welcome.svelte')),
   };
+
+  $effect(carries);
 
   // `under` lists the first path segments that light the entry up.
   const NAV: { to: string; label: string; icon: IconName; under: string[] }[] = [

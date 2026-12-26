@@ -27,19 +27,61 @@ What a feature does belongs in its own file under [features](features); this pag
   | A bar that floats at the foot | `.afloat`, which stays clear of the tabs at every size |
   | A small cover in a row | `.thumb` |
   | How far something is | `.meter` |
-  | Tools that belong together, in Obi | `.cut`, one frame cut into cells |
-  | The band, and books on it (Obi) | `Band.svelte`, `Count.svelte`, `Spine.svelte` in `lib/obi/` |
   | A size in bytes | `sized()` in `util.ts` |
+  | The cursor in a field that a button brought up | `use:takesFocus` from `util.ts`; `autofocus` does nothing while that button has the focus |
 
+- In Obi these are the pieces, in `lib/obi/` where a file is named. A new feature is put together from them before anything new is drawn:
+
+  | For | Use |
+  | --- | --- |
+  | Something to read, and the way into it | `Band.svelte`; `Band done` in ink when it is about what has been read |
+  | How many chapters are unread, on a cover | `Count.svelte` |
+  | A book seen from the side; several beside each other | `Spine.svelte`; `.pulls` around them, with `use:shelf` where they scroll |
+  | Books lying on each other, months as volumes | `Pile.svelte`, `Year.svelte` |
+  | Tools that belong together | `.cut`, one frame cut into cells |
+  | The paper of a part of Mango, or of one section | `Paper.svelte` |
+  | How far something is | `.meter`: ink for what is read, screentone (`--tone`) for what is left |
+  | A place in a chapter | `Pages.svelte`, under a slider that is there but not seen |
+  | A number that counts, set large or changing | `Rolls.svelte` |
+  | A page that is saved | `Ribbon.svelte` |
+  | Loading | `.spinner`, a book being leafed through |
+  | A color for a kind of thing in a chart | `--cloth-<area>`; never the accent |
+
+- A rule for a whole group with an exception in it (`.btn:not(select)`) puts the exception in `:where()`. `:not()` adds weight, and the rule then beats the one for a main button: its text once came out white on white.
 - A class in `app.css` reaches into every component. Before naming a class in a component, look whether the name is taken there: a card's frame once came out around every cover.
 - A screen is `.page` with a `.page-head`; a part of it starts with a `.section-head`, a part of one list (a day, a source) with `.section-head.part`. None of them gets a size of its own in a component. Only the name of one thing (a title, a source, an extension) is set smaller than a screen's own name.
 - Buttons in one row have one size. `.btn.big` is for the one thing a screen is for, not for one button among others.
 - Text that is cut to a number of lines, or with an ellipsis, needs room for what hangs under its last line ("p", "g"): a taller line or a little padding, most of all in the heavy display font. Try it with a very long title.
-- A field that is needed now and then stands behind a button that says what it adds (`aria-expanded`), and closes with Escape. Give it the focus in code: `autofocus` does nothing while a button has it.
+- A field that is needed now and then stands behind a button that says what it adds (`aria-expanded`), and closes with Escape. Give it the focus with `use:takesFocus`.
 - Look at a changed screen at 2,400, 1,440, 900, 700 and 390 pixels, and drag the window between them. A button far from the name it belongs to, a line with a hole in it and a cut placeholder are faults.
 - A list is `.rows`. Rows are flush with the heading above them and are not striped; the one under the pointer or with the focus is lit.
 - A field has a shadow only when it stands alone on the page, not in a box, a row or beside a heading.
 - Look at every change in both designs, at 1280 and at 390 pixels wide, in light and in dark, and with the size setting at its largest. On a phone, a row with more than two buttons puts them under its text.
+
+**What moves (Obi)**
+
+Things move as a book does: they turn over a spine, slide out of a shelf, unroll, or are laid down. A new feature takes its motion from this table; one that fits none of the rows does without.
+
+| What happens | How it moves | With |
+| --- | --- | --- |
+| A screen or a list comes up | Rises a little, one after another | `.rises`, `rise` in `app.css` |
+| A band comes up | Unrolls; its meter fills, its number rolls | `Band.svelte`, `Rolls.svelte` |
+| Something further down comes into sight | Is drawn in then, once | `use:enters`, which adds `in` |
+| The mouse is over a cover | Opens a little about its spine | `a:has(> .cover)` in `obi.css`: put the cover straight into its link |
+| The mouse is over a book on a shelf | Comes up; the ones beside it lean away | `.pulls` |
+| The mouse is over a button with a sign | The sign does what it stands for, by a hair | `data-icon` in `obi.css`; add a new sign to its group there |
+| A title is opened | Its cover goes along to the title's page | `lib/obi/carry.ts`; `use:lands` where it belongs |
+| A page of a chapter is turned | Turns over its spine, the next one beneath | `lib/obi/turning.ts` |
+| A bar or a sheet closes | Leaves by the edge it came from | `out:away` |
+| A shelf is thrown | Leans, and comes to rest | `use:shelf` |
+
+- Only `transform`, `translate`, `rotate`, `scale` and `opacity` move. `e2e/tips.spec.ts` reads the style sheets for anything else.
+- What a press sets off takes 0.45 s at most; what fills or comes to rest by itself, a meter or a shelf, 0.6 s. `--glide` is for what travels, `--spring` for what comes to rest; in code, `GLIDE`.
+- **Nothing waits for it.** What was pressed has happened before anything moves, a second press cuts the motion short, and what moves over a screen is a copy that takes no clicks (`pointer-events: none`, `aria-hidden`) and is taken away in every case, also when the page never comes.
+- What leaves with a motion is still on the page while it does. It gives up the focus as it starts (`away` does), or the next key goes to it.
+- "Reduce motion" and the system's setting turn all of it off. Style sheets: `prefers-reduced-motion: no-preference` around it. Code: ask `moves()` first. Test it with both.
+- What moves only for the mouse stands in `@media (hover: hover)`, and says nothing that is not also written.
+- Classic keeps the motion it had: a new one asks `banded()`, or stands under `:root[data-design='obi']`.
 
 **Words**
 - US English. An account that manages the others is an "admin", a place extensions come from is a "repository", the name an account signs in with is its "name".

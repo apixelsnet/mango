@@ -136,12 +136,16 @@ test('what moves is told in time and only moves or fades, so any refresh rate dr
   await expect(page.locator('.pane .card').first()).toBeVisible();
   const laid = await page.evaluate(() => {
     const found: string[] = [];
+    // `visibility` is switched at one moment, not drawn.
+    const moved = ['transform', 'translate', 'rotate', 'scale', 'opacity', 'visibility'];
     const walk = (rules: CSSRuleList) => {
       for (const rule of rules) {
         if (rule instanceof CSSKeyframesRule) {
-          for (const frame of rule.cssRules) for (const name of (frame as CSSKeyframeRule).style) if (!['transform', 'translate', 'scale', 'opacity'].includes(name) && !name.startsWith('background-position')) found.push(`${rule.name}: ${name}`);
+          for (const frame of rule.cssRules) for (const name of (frame as CSSKeyframeRule).style) if (!moved.includes(name) && !name.startsWith('background-position')) found.push(`${rule.name}: ${name}`);
         } else if (rule instanceof CSSStyleRule) {
-          for (const name of rule.style.transitionProperty.split(',').map((each) => each.trim())) if (name && !['transform', 'translate', 'scale', 'opacity', 'none'].includes(name)) found.push(`${rule.selectorText}: ${name}`);
+          // A shorthand with a variable in it has no parts of its own: its names are read from the text.
+          const names = rule.style.transitionProperty || rule.style.getPropertyValue('transition').replace(/\([^()]*\)/g, '').split(',').map((each) => each.trim().split(/\s+/)[0]).join(',');
+          for (const name of names.split(',').map((each) => each.trim())) if (name && ![...moved, 'none'].includes(name)) found.push(`${rule.selectorText}: ${name}`);
         }
         if ('cssRules' in rule && !(rule instanceof CSSKeyframesRule)) walk(rule.cssRules as CSSRuleList);
       }

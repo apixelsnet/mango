@@ -49,7 +49,7 @@
   let { name, size = 20, stroke = 2.5, fill = false }: { name: IconName; size?: number; stroke?: number; fill?: boolean } = $props();
 </script>
 
-<svg width={size} height={size} viewBox="0 0 24 24" fill={fill ? 'currentColor' : 'none'} stroke="currentColor" stroke-width={stroke} aria-hidden="true">
+<svg data-icon={name} width={size} height={size} viewBox="0 0 24 24" fill={fill ? 'currentColor' : 'none'} stroke="currentColor" stroke-width={stroke} aria-hidden="true">
   {@html SHAPES[name]}
 </svg>
 

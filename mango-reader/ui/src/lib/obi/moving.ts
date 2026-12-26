@@ -3,6 +3,7 @@
 // See docs/features/07-themes.md.
 
 import { display } from '../display.svelte';
+import { banded } from '../theme.svelte';
 
 const asked = matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -15,6 +16,23 @@ export const GLIDE = 'cubic-bezier(0.2, 0.8, 0.3, 1)';
 /** The band leaving a book: down and off. For `out:`. */
 export function slipOff(_: Element, { duration = 300 }: { duration?: number } = {}) {
   return { duration: moves() ? duration : 0, css: (t: number, u: number) => `opacity: ${t}; transform: translateY(${u * 60}px)` };
+}
+
+/**
+ * Off the way it came: a bar or a sheet that closes, by hundredths of its own size. For `out:`, in either design.
+ * It is still on the page while it leaves, so it lets go of the focus first: a key pressed meanwhile is for what is under it.
+ */
+export function away(node: Element, { x = 0, y = 0, duration = 180 }: { x?: number; y?: number; duration?: number } = {}) {
+  const held = document.activeElement;
+  if (held instanceof HTMLElement && node.contains(held)) held.blur();
+  return { duration: banded() && moves() ? duration : 0, css: (_t: number, u: number) => `transform: translate(${x * u}%, ${y * u}%)` };
+}
+
+/** Marks what comes into sight for the first time with `in`, so that it can be drawn in then and not before. */
+export function enters(node: HTMLElement) {
+  const eye = new IntersectionObserver((seen) => seen.some((each) => each.isIntersecting) && (node.classList.add('in'), eye.disconnect()), { threshold: 0.15 });
+  eye.observe(node);
+  return { destroy: () => eye.disconnect() };
 }
 
 /**

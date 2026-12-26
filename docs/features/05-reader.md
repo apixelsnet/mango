@@ -175,3 +175,9 @@ Checked on Linux against real sources (pages 1 to 10 asked for one a second, aft
 - The key for two pages names what is on screen after it. It used to say the opposite.
 - The key that saves a page does not let go of one with a note on it: it opens the note, which can be removed there.
 - A place that could not be saved because the session had ended is kept on the device and sent later, as one read with no connection is. One refused for good no longer holds back the rest.
+
+## The reader in Obi (2026-12-26)
+
+- How it looks and why is in [07](07-themes.md). Everything a reader can do, the keys and the places to tap are the same in both designs.
+- **Turning pages** (`lib/obi/turning.ts`). `leaf()` in `Reader.svelte` is called just before the page changes: it copies the pages that are up into a layer over the stage, and the reader goes on as ever. Once the next pages are decoded the copy turns away over them; if that takes more than 160 ms it is taken away at once, and the page shows as it loads. Turning back, a copy of the page that comes is laid down. The layer takes no clicks and is gone after 0.4 s, at the next press, or when there is nothing to turn. A press less than 220 ms after the last one changes the page without it.
+- The setting is `paper` in the reader's settings, by kind of series like the others, and shows where pages turn.
