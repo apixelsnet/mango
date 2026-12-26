@@ -27,15 +27,12 @@ export function mix(a: string, b: string, share: number): string {
   return '#' + from.map((c, i) => Math.round(c + (to[i] - c) * share).toString(16).padStart(2, '0')).join('');
 }
 
-/** The parts of Mango that are printed on paper of their own. */
+/** The parts of Mango that have a place in the menu, in its order. */
 export const AREAS = ['library', 'updates', 'browse', 'downloads', 'history'] as const;
 export type Area = (typeof AREAS)[number];
 
-type Hue = Exclude<Area, 'library'> | 'today';
-const HUES: Record<'light' | 'dark', Record<Hue, string>> = {
-  light: { updates: '#ff8399', browse: '#79c985', downloads: '#62abfd', history: '#a88dec', today: '#e2596b' },
-  dark: { updates: '#ff3d6e', browse: '#15af53', downloads: '#0c8bff', history: '#8b55ff', today: '#d8485f' },
-};
+/** What each part's tab in the menu is tinted with. */
+const HUES: Record<Exclude<Area, 'library'>, string> = { updates: '#ff8399', browse: '#79c985', downloads: '#62abfd', history: '#a88dec' };
 
 /** What the books in Stats are bound in: a full color of the part they tell of. */
 const CLOTHS: Record<Exclude<Area, 'library'>, string> = { updates: '#c93d55', browse: '#2a8653', downloads: '#2a6bbd', history: '#6a4bc0' };
@@ -83,26 +80,20 @@ export type Print = {
   bar: string;
   onBar: string;
   fill: string;
-  /** The paper of each part, and the edge its tab shows of it. */
-  papers: Record<Area, string>;
+  /** The color of each part: of its tab in the menu, and of the books in Stats that tell of it. */
   tabs: Record<Area, string>;
-  /** The day that is not over yet, in Updates. */
-  today: string;
   cloths: Record<Area, string>;
   surface: string;
 };
 
-/** What a theme is printed with. `sections` gives each part of Mango a paper of its own. */
+/** What a theme is printed with. `sections` gives each part of Mango a color of its own in the menu; the paper is one for all. */
 export function print(paper: string, ink: string, spot: string, sections = true): Print {
   const dark = luminance(paper) < luminance(ink);
   const [low, high] = dark ? [paper, ink] : [ink, paper];
-  const hues = HUES[dark ? 'dark' : 'light'];
   const on = <T>(make: (area: Exclude<Area, 'library'>) => T, plain: T) =>
     Object.fromEntries(AREAS.map((area) => [area, sections && area !== 'library' ? make(area) : plain])) as Record<Area, T>;
-  const papers = on((area) => tinted(paper, ink, hues[area], dark ? 0.12 : 0.3), paper);
-  // The tabs keep their light paper at night too, so that the open one is easy to find.
-  const tabs = on((area) => tinted(high, low, HUES.light[area], 0.3), high);
-  const today = sections ? tinted(papers.updates, ink, hues.today, dark ? 0.14 : 0.27) : paper;
+  // The tabs are light at night too, so that the open one is easy to find.
+  const tabs = on((area) => tinted(high, low, HUES[area], 0.3), high);
   // Dark or white on the band, whichever reads better, and full black where near-black is not enough.
   let onSpot = contrast(spot, '#111111') >= contrast(spot, '#ffffff') ? '#111111' : '#ffffff';
   if (contrast(spot, onSpot) < 4.5) onSpot = contrast(spot, '#000000') >= contrast(spot, '#ffffff') ? '#000000' : '#ffffff';
@@ -114,14 +105,12 @@ export function print(paper: string, ink: string, spot: string, sections = true)
     // Lines over the band go dark or light, whichever leaves its words clearer.
     rays: contrast(spot, onSpot) >= 7 ? onSpot : offSpot,
     // Ink by day. At night the band shines alone, unless its color is close to the paper.
-    edge: dark && [today, ...Object.values(papers)].every((p) => contrast(spot, p) >= 3) ? paper : ink,
+    edge: dark && contrast(spot, paper) >= 3 ? paper : ink,
     bar: low,
     onBar: high,
     fill: mix(low, high, 0.12),
-    papers,
     tabs,
-    today,
-    cloths: Object.fromEntries(AREAS.map((area) => [area, sections && area !== 'library' ? bound(paper, CLOTHS[area]) : ink])) as Record<Area, string>,
+    cloths: on((area) => bound(paper, CLOTHS[area]), ink),
     surface: luminance(paper) > 0.4 ? tinted(paper, ink, '#ffffff', 0.6) : tinted(paper, ink, ink, 0.08),
   };
 }

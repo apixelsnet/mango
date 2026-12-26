@@ -1,5 +1,5 @@
-<!-- The menu in Obi: a row of panels cut on the slant, each with an edge of its own part's paper;
-     the open one is cut out of the page. Along the top, or as tabs along the bottom, where the
+<!-- The menu in Obi: a row of panels cut on the slant, each with an edge in its own part's color;
+     the open one is all of it. The screens under them share one paper. Along the top, or as tabs along the bottom, where the
      top keeps only what belongs in a corner: the screen's own name stands there instead of a bar. -->
 <script lang="ts">
   import type { Area } from '../colors';
@@ -150,7 +150,7 @@
     display: flex;
     min-width: 0;
     padding-left: 12px;
-    overflow-x: auto;
+    overflow: auto hidden;
     scrollbar-width: none;
   }
 
@@ -202,6 +202,19 @@
 
   nav a[aria-current='page']::after {
     display: none;
+  }
+
+  /* A tab that is opened comes up like one between the pages of a book. */
+  @media (prefers-reduced-motion: no-preference) {
+    nav a[aria-current='page'] {
+      animation: opened 0.3s var(--spring);
+    }
+  }
+
+  @keyframes opened {
+    from {
+      transform: translateY(14px);
+    }
   }
 
   .count {

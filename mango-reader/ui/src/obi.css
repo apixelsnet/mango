@@ -3,7 +3,7 @@
 
    This file only redraws what app.css defines, and only while the theme asks for Obi. What is
    built another way (the band, spines, the shelf of a day) is a component of its own in lib/obi.
-   --off-spot, --edge, --rays, --on-bar, --fill, --quiet, --rule, --hair, --today* and --tab-* come
+   --off-spot, --edge, --rays, --on-bar, --fill, --quiet, --rule, --hair, --tab-* and --cloth-* come
    from lib/theme.svelte.ts. */
 
 :root[data-design='obi'] {
@@ -25,7 +25,7 @@
   --tone: radial-gradient(currentColor 0.75px, transparent 1.1px) 0 0 / 4px 4px, radial-gradient(currentColor 0.75px, transparent 1.1px) 2px 2px / 4px 4px;
   --glide: cubic-bezier(0.2, 0.8, 0.3, 1);
   --spring: cubic-bezier(0.3, 1.5, 0.5, 1);
-  /* The slant of the menu's tabs, and of the paper that slides in. */
+  /* The slant of the menu's tabs. */
   --slant: -14deg;
 }
 
@@ -41,13 +41,6 @@
 }
 
 :root[data-design='obi'] {
-  /* The page's ground is painted once, by html: the paper of a new part slides in over it (lib/obi/Paper.svelte). */
-  background: var(--under, var(--paper));
-
-  & body {
-    background: none;
-  }
-
   .caps {
     text-transform: none;
   }

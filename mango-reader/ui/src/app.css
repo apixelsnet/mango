@@ -1,6 +1,6 @@
 /* Two designs over one set of tokens and classes; lib/theme.svelte.ts sets the tokens.
    Classic, in this file: manga print. Ink lines, hard offset shadows, halftone dots, one spot color.
-   Obi, in obi.css, lies over it: paper bands, a paper for each part, thin lines, no shadows. */
+   Obi, in obi.css, lies over it: paper bands, a menu in colors, thin lines, no shadows. */
 
 @import '@fontsource/dela-gothic-one/latin-400.css';
 @import '@fontsource/zen-kaku-gothic-new/latin-400.css';

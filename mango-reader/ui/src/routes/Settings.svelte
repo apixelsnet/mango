@@ -943,12 +943,12 @@
       {#each names as name (name)}
         {@const colors = palette(t, name)}
         {#if banded()}
-          <!-- Shown as what it is: its paper and text, the band on it, and the papers of its parts. -->
+          <!-- Shown as what it is: its paper and text, the band on it, and the menu's colors. -->
           {@const made = print(colors.paper, colors.ink, t.spot, t.sections)}
           <button class="tile" aria-pressed={t[slot] === name} style:background={colors.paper} style:color={colors.ink} onclick={() => change(slotted(slot, name))}>
             <span class="word">{name}{#if t[slot] === name}<Icon name="check" size={14} stroke={4} />{/if}</span>
             <span class="strip" style:background={t.spot}></span>
-            <span class="papers">{#each AREAS.slice(1) as area (area)}<span style:background={made.papers[area]}></span>{/each}</span>
+            <span class="parts">{#each AREAS.slice(1) as area (area)}<span style:background={made.tabs[area]}></span>{/each}</span>
           </button>
         {:else}
         <button
@@ -1061,7 +1061,7 @@
           <CardHead title="Effects" />
           {#if banded()}
             <div class="set" data-tips>
-              <What label="Section colors" tip="Each section of the menu has a paper of its own. Off, every section uses the theme’s background." />
+              <What label="Section colors" tip="Each section has its own color in the menu, and so have the books in Stats. Off, both are plain." />
               <div class="how">{@render toggle(t.sections, 'Section colors', () => change({ sections: !t.sections }))}</div>
             </div>
           {:else}
@@ -2482,13 +2482,13 @@
     height: 13px;
   }
 
-  .papers {
+  .parts {
     display: flex;
     height: 18px;
     box-shadow: inset 0 0 0 1px var(--rule);
   }
 
-  .papers > span {
+  .parts > span {
     flex: 1;
   }
 

@@ -29,14 +29,11 @@ function read(paper: string, ink: string, spot: string, sections: boolean): [str
     ['the words on the band', contrast(spot, p.onSpot), 4.5],
     ['a button on the band', contrast(p.onSpot, p.offSpot), 4.5],
     ['the menu', contrast(p.bar, p.onBar), Math.min(4.5, own)],
-    ['today', contrast(p.today, ink), Math.min(7, own)],
-    ['quiet words today', contrast(p.today, quiet(p.today, ink, 0.8)), Math.min(4.5, own)],
+    ['quiet words', contrast(paper, quiet(paper, ink, 0.68)), Math.min(4.5, own)],
     ['a panel', contrast(p.surface, ink), Math.min(7, own)],
   ];
   for (const area of AREAS) {
     found.push([`the books bound for ${area}`, contrast(p.cloths[area], paper), Math.min(3, own)]);
-    found.push([`the words in ${area}`, contrast(p.papers[area], ink), Math.min(7, own)]);
-    found.push([`quiet words in ${area}`, contrast(p.papers[area], quiet(p.papers[area], ink, 0.68)), Math.min(4.5, own)]);
     found.push([`the open tab of ${area}`, contrast(p.tabs[area], p.bar), Math.min(7, own)]);
   }
   return found;
@@ -60,8 +57,11 @@ test.describe('the colors a theme is printed with', () => {
     }
   });
 
-  test('without section colors every part is on the theme’s own paper', () => {
-    for (const [, paper, ink] of THEMES) for (const area of AREAS) expect(print(paper, ink, SPOTS[0], false).papers[area]).toBe(paper);
+  test('every part has a color of its own in the menu, and none without section colors', () => {
+    for (const [name, paper, ink] of THEMES) {
+      expect(new Set(Object.values(print(paper, ink, SPOTS[0], true).tabs)).size, name).toBe(AREAS.length);
+      expect(new Set(Object.values(print(paper, ink, SPOTS[0], false).tabs)).size, name).toBe(1);
+    }
   });
 
   test('a cover’s color is moved until the name on it reads', () => {

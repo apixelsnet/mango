@@ -5,11 +5,9 @@
   import { named } from './lib/named.svelte';
   import { display } from './lib/display.svelte';
   import Icon, { type IconName } from './lib/Icon.svelte';
-  import type { Area } from './lib/colors';
   import Notice from './lib/Notice.svelte';
   import { carries } from './lib/obi/carry';
   import Menu from './lib/obi/Menu.svelte';
-  import Paper from './lib/obi/Paper.svelte';
   import Tour from './lib/Tour.svelte';
   import { tour } from './lib/guide.svelte';
   import { ask, asksOn, loadPlan, plan } from './lib/plan.svelte';
@@ -203,8 +201,6 @@
 {#snippet badge()}
   {#if fresh > 0}<span class="badge"><span class="sr">New chapters: </span>{fresh > 99 ? '99+' : fresh}</span>{/if}
 {/snippet}
-
-<Paper area={((session.signedIn && menued?.label.toLowerCase()) || 'library') as Area} />
 
 {#if !session.known}
   {#if session.error}

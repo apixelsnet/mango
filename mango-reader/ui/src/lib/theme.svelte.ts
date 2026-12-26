@@ -6,7 +6,7 @@ import { prefs, setPref } from './prefs.svelte';
 
 export type Palette = { paper: string; ink: string; surface: string };
 
-/** How Mango is drawn. Obi: paper bands, section papers, spines. Classic: ink boxes and hard shadows. */
+/** How Mango is drawn. Obi: paper bands, section colors, spines. Classic: ink boxes and hard shadows. */
 export type Design = 'obi' | 'classic';
 
 export type Theme = {
@@ -109,24 +109,11 @@ export function activeName(t: Theme = theme.value): string {
   return dark ? t.dark : t.light;
 }
 
-/** The part of Mango on screen: with Obi it decides the paper. */
-let area: Area = 'library';
-
-/** Tells which part of Mango is on screen (App.svelte). Answers whether that changed the paper. */
-export function setArea(next: Area): boolean {
-  if (next === area) return false;
-  const before = document.documentElement.style.getPropertyValue('--paper');
-  area = next;
-  apply();
-  return document.documentElement.style.getPropertyValue('--paper') !== before;
-}
-
 /** What only Obi is drawn with; Classic takes these off again. */
 function obi(t: Theme, colors: Palette): Record<string, string> {
   const p = print(colors.paper, colors.ink, t.spot, t.sections);
-  const paper = p.papers[area];
+  const paper = colors.paper;
   return {
-    '--paper': paper,
     '--surface': activeName(t) === 'Custom' ? p.surface : colors.surface,
     '--on-spot': p.onSpot,
     '--bar': p.bar,
@@ -138,9 +125,6 @@ function obi(t: Theme, colors: Palette): Record<string, string> {
     '--quiet': quiet(paper, colors.ink, 0.68),
     '--rule': mix(paper, colors.ink, 0.24),
     '--hair': p.dark ? 'rgb(255 255 255 / 0.2)' : 'rgb(0 0 0 / 0.3)',
-    '--today': p.today,
-    '--today-quiet': quiet(p.today, colors.ink, 0.8),
-    '--today-rule': mix(p.today, colors.ink, 0.3),
     ...Object.fromEntries(AREAS.flatMap((id) => [[`--tab-${id}`, p.tabs[id]], [`--cloth-${id}`, p.cloths[id]]])),
   };
 }

@@ -39,7 +39,6 @@ What a feature does belongs in its own file under [features](features); this pag
   | A book seen from the side; several beside each other | `Spine.svelte`; `.pulls` around them, with `use:shelf` where they scroll |
   | Books lying on each other, months as volumes | `Pile.svelte`, `Year.svelte` |
   | Tools that belong together | `.cut`, one frame cut into cells |
-  | The paper of a part of Mango, or of one section | `Paper.svelte` |
   | How far something is | `.meter`: ink for what is read, screentone (`--tone`) for what is left |
   | A place in a chapter | `Pages.svelte`, under a slider that is there but not seen |
   | A number that counts, set large or changing | `Rolls.svelte` |

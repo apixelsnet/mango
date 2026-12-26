@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
-// The two designs, and what only Obi has: the band, the papers, the shelves.
+// The two designs, and what only Obi has: the band, the colors of the menu, the shelves.
 // docs/features/07-themes.md says what each part is for.
 
 const MOCK = 'http://127.0.0.1:8787';
@@ -91,20 +91,25 @@ test.describe('which design', () => {
     await expect.poll(() => design(page)).toBe('obi');
   });
 
-  test('every section has a paper of its own, until section colors are off', async ({ page }) => {
-    const papers = async () => {
-      const seen: string[] = [];
+  test('all sections share one background, and each has its own color in the menu, until section colors are off', async ({ page }) => {
+    const seen = async () => {
+      const [grounds, tabs] = [new Set<string>(), new Set<string>()];
       for (const [path, name] of [['/', 'Library'], ['/updates', 'Updates'], ['/browse', 'Browse'], ['/downloads', 'Downloads'], ['/history', 'History']]) {
         await page.goto(`/#${path}`);
         await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
-        seen.push(await paper(page));
+        const open = page.getByRole('navigation', { name: 'Primary' }).locator('[aria-current="page"]');
+        await expect(open).toContainText(name);
+        tabs.add(await open.evaluate((tab) => getComputedStyle(tab).backgroundColor));
+        grounds.add(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor + getComputedStyle(document.body).backgroundColor));
+        // Nothing on the screen is laid over the whole width in another color, but for the band.
+        if (name === 'Updates') for (const day of await page.locator('.day').all()) expect(await day.evaluate((node) => getComputedStyle(node).backgroundColor)).toBe('rgba(0, 0, 0, 0)');
       }
-      return new Set(seen).size;
+      return [grounds.size, tabs.size];
     };
-    expect(await papers()).toBe(5);
+    expect(await seen()).toEqual([1, 5]);
     await page.goto('/#/settings/appearance');
     await page.getByRole('switch', { name: 'Section colors' }).click();
-    expect(await papers()).toBe(1);
+    expect(await seen()).toEqual([1, 1]);
   });
 });
 

@@ -1,17 +1,18 @@
-<!-- What the colors picked in Settings come to: the band, and the paper of every part with quiet
-     words and a number on it. -->
+<!-- What the colors picked in Settings come to: the band, the menu with every part in its color,
+     and words, quiet words and a number on the paper. -->
 <script lang="ts">
   import { contrast, print, quiet, type Area } from '../colors';
   import Cover from '../Cover.svelte';
   import { activeName, palette, theme } from '../theme.svelte';
+  import Icon, { type IconName } from '../Icon.svelte';
   import Focus from './Focus.svelte';
 
-  const PARTS: [Area, string][] = [
-    ['library', 'Library'],
-    ['updates', 'Updates'],
-    ['browse', 'Browse'],
-    ['downloads', 'Downloads'],
-    ['history', 'History'],
+  const PARTS: [Area, string, IconName][] = [
+    ['library', 'Library', 'book'],
+    ['updates', 'Updates', 'refresh'],
+    ['browse', 'Browse', 'globe'],
+    ['downloads', 'Downloads', 'download'],
+    ['history', 'History', 'clock'],
   ];
 
   const t = $derived(theme.value);
@@ -19,7 +20,7 @@
   const made = $derived(print(colors.paper, colors.ink, t.spot, t.sections));
 </script>
 
-<div class="look" role="img" aria-label="A band and five papers in the colors picked. Text on the band has a contrast of {contrast(t.spot, made.onSpot).toFixed(1)} to 1.">
+<div class="look" role="img" aria-label="A band, the menu and text in the colors picked. Text on the band has a contrast of {contrast(t.spot, made.onSpot).toFixed(1)} to 1.">
   <div class="band">
     <div class="paper"><Focus /></div>
     <div class="book"><Cover src={null} title="Mango" /></div>
@@ -29,10 +30,11 @@
       <span class="meter"><span style:transform="scaleX({12 / 34})"></span></span>
     </div>
   </div>
-  <div class="papers">
-    {#each PARTS as [area, name] (area)}
-      <div style:background={made.papers[area]}><strong>{name}</strong><span style:color={quiet(made.papers[area], colors.ink, 0.68)}>Quiet text</span><span class="badge">12</span></div>
-    {/each}
+  <div class="page-of">
+    <div class="menu" style:background={made.bar} style:color={made.bar}>
+      {#each PARTS as [area, name, icon] (area)}<span style:background={made.tabs[area]}><Icon name={icon} size={18} />{name}</span>{/each}
+    </div>
+    <div class="line"><strong>Text</strong><span style:color={quiet(colors.paper, colors.ink, 0.68)}>Quiet text</span><span class="badge">12</span></div>
   </div>
 </div>
 
@@ -85,22 +87,54 @@
     font-size: 19px;
   }
 
-  .papers {
-    flex: 1 1 280px;
+  .page-of {
+    flex: 1 1 300px;
     min-width: 0;
   }
 
-  .papers div {
+  .menu {
+    display: flex;
+  }
+
+  /* Cut as the menu's own tabs are. */
+  .menu span {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    min-width: 0;
+    height: 58px;
+    margin-left: -7px;
+    clip-path: polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%);
+    font-size: 11px;
+    font-weight: 900;
+  }
+
+  .menu span:first-child {
+    margin-left: 0;
+    clip-path: polygon(0 0, 100% 0, calc(100% - 10px) 100%, 0 100%);
+  }
+
+  .menu span:last-child {
+    clip-path: polygon(10px 0, 100% 0, 100% 100%, 0 100%);
+  }
+
+  .line {
     display: flex;
     align-items: center;
-    gap: 12px;
-    min-height: 42px;
+    gap: 16px;
+    min-height: 46px;
     padding: 0 14px;
     font-size: 14px;
   }
 
-  .papers strong {
-    flex: 1;
+  .line strong {
     font-weight: 900;
+  }
+
+  .line .badge {
+    margin-left: auto;
   }
 </style>

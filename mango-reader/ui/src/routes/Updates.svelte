@@ -330,7 +330,7 @@
       {#each days as group (group.day)}
         {@const [name, date] = dayParts(group.day)}
         {@const count = group.titles.reduce((sum, title) => sum + title.items.length, 0)}
-        <section class="day" class:today={name === 'Today'}>
+        <section class="day">
           <div class="when">
             <h2 class="display">{name}</h2>
             <strong>{date}</strong>
@@ -456,14 +456,6 @@
     display: flex;
     gap: 24px 40px;
     padding: 36px var(--gutter) 40px;
-  }
-
-  /* The day that is not over yet is on a stronger paper. */
-  .today {
-    background: var(--today);
-    --paper: var(--today);
-    --muted: var(--today-quiet);
-    --rule: var(--today-rule);
   }
 
   .when {

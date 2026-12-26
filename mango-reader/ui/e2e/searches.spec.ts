@@ -67,8 +67,9 @@ test('a note and a rating are kept on a title', async ({ page }) => {
   await page.getByLabel('My note, seen only in this account').fill('Lent by a friend.\nVolume 3 is the best.');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.locator('.my-note')).toContainText('Lent by a friend.');
-  const writes = (await (await page.request.get(`${MOCK}/__writes`)).json()) as { path: string; body: unknown }[];
-  expect(writes.filter((w) => w.path === '/api/manga/1/note').map((w) => w.body)).toEqual([
+  // The note shows at once, before it has been sent.
+  const sent = async () => ((await (await page.request.get(`${MOCK}/__writes`)).json()) as { path: string; body: unknown }[]).filter((w) => w.path === '/api/manga/1/note').map((w) => w.body);
+  await expect.poll(sent).toEqual([
     { note: '', rating: 8 },
     { note: 'Lent by a friend.\nVolume 3 is the best.', rating: 8 },
   ]);
