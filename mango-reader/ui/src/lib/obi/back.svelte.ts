@@ -1,9 +1,11 @@
 // The color of a book's back. It is the one its cover shows most of, so that a title is known
-// by it on the shelf. The cover is read in the browser, once it is there anyway: no request more.
+// by it on the shelf. The cover is read in the browser, once it is there anyway: no request more,
+// but for the little shelves of the categories, whose covers may not have been on the screen.
 
 import { SvelteMap } from 'svelte/reactivity';
 import { luminance, mix, readable } from '../colors';
-import { hash } from '../util';
+import { pref } from '../prefs.svelte';
+import { hash, smallCover } from '../util';
 
 export type Back = { back: string; text: string };
 
@@ -37,6 +39,35 @@ export function readBack(src: string, picture: HTMLImageElement) {
   if (known.has(src) || waiting.has(src)) return;
   waiting.set(src, picture);
   if (waiting.size === 1) soon(readNext);
+}
+
+// Covers fetched for their color alone: once each, a few at a time, after what the page itself needs.
+const AT_ONCE = 4;
+const asked = new Set<string>();
+const line: string[] = [];
+let going = 0;
+
+/** Sees to it that a title's color is its cover's own, where its cover is not shown. */
+export function wantBack(src: string | null) {
+  if (!src || known.has(src) || asked.has(src)) return;
+  asked.add(src);
+  line.push(src);
+  fetchNext();
+}
+
+function fetchNext() {
+  while (going < AT_ONCE && line.length) {
+    const src = line.shift()!;
+    const picture = new Image();
+    picture.fetchPriority = 'low';
+    picture.onload = picture.onerror = () => {
+      going--;
+      if (picture.naturalWidth) readBack(src, picture);
+      fetchNext();
+    };
+    going++;
+    picture.src = smallCover(src);
+  }
 }
 
 function readNext() {
@@ -92,5 +123,7 @@ export function dress(color: string): Back {
 
 /** From this many chapters on, a book stands a step taller. */
 const STEPS = [25, 60, 120, 250];
-/** How tall a book stands for its chapters, from 0 to 1 in five steps. Books are all equally thick. */
+/** How tall a book stands for its chapters, from 0 to 1 in five steps: on the little shelves of the categories. */
 export const level = (chapters: number) => STEPS.filter((from) => chapters >= from).length / STEPS.length;
+/** The same for the books of the library itself, which are all of one size unless Settings › Library says otherwise. */
+export const stand = (chapters: number) => (pref('library.tall', false) ? level(chapters) : 0.5);

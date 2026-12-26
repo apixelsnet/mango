@@ -1,6 +1,7 @@
 <!-- The back of a book: its cover's color, a round picture cut from the cover, its name, and the
      band when something in it is unread. It fills what it is put in, which says how big it is. -->
 <script lang="ts">
+  import { smallCover } from '../util';
   import { backOf, readBack, type Back } from './back.svelte';
 
   let {
@@ -26,7 +27,7 @@
     picture?: boolean;
   } = $props();
 
-  const small = $derived(src && /\/cover(\?|$)/.test(src) ? src + (src.includes('?') ? '&' : '?') + 'size=small' : src);
+  const small = $derived(src && smallCover(src));
   // Latin letters lie on their side together, marks included; Japanese and its kin stand upright.
   const upright = $derived(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(label));
   const colors = $derived(back ?? backOf(src, title));

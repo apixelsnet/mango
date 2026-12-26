@@ -7,7 +7,7 @@
   import Cover from '../Cover.svelte';
   import { display } from '../display.svelte';
   import Icon from '../Icon.svelte';
-  import { level } from './back.svelte';
+  import { stand } from './back.svelte';
   import Band from './Band.svelte';
   import Book from './Book.svelte';
   import { GLIDE, moves } from './moving';
@@ -30,7 +30,7 @@
 
   /** Where each book stands. The ones that do not fit beside the words stay out. */
   const books = $derived.by(() => {
-    const sized = list.map((r) => ({ r, w: 54, h: 240 + 40 * level(longOf(r)) }));
+    const sized = list.map((r) => ({ r, w: 54, h: 240 + 40 * stand(longOf(r)) }));
     const free = room - FACE - 36 - 380 - 36;
     let used = 0;
     const pile = sized.filter((book) => {
@@ -69,7 +69,7 @@
   const current = $derived(list[Math.min(now, list.length - 1)]);
   let reel = $state<HTMLElement>();
 
-  const slides = $derived(list.map((r) => ({ r, w: 44, size: 0.86 + 0.12 * level(longOf(r)) })));
+  const slides = $derived(list.map((r) => ({ r, w: 44, size: 0.86 + 0.12 * stand(longOf(r)) })));
 
   /** Turns each book by how far its place is from the front: a spine on its way in, a cover once it is there. */
   function lay() {

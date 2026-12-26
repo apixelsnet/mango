@@ -101,7 +101,7 @@
 
   .pile a {
     width: 54px;
-    height: 264px;
+    height: 260px;
   }
 
   .narrow {

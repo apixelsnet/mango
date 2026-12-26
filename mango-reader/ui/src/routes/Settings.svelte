@@ -1284,6 +1284,12 @@
             <What label="Continue reading" tip="Shows the title you read last at the top of the library, with a button to go on." />
             <div class="how">{@render toggle(pref('library.resume', true), 'Continue reading', () => save('library.resume', !pref('library.resume', true)))}</div>
           </div>
+          {#if banded()}
+            <div class="set" data-tips>
+              <What label="Taller books for longer series" tip="On the shelf of spines, a book stands taller the more chapters it has. Off, all books are the same size." />
+              <div class="how">{@render toggle(pref('library.tall', false), 'Taller books for longer series', () => flip('library.tall'))}</div>
+            </div>
+          {/if}
         </section>
 
         <section class="card">

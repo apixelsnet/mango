@@ -2,11 +2,11 @@
      behind a little shelf that says how many, and opens all of them, with a search and the
      books last read in each. On a phone they come up from the bottom, where the thumb is. -->
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import type { Category, LibraryItem } from '../api';
   import { display } from '../display.svelte';
   import Icon from '../Icon.svelte';
-  import { backOf, level } from './back.svelte';
+  import { backOf, level, wantBack } from './back.svelte';
   import LittleShelf from './LittleShelf.svelte';
   import { GLIDE, moves } from './moving';
 
@@ -101,6 +101,14 @@
   let opener = $state<HTMLButtonElement>();
   const found = $derived(all.filter((entry) => entry.name.toLowerCase().includes(sought.trim().toLowerCase())));
 
+  /** How many books stand for a category: the ones read last, in their own colors, as tall as they are long. */
+  const few = $derived(display.narrow ? 3 : 4);
+  $effect(() => {
+    if (!open) return;
+    const books = found.flatMap((entry) => entry.books.slice(0, few));
+    untrack(() => books.forEach((book) => wantBack(book.cover)));
+  });
+
   async function show() {
     sought = '';
     open = true;
@@ -174,7 +182,7 @@
 
 {#snippet books(list: LibraryItem[])}
   <span class="few" aria-hidden="true">
-    {#each list.slice(0, display.narrow ? 3 : 4) as item (item.id)}<i style:height="{Math.round(11 + 19 * level(item.total))}px" style:background={backOf(item.cover, item.title).back}></i>{/each}
+    {#each list.slice(0, few) as item (item.id)}<i style:height="{Math.round(15 + 15 * level(item.total))}px" style:background={backOf(item.cover, item.title).back}></i>{/each}
   </span>
 {/snippet}
 
@@ -474,6 +482,11 @@
   .few i {
     flex: 0 0 7px;
     border: 1px solid var(--hair);
+  }
+
+  /* A dark book on the ink of the picked one. */
+  .tile[aria-pressed='true'] .few i {
+    border-color: color-mix(in srgb, currentColor 50%, transparent);
   }
 
   @media (hover: hover) {

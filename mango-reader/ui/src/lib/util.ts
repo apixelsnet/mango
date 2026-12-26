@@ -108,6 +108,9 @@ export function whenVisible(node: HTMLElement, run: () => void) {
   };
 }
 
+/** The address of a cover's small copy, as grids, lists and spines show it. */
+export const smallCover = (src: string) => (/\/cover(\?|$)/.test(src) ? src + (src.includes('?') ? '&' : '?') + 'size=small' : src);
+
 /** Gives a field the cursor as it comes up. `autofocus` does nothing while the button that was pressed for it still has the focus. */
 export function takesFocus(node: HTMLElement, when = true) {
   if (when) node.focus();

@@ -1,11 +1,11 @@
-<!-- The library as it stands on a shelf: every title by its back. All are equally thick, and
-     a longer series stands taller, in steps. -->
+<!-- The library as it stands on a shelf: every title by its back. All are of one size, or,
+     where the reader wants it so, taller the longer the series. -->
 <script lang="ts">
   import type { LibraryItem } from '../api';
   import { display } from '../display.svelte';
   import Icon from '../Icon.svelte';
   import { says } from '../problems';
-  import { level } from './back.svelte';
+  import { stand } from './back.svelte';
   import Spine from './Spine.svelte';
 
   let { items, picked = {}, onpick }: { items: LibraryItem[]; picked?: Record<number, boolean>; /** Sees each press first: while picking, it selects the title. */ onpick?: (event: MouseEvent, id: number) => void } = $props();
@@ -22,7 +22,7 @@
     // Never thinner than a finger.
     const each = Math.max(1, Math.floor(free / (Math.max(44, (small ? 46 : 58) * scale) + GAP)));
     const w = Math.floor((free / each - GAP) * 10) / 10;
-    const high = (item: LibraryItem) => Math.round((small ? 204 + 56 * level(item.total) : 312 + 84 * level(item.total)) * scale);
+    const high = (item: LibraryItem) => Math.round((small ? 204 + 56 * stand(item.total) : 312 + 84 * stand(item.total)) * scale);
     return Array.from({ length: Math.ceil(items.length / each) }, (_, k) => items.slice(k * each, (k + 1) * each).map((item) => ({ item, w, h: high(item) })));
   });
 </script>
@@ -68,7 +68,7 @@
     padding: 12px 6px 0;
     border-bottom: 10px solid var(--ink);
     content-visibility: auto;
-    contain-intrinsic-size: auto 418px;
+    contain-intrinsic-size: auto 376px;
   }
 
   .stands {
@@ -110,6 +110,6 @@
     padding-right: 5px;
     padding-left: 5px;
     border-bottom-width: 8px;
-    contain-intrinsic-size: auto 280px;
+    contain-intrinsic-size: auto 252px;
   }
 </style>

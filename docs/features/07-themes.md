@@ -80,7 +80,7 @@ Checked in Chromium, a phone-sized Chromium and Firefox by `e2e/tips.spec.ts`, w
 | The paper of a screen | Which part of Mango it is: Library plain, Updates pink, Browse green, Downloads blue, History lilac. Its tab in the menu is cut from the same paper |
 | Ink in a bar or on a band | What has been read. The band in Stats is printed in ink: the accent is kept for what is still to read |
 | Screentone in a bar | The part left to read |
-| How tall a book is | How many chapters there are, in five steps, in the library and its categories. Books are all equally thick, and all of one size on Updates |
+| How tall a book is | How many chapters there are, in five steps: on the little shelves of the categories, and in the library where "Taller books for longer series" is switched on. Otherwise all books are of one size |
 | Slanted edges | The menu's tabs, and only those |
 
 Lines are thin, corners square, headings in normal case. There are no shadows, no box around every button, and no capitals.

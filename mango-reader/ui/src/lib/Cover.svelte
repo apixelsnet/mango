@@ -1,7 +1,7 @@
 <script lang="ts">
   import { printOf, readBack } from './obi/back.svelte';
   import { banded } from './theme.svelte';
-  import { hash } from './util';
+  import { hash, smallCover } from './util';
 
   // Behind every cover sits a printed stand-in: a color and the title's first
   // character. It shows while the image loads, and stays when there is none.
@@ -17,7 +17,7 @@
   // Grids and lists show the cover's small copy; `full` asks for the cover itself.
   let { src: given, title, tilt = false, full = false }: { src: string | null; title: string; tilt?: boolean; full?: boolean } = $props();
 
-  const src = $derived(given && !full && /\/cover(\?|$)/.test(given) ? given + (given.includes('?') ? '&' : '?') + 'size=small' : given);
+  const src = $derived(given && !full ? smallCover(given) : given);
   let failedSrc = $state<string | null>(null);
   const print = $derived.by(() => {
     if (!banded()) return PRINTS[hash(title) % PRINTS.length];

@@ -150,31 +150,65 @@ test.describe('the library', () => {
     await expect(opener).toBeFocused();
   });
 
-  test('on a shelf all books are equally thick, and a longer series stands taller, in steps', async ({ page }) => {
-    const long = [3, 24, 25, 60, 120, 250, 900, 340, 26, 112];
-    await library(page, long.length);
-    await page.route('**/api/library', async (route) => {
-      const items = long.map((total, k) => ({ id: k + 1, title: `Book ${k + 1}`, cover: null, sourceName: 'Mock', status: 1, addedAt: -k, total, unread: k % 2, downloaded: 0, lastReadAt: 100 - k, latestAt: 0, categories: [(k % 2) + 1] }));
-      await route.fulfill({ json: { items, categories: [{ id: 1, name: 'Weekly', parent: null }, { id: 2, name: 'Daily', parent: null }], resume: null, open: [] } });
+  for (const tall of [false, true]) {
+    test(`on a shelf all books are of one size${tall ? ', or taller the longer the series where that is switched on' : ''}`, async ({ page }) => {
+      const long = [3, 24, 25, 60, 120, 250, 900, 340, 26, 112];
+      await page.route('**/api/settings', (route) => route.fulfill({ json: { 'tour.done': true, 'tour.zones': true, 'library.view': { layout: 'spines' }, 'library.tall': tall } }));
+      await page.route('**/api/library', async (route) => {
+        const items = long.map((total, k) => ({ id: k + 1, title: `Book ${k + 1}`, cover: null, sourceName: 'Mock', status: 1, addedAt: -k, total, unread: k % 2, downloaded: 0, lastReadAt: 100 - k, latestAt: 0, categories: [(k % 2) + 1] }));
+        await route.fulfill({ json: { items, categories: [{ id: 1, name: 'Weekly', parent: null }, { id: 2, name: 'Daily', parent: null }], resume: null, open: [] } });
+      });
+      await page.goto('/#/');
+      const books = page.locator('.board [data-book]');
+      const sizes = async () => new Map(await books.evaluateAll((all) => all.map((book) => [Number((book as HTMLElement).dataset.book), [(book as HTMLElement).offsetWidth, (book as HTMLElement).offsetHeight]] as const)));
+      await expect(books).toHaveCount(long.length);
+      const all = await sizes();
+      const high = (id: number) => all.get(id)![1];
+      expect(new Set([...all.values()].map(([wide]) => wide)).size).toBe(1);
+      if (tall) {
+        expect(high(2)).toBe(high(1));
+        for (const [less, more] of [[2, 3], [3, 4], [4, 5], [5, 6]]) expect(high(more)).toBeGreaterThan(high(less));
+        expect(high(7)).toBe(high(6));
+      } else expect(new Set([...all.values()].map(([, tall]) => tall)).size).toBe(1);
+      // In a category a book is as big as it is in the whole library.
+      await page.getByRole('group', { name: 'Category' }).getByRole('button', { name: /^Weekly/ }).click();
+      await expect(books).toHaveCount(5);
+      for (const [id, size] of await sizes()) expect(size).toEqual(all.get(id));
     });
-    await page.goto('/#/');
-    await page.getByRole('button', { name: 'Spine view' }).click();
-    const sizes = async () => {
-      const found = new Map<number, [number, number]>();
-      for (const book of await page.locator('.board [data-book]').all()) found.set(Number(await book.getAttribute('data-book')), await book.evaluate((node: HTMLElement) => [node.offsetWidth, node.offsetHeight] as [number, number]));
-      return found;
-    };
-    await expect(page.locator('.board [data-book]')).toHaveCount(long.length);
-    const all = await sizes();
-    expect(new Set([...all.values()].map(([wide]) => wide)).size).toBe(1);
-    const high = (id: number) => all.get(id)![1];
-    expect(high(2)).toBe(high(1));
-    for (const [less, more] of [[2, 3], [3, 4], [4, 5], [5, 6]]) expect(high(more)).toBeGreaterThan(high(less));
-    expect(high(7)).toBe(high(6));
-    // In a category a book is as big as it is in the whole library.
-    await page.getByRole('group', { name: 'Category' }).getByRole('button', { name: /^Weekly/ }).click();
-    await expect(page.locator('.board [data-book]')).toHaveCount(5);
-    for (const [id, size] of await sizes()) expect(size).toEqual(all.get(id));
+  }
+
+  test('a category shows the books in it: the color of each cover, and how long each is', async ({ page }) => {
+    const colors = ['#1f7a4d', '#b3261e', '#2447a8', '#6a2c91'];
+    const long = [10, 60, 120, 400];
+    let covers = 0;
+    await page.route('**/api/manga/*/cover**', async (route) => {
+      covers++;
+      const id = Number(route.request().url().match(/manga\/(\d+)/)![1]);
+      await route.fulfill({ contentType: 'image/svg+xml', body: `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="60"><rect width="40" height="60" fill="${colors[id - 1]}"/></svg>` });
+    });
+    await page.route('**/api/library', async (route) => {
+      const categories = Array.from({ length: 14 }, (_, k) => ({ id: k + 1, name: `Category number ${k + 1}`, parent: null }));
+      const items = long.map((total, k) => ({ id: k + 1, title: `Book ${k + 1}`, cover: `/api/manga/${k + 1}/cover?v=1`, sourceName: 'Mock', status: 1, addedAt: k, total, unread: 0, downloaded: 0, lastReadAt: 100 - k, latestAt: 0, categories: [13] }));
+      await route.fulfill({ json: { items, categories, resume: null, open: [] } });
+    });
+    // Searched for something else, so that none of the covers is on the screen.
+    await page.goto('/#/?q=nothing-like-it');
+    const more = page.getByRole('button', { name: /more categories$/ });
+    await expect(more).toBeVisible();
+    expect(covers).toBe(0);
+    await more.click();
+    const books = page.getByRole('dialog', { name: 'Categories' }).getByRole('button', { name: /^Category number 13/ }).locator('.few i');
+    const count = await books.count();
+    expect(count).toBeGreaterThanOrEqual(3);
+    const rgb = (hex: string) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
+    await expect(async () => {
+      const drawn = await books.evaluateAll((all) => all.map((book) => getComputedStyle(book).backgroundColor.match(/\d+/g)!.map(Number)));
+      drawn.forEach((color, k) => rgb(colors[k]).forEach((part, at) => expect(Math.abs(part - color[at])).toBeLessThan(12)));
+    }).toPass({ timeout: 8000 });
+    const high = await books.evaluateAll((all) => all.map((book) => (book as HTMLElement).offsetHeight));
+    for (let k = 1; k < count; k++) expect(high[k]).toBeGreaterThan(high[k - 1]);
+    // Each cover once, however many categories it is in.
+    expect(covers).toBeLessThanOrEqual(long.length);
   });
 
   test('the books turn to show their spines, and back', async ({ page }) => {
