@@ -85,7 +85,6 @@
         <li><a href="#releasing">Releasing</a></li>
       </ul>
     </li>
-    <li><a href="#support">Support</a></li>
     <li><a href="#disclaimer">Disclaimer</a></li>
     <li><a href="#license">License</a></li>
     <li><a href="#contact">Contact</a></li>
@@ -101,6 +100,11 @@
 Mango reads manga and manhwa from the sources that Mihon-compatible extensions
 bring, and from your own files. It runs those extensions unchanged, so a source
 that works in another Mihon-compatible app works here.
+
+It looks like the shelf it is. The design, Obi, is named after the paper band
+around a Japanese paperback: a band in your accent color marks what there is to
+read, and the rest is paper, ink and books. The look Mango had before is one press
+away, as Classic.
 
 It is built to stay small. The server is one Rust binary with the web UI inside
 it. Extensions need Java, so they run in a separate process that starts when an
@@ -125,9 +129,12 @@ it does, how it was built, and what was and was not tried.
 * **Browse and search.** Popular and latest lists per source, and one search
   across all of them.
 * **Reader.** Paged left-to-right and right-to-left, vertical, and webtoon long
-  strip. Keyboard, touch and wheel. It resumes at the page you left.
-* **Library and history.** Categories, unread counts, and what you read last.
-  A title's chapters can be sorted, filtered and bookmarked.
+  strip. Keyboard, touch and wheel. Pages turn like paper, unless you switch that
+  off. It resumes at the page you left.
+* **Library and history.** As covers, as a shelf of spines or as a list, with
+  categories, unread counts, and what you read last. A title's chapters can be
+  sorted, filtered and bookmarked, and its volumes stand on a shelf.
+* **Stats.** What you have read, the days in a row, and each month as a book.
 * **Updates and downloads.** New chapters are found on a schedule. Chapters save
   as CBZ and read with no network, and leave again as one zip that Mango and
   other Mihon-compatible apps read as a local source.
@@ -139,8 +146,10 @@ it does, how it was built, and what was and was not tried.
   read.
 * **Migration.** Move a title to another source and keep your progress,
   categories and tracker links.
+* **Two designs.** Obi, with the band, the spines and books that move, or Classic,
+  with ink lines and hard shadows. "Reduce motion" keeps everything still.
 * **Themes.** Day by default, or Night, or whatever the system says. Six
-  presets, six accent colors, or your own colors.
+  presets, six accent colors, or your own colors, in either design.
 * **Phones.** Tabs along the bottom on a narrow screen, and it can be added to
   a home screen as an app.
 * **Tour.** A new account is walked through the app once, and the reader shows
@@ -166,7 +175,9 @@ The titles and covers in these pictures are made up for them.
 | | |
 |---|---|
 | [![A title and its chapters][title-screenshot]][title-screenshot] | [![New chapters, by day][updates-screenshot]][updates-screenshot] |
-| A title and its chapters | New chapters, by day |
+| A title and its volumes | New chapters, by day |
+| [![What has been read][stats-screenshot]][stats-screenshot] | [![The library, a title and the updates on a phone][phone-screenshot]][phone-screenshot] |
+| What has been read | On a phone |
 
 Themes and colors, under Settings:
 
@@ -444,31 +455,6 @@ version; it tags the tip of the main branch, builds that tag for Linux, macOS an
 Windows, pushes the image and publishes the release. Pushing a `v1.2.3` tag by
 hand does the same.
 
-### Top contributors
-
-<a href="https://github.com/apixelsnet/mango/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=apixelsnet/mango" alt="contrib.rocks image" />
-</a>
-
-### Feature requests
-
-People whose requests shaped Mango:
-
-- [folfoa](https://github.com/folfoa): download options, summary expansion,
-  Markdown descriptions and search from a title's page
-  ([#24](https://github.com/apixelsnet/mango/issues/24)); the library keeping its
-  category and place ([#47](https://github.com/apixelsnet/mango/issues/47))
-
-<p align="right">(<a href="#readme-top">back to top</a>)</p>
-
-<!-- SUPPORT -->
-## Support
-
-Mango is free and stays free. If it is of use to you and you would like to say
-thanks, there is a Buy Me a Coffee page:
-
-[![Support Mango on Buy Me a Coffee][bmc-shield]][bmc-url]
-
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
 <!-- DISCLAIMER -->
@@ -556,6 +542,8 @@ Project Link: [https://github.com/apixelsnet/mango](https://github.com/apixelsne
 [title-screenshot]: docs/images/title.png
 [updates-screenshot]: docs/images/updates.png
 [settings-screenshot]: docs/images/settings.png
+[stats-screenshot]: docs/images/stats.png
+[phone-screenshot]: docs/images/phone.png
 [rust-shield]: https://img.shields.io/badge/Rust-000000?style=for-the-badge&logo=rust&logoColor=white
 [rust-url]: https://www.rust-lang.org/
 [sqlite-shield]: https://img.shields.io/badge/SQLite-003B57?style=for-the-badge&logo=sqlite&logoColor=white
