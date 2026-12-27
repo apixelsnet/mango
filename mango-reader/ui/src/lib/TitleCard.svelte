@@ -3,6 +3,7 @@
   import Cover from './Cover.svelte';
   import Icon from './Icon.svelte';
   import Count from './obi/Count.svelte';
+  import { slides } from './obi/moving';
   import { banded } from './theme.svelte';
 
   let {
@@ -67,7 +68,7 @@
     {/if}
   </div>
   {#if banded()}
-    <a class="under" href={href ?? `#/title/${id}`} tabindex="-1" aria-hidden="true" onclick={(e) => pick && (e.preventDefault(), pick())}>{title}</a>
+    <a class="under" class:level={part !== undefined} use:slides href={href ?? `#/title/${id}`} tabindex="-1" aria-hidden="true" onclick={(e) => pick && (e.preventDefault(), pick())}><span>{title}</span></a>
     {#if part !== undefined}<span class="meter" aria-hidden="true"><span style:transform="scaleX({part})"></span></span>{/if}
   {/if}
   {#if meta}
@@ -204,6 +205,26 @@
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 3;
     line-clamp: 3;
+  }
+
+  /* With a meter under it, a name takes the same room on every card, so that a row stays level: two lines, full or not. */
+  .level {
+    height: 2.4em;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+
+  /* One line where the mouse can bring out the rest: a longer name slides (`slides` in obi/moving.ts). */
+  @media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    :global(:root:not([data-still='on'])) .level {
+      display: block;
+      height: auto;
+      line-height: 1.4;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      -webkit-line-clamp: none;
+      line-clamp: none;
+    }
   }
 
   .obi .meter {
