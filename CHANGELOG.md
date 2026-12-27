@@ -2,6 +2,11 @@
 
 What changed for people who read with Mango, in plain words. Changes to how Mango is built and tested are left out; the release pages list every pull request. Versions follow `MAJOR.MINOR.PATCH`. Notes for versions before 1.5.2 are on the [releases page](https://github.com/apixelsnet/mango/releases).
 
+## Unreleased
+
+### Fixed
+- **The library's rows are level**, however long a title's name is. With a mouse, a long name keeps to one line and slides to its end while you point at the book; on a phone or tablet, and with "Reduce motion", every name has two lines.
+
 ## 1.9.0 — 2026-12-26
 
 ### Added

@@ -35,6 +35,59 @@ export function enters(node: HTMLElement) {
   return { destroy: () => eye.disconnect() };
 }
 
+/** How many pixels a second a long name slides, slow enough to be read on the way, and how long it rests at each end. */
+const READ = 80;
+const REST = 600;
+
+/**
+ * A name cut short on its one line slides to its end and back while the mouse, or the keyboard's
+ * focus, is on the card around it. For the box that cuts it, with the words in one element inside.
+ * A name that is all there stays where it is, and so does one written on several lines.
+ */
+export function slides(node: HTMLElement) {
+  const words = node.firstElementChild as HTMLElement;
+  const card = node.parentElement!;
+  const heard = new AbortController();
+  let run: Animation | undefined;
+  let going = false;
+
+  function go(event: Event) {
+    // A finger is gone as soon as it has pressed; the focus counts where its ring is seen.
+    if (event instanceof PointerEvent ? event.pointerType === 'touch' : !(event.target as Element).matches(':focus-visible')) return;
+    if (going || !moves()) return;
+    lie();
+    const over = node.scrollWidth - node.clientWidth;
+    if (over < 1) return;
+    going = true;
+    // What stands in a line as text cannot be moved; this also takes the "…" away.
+    words.style.display = 'inline-block';
+    const whole = (over / READ) * 1000 + 2 * REST;
+    const [from, to] = ['0px', `${-over}px`];
+    run = words.animate({ translate: [from, from, to, to], offset: [0, REST / whole, 1 - REST / whole, 1] }, { duration: whole, iterations: Infinity, direction: 'alternate' });
+  }
+  function back() {
+    if (!going) return;
+    going = false;
+    const at = getComputedStyle(words).translate;
+    run?.cancel();
+    run = words.animate({ translate: [at, '0px'] }, { duration: moves() ? 240 : 0, easing: GLIDE });
+    run.onfinish = lie;
+  }
+  function lie() {
+    run?.cancel();
+    words.style.display = '';
+  }
+
+  for (const name of ['pointerenter', 'focusin']) card.addEventListener(name, go, { signal: heard.signal });
+  for (const name of ['pointerleave', 'focusout']) card.addEventListener(name, back, { signal: heard.signal });
+  return {
+    destroy() {
+      heard.abort();
+      run?.cancel();
+    },
+  };
+}
+
 /**
  * A shelf that scrolls sideways. Its books lean with the speed and stand up again one after
  * another once it rests; a mouse can drag it. What leans is each child, by `--lean` (obi.css).

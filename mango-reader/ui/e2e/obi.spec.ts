@@ -246,6 +246,115 @@ test.describe('the library', () => {
     await expect.poll(async () => { const box = await page.locator('.shelf a[href="#/title/5"] .cover').first().boundingBox(); return box ? box.height / box.width : 0; }).toBeLessThan(1.7);
   });
 
+  test.describe('many titles with long names', () => {
+    const NAMES = [
+      'Gypsy',
+      'The Strongest and Laziest Gardener at the Royal Academy: The Quiet Clerk Everyone Ignored Was the Hero of the Old Order',
+      'Paper pages of a jumping quay',
+      '追放された王宮の庭師は辺境で静かに暮らしたいのに、なぜか伝説の竜と元勇者たちが毎日お茶を飲みにやってくる件について',
+      'Donaudampfschifffahrtselektrizitätenhauptbetriebswerkbauunterbeamtengesellschaft',
+      'The Beginning After The End',
+      'I Was Reborn as the Third Daughter of a Ruined Duke, so I Opened a Bakery (Official Colored Edition)',
+    ];
+
+    async function crowd(page: Page, count = 210) {
+      const items = Array.from({ length: count }, (_, k) => ({
+        id: k + 1, title: NAMES[k % NAMES.length], cover: null, sourceName: k % 5 ? 'A source with quite a long name' : '', status: 1, addedAt: k, total: 20 + k, unread: k % 3 ? 0 : k, downloaded: 0, lastReadAt: count - k, latestAt: 0, categories: [],
+      }));
+      await page.route('**/api/library', (route) => route.fulfill({ json: { items, categories: [], resume: null, open: [] } }));
+      await page.goto('/#/');
+      await expect(page.locator('.slot').first()).toBeVisible();
+    }
+
+    /** How far apart what stands under the names is, in the row where it is worst; and how many rows were looked at. */
+    const slant = (page: Page) =>
+      page.evaluate(() => {
+        const rows = new Map<number, number[][]>();
+        for (const slot of document.querySelectorAll('.slot')) {
+          const box = slot.getBoundingClientRect();
+          if (box.bottom < 0 || box.top > innerHeight) continue;
+          const at = Math.round(box.top);
+          rows.set(at, [...(rows.get(at) ?? []), ['.meter', '.meta'].map((part) => slot.querySelector(part)!.getBoundingClientRect().top)]);
+        }
+        const apart = (tops: number[]) => Math.max(...tops) - Math.min(...tops);
+        return { rows: rows.size, worst: Math.max(...[...rows.values()].flatMap((row) => [apart(row.map((one) => one[0])), apart(row.map((one) => one[1]))])) };
+      });
+
+    /** Level at the top, in the middle and at the end of the library. */
+    async function level(page: Page, at: string) {
+      for (const part of [0, 0.5, 1]) {
+        await page.evaluate((part) => scrollTo(0, document.documentElement.scrollHeight * part), part);
+        await expect(async () => {
+          const { rows, worst } = await slant(page);
+          expect(rows, at).toBeGreaterThan(0);
+          expect(worst, at).toBeLessThan(1);
+        }).toPass({ timeout: 4000 });
+      }
+      expect(await wide(page), at).toBeLessThanOrEqual(0);
+    }
+
+    test('every row is level, at every width, size and with less motion', async ({ page, isMobile }) => {
+      test.setTimeout(90_000);
+      for (const shown of [{}, { covers: 'small' }, { covers: 'large', size: 1.25 }, { still: true }]) {
+        await page.addInitScript((shown) => localStorage.setItem('mango.display', JSON.stringify(shown)), shown);
+        await crowd(page);
+        await page.reload();
+        for (const width of isMobile ? [360, 412] : [390, 700, 900, 1440, 2400]) {
+          await page.setViewportSize({ width, height: 900 });
+          await level(page, `${JSON.stringify(shown)} at ${width}`);
+        }
+      }
+    });
+
+    test('a long name slides to its end under the mouse and back, a short one stays', async ({ page, isMobile }) => {
+      test.skip(isMobile, 'a finger does not hover');
+      await crowd(page);
+      const name = (k: number) => page.locator('.slot').nth(k).locator('.under');
+      /** How far the words are moved, and how much of them is still cut off at the right. */
+      const seen = (k: number) =>
+        name(k).evaluate((box) => {
+          const words = box.firstElementChild!.getBoundingClientRect();
+          return { by: box.getBoundingClientRect().left - words.left, hidden: words.right - box.getBoundingClientRect().right };
+        });
+      const running = (k: number) => name(k).evaluate((box) => box.getAnimations({ subtree: true }).length);
+      /** Goes straight to where the slide rests at the end, rather than wait for it. */
+      const toEnd = (k: number) => name(k).evaluate((box) => box.getAnimations({ subtree: true }).forEach((run) => ((run.currentTime = (run.effect!.getTiming().duration as number) - 1), run.pause())));
+
+      for (const k of [1, 3, 4, 6]) {
+        await page.locator('.slot').nth(k).locator('.face').hover();
+        await expect.poll(async () => (await seen(k)).by, NAMES[k]).toBeGreaterThan(1);
+        await toEnd(k);
+        expect(Math.abs((await seen(k)).hidden), NAMES[k]).toBeLessThan(1.5);
+        expect((await slant(page)).worst).toBeLessThan(1);
+      }
+      // The mouse has gone on: the name before lies as it did.
+      await expect.poll(() => running(4)).toBe(0);
+      expect(await name(4).locator('span').evaluate((words) => getComputedStyle(words).display)).toBe('inline');
+      expect(Math.abs((await seen(4)).by)).toBeLessThan(1);
+
+      await page.locator('.slot').nth(0).locator('.face').hover();
+      expect(await running(0)).toBe(0);
+    });
+
+    test('the keyboard brings out a long name too, and less motion leaves it', async ({ page, isMobile }) => {
+      test.skip(isMobile, 'a phone has no Tab key');
+      await crowd(page);
+      const face = (k: number) => page.locator('.slot').nth(k).locator('.face');
+      const running = () => page.evaluate(() => [...document.querySelectorAll('.under')].flatMap((box) => box.getAnimations({ subtree: true })).length);
+      await face(0).focus();
+      await page.keyboard.press('Tab');
+      await expect(face(1)).toBeFocused();
+      expect(await running()).toBe(1);
+      await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+      await expect.poll(running).toBe(0);
+
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await face(1).hover();
+      expect(await running()).toBe(0);
+      await level(page, 'less motion');
+    });
+  });
+
   test('scrolled away from the band, its button follows on a phone', async ({ page, isMobile }) => {
     test.skip(!isMobile, 'a wide window keeps no strip');
     await library(page, 60);

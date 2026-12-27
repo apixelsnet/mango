@@ -69,6 +69,7 @@ Things move as a book does: they turn over a spine, slide out of a shelf, unroll
 | The mouse is over a cover | Opens a little about its spine | `a:has(> .cover)` in `obi.css`: put the cover straight into its link |
 | The mouse is over a book on a shelf | Comes up; the ones beside it lean away | `.pulls` |
 | The mouse is over a button with a sign | Every sign comes a little closer, and one that stands for a movement makes it, by a hair | `data-icon` in `obi.css`; a new sign moves by itself, and goes into a group there if it has a movement of its own |
+| The mouse, or the keyboard's focus, is on a card whose name is cut short | The name slides to its end and back, at a speed it can be read at | `use:slides`; where nothing may move or hover, the name has two lines instead |
 | A title is opened | Its cover goes along to the title's page | `lib/obi/carry.ts`; `use:lands` where it belongs |
 | A page of a chapter is turned | Turns over its spine, the next one beneath | `lib/obi/turning.ts` |
 | A bar or a sheet closes | Leaves by the edge it came from | `out:away` |

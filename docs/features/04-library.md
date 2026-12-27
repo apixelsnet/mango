@@ -118,6 +118,17 @@ Checked: `e2e/linking.spec.ts`, and in a browser on a real source.
 
 Checked by unit tests and `e2e/obi.spec.ts`.
 
+## Level rows (2026-12-27)
+
+In Obi the name stands under the cover, with the meter and the counts below it. A long name took up to three lines and pushed them down, so a row of covers was uneven. Every name now takes the same room (`.level` in `lib/TitleCard.svelte`):
+
+- **With a mouse: one line.** A longer name ends in "…" and slides to its end and back while the mouse, or the keyboard's focus, is on the card (`slides()` in `lib/obi/moving.ts`). Whether it is too long is measured then and not before, so opening a large library measures nothing.
+- **On a touch screen, and with "Reduce motion": two lines**, kept free also under a short name, since nothing there can bring out the rest. The whole name is on the title's own page.
+
+Cards with nothing under the name (a source, the search) still give it up to three lines. Classic has the name on the cover and is level already.
+
+Checked by `e2e/obi.spec.ts` with 210 titles, among them names of 120 letters, one word without a break and Japanese: every row level at five widths, all cover sizes and the largest size setting, in Chromium, a phone-sized Chromium and Firefox.
+
 ## When something is refused (2026-12-24)
 
 - **The reason is told where it is seen.** An action that did not work says "That did not work: …" with its reason at the foot of the screen (`fail()` in `lib/undoing.svelte.ts`), wherever the page was scrolled to. What was shown ahead of the answer goes back: a pin, a folder, a setting, a queued chapter, a title added. Only a screen, or a part of it, that could not load shows a notice in its place, with "Try again".
