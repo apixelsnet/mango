@@ -122,7 +122,7 @@ Things move as a book does: they turn over a spine, slide out of a shelf, unroll
 - When a file Mango needs to start cannot be read, Mango makes it anew from what it has, or starts without it and says so. One account's broken file does not stop the others.
 - Whatever carries a picture or a file says its length, and is read in full before it is kept. A source that breaks off half way must not leave half a page on the disk.
 - A file kept for something is let go of when nothing shows it any more. Say where that happens when adding a new kind of file, also for what was put on another server.
-- Names that come from outside (a source, a backup, an archive) are never used as a path or as one of Mango's own marks. Names are sorted the way people count (`natural_cmp`).
+- Names that come from outside (a source, a backup, an archive) are never used as a path or as one of Mango's own marks. A saved chapter's path in the database is turned into a file by `downloads::saved_at` alone. Names are sorted the way people count (`natural_cmp`).
 
 **Work in the background**
 - What stops everything (a full disk, no room, a source that is down) holds the queue and says why. It does not use up the tries of each thing waiting.

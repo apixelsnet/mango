@@ -10,7 +10,7 @@
 
 use crate::{
     db::Db,
-    downloads::{clean, escape, extension, size_of},
+    downloads::{clean, escape, extension, saved_at, size_of},
     error::Result,
     export::date,
     images::{sniff, Images},
@@ -21,7 +21,7 @@ use std::{
     collections::HashSet,
     fs::{self, File},
     io::{self, Read, Seek, SeekFrom, Write},
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     pin::Pin,
     task::{Context, Poll},
 };
@@ -82,11 +82,7 @@ pub async fn plan(db: &Db, images: &Images, downloads: &Path) -> Result<Vec<Titl
     let mut taken = HashSet::new();
     for (id, name, [author, artist, summary, genre], status, cover, source, path) in rows {
         // The path is Mango's own, but it is still kept inside the downloads folder.
-        let relative = Path::new(&path);
-        if !relative.components().all(|part| matches!(part, Component::Normal(_))) {
-            continue;
-        }
-        let file = downloads.join(relative);
+        let Some(file) = saved_at(downloads, &path) else { continue };
         let Some(bytes) = size_of(&file) else { continue };
         if last != Some(id) {
             last = Some(id);

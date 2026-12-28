@@ -7,6 +7,7 @@
 
 use crate::{
     db::Db,
+    downloads::saved_at,
     error::{AppError, Result},
     host::{Call, Host},
     local::{self, Local},
@@ -721,7 +722,8 @@ impl Images {
             })
             .await?;
         Ok(match row {
-            Some((Some(path), ..)) => Kept::File(self.downloads.join(path)),
+            // A path that leads out of the downloads folder is no saved chapter.
+            Some((Some(path), ..)) => saved_at(&self.downloads, &path).map_or(Kept::Remote, Kept::File),
             Some((None, local::SOURCE, title, chapter)) => Kept::Local { title, chapter },
             _ => Kept::Remote,
         })
@@ -1368,6 +1370,35 @@ mod tests {
         let names = vec!["1000.jpg".to_owned(), "101.jpg".into(), "100.jpg".into(), "ComicInfo.xml".into(), "999.jpg".into()];
         let listed = Archives::default().names(Path::new("x.cbz"), SystemTime::now(), || names);
         assert_eq!(*listed, ["100.jpg", "101.jpg", "999.jpg", "1000.jpg"]);
+    }
+
+    #[tokio::test]
+    async fn a_saved_chapter_is_in_the_downloads_folder() {
+        let dir = std::env::temp_dir().join(format!("mango-saved-{:08x}", fnv(&format!("{:?}", Instant::now()))));
+        let saved = dir.join("downloads").join("S").join("1.cbz");
+        fs::create_dir_all(saved.parent().unwrap()).unwrap();
+        fs::write(&saved, b"a chapter").unwrap();
+        let outside = dir.join("mango.db");
+        fs::write(&outside, b"not a chapter").unwrap();
+        let whole = outside.to_str().unwrap().to_owned();
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        db.now(move |conn| {
+            conn.execute("INSERT INTO manga (id, source_id, url, title, in_library) VALUES (1, 7, '/a', 'Alpha', 1)", [])?;
+            for (id, path) in [(1, "S/1.cbz"), (2, "../mango.db"), (3, whole.as_str())] {
+                conn.execute(
+                    "INSERT INTO chapters (id, manga_id, url, name, source_order, fetched_at, download_path) VALUES (?1, 1, ?1, 'Ch', ?1, 0, ?2)",
+                    params![id, path],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        let host = Host::new(crate::config::HostConfig::default(), dir.clone(), &dir).unwrap();
+        let images = Images::new(db, host, Local::new(dir.join("local")), &dir, CacheBudget::new(1));
+        assert_eq!(images.saved(1).await.unwrap(), Some(saved));
+        assert_eq!(images.saved(2).await.unwrap(), None, "nothing beside the folder");
+        assert_eq!(images.saved(3).await.unwrap(), None, "nothing elsewhere on the disk");
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[tokio::test]

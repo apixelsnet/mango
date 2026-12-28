@@ -333,7 +333,7 @@ impl Downloads {
         tokio::task::spawn_blocking(move || {
             rows.into_iter()
                 .map(|(manga_id, title, source_name, files)| {
-                    let bytes = files.iter().filter_map(|file| size_of(&dir.join(file))).sum();
+                    let bytes = taken(&dir, &files);
                     Orphan { manga_id, title, source_name, chapters: files.len() as i64, bytes }
                 })
                 .collect()
@@ -370,7 +370,7 @@ impl Downloads {
         let files = self.db.call(|conn| saved_read(conn)).await?;
         let dir = self.dir.clone();
         tokio::task::spawn_blocking(move || {
-            let bytes = files.iter().filter_map(|(_, file)| size_of(&dir.join(file))).sum();
+            let bytes = taken(&dir, files.iter().map(|(_, file)| file));
             ReadFiles { chapters: files.len() as i64, bytes }
         })
         .await
@@ -449,8 +449,7 @@ impl Downloads {
                 Ok(path)
             })
             .await?;
-        if let Some(relative) = path.filter(|relative| inside(relative)) {
-            let file = self.dir.join(relative);
+        if let Some(file) = path.and_then(|relative| saved_at(&self.dir, &relative)) {
             let _ = tokio::task::spawn_blocking(move || {
                 remove(&file);
                 // The title's folder and the source's go too, when this was the last file in them.
@@ -724,8 +723,19 @@ pub(crate) fn size_of(path: &Path) -> Option<u64> {
 }
 
 /// A path kept in the database, held to the downloads folder: no `..`, no root.
-pub(crate) fn inside(relative: &str) -> bool {
+fn inside(relative: &str) -> bool {
     !relative.is_empty() && Path::new(relative).components().all(|part| matches!(part, std::path::Component::Normal(_)))
+}
+
+/// Where a saved chapter is, by its path in the database. None for a path that leads out of
+/// the downloads folder: what is there is not read, counted, exported or deleted.
+pub(crate) fn saved_at(downloads: &Path, relative: &str) -> Option<PathBuf> {
+    inside(relative).then(|| downloads.join(relative))
+}
+
+/// What saved chapters take on the disk, by their paths in the database.
+fn taken<'a>(downloads: &Path, files: impl IntoIterator<Item = &'a String>) -> u64 {
+    files.into_iter().filter_map(|file| saved_at(downloads, file)).filter_map(|file| size_of(&file)).sum()
 }
 
 fn add(conn: &mut Connection, chapters: &[i64]) -> Result<usize> {
@@ -1268,6 +1278,20 @@ mod tests {
         assert!(inside("Src/Title/Ch 1") && inside("Src/Title/Ch 1.cbz"));
         assert!(!inside("") && !inside("../x") && !inside("Src/../../x") && !inside("/etc"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_files_in_the_downloads_folder_are_counted() {
+        let dir = std::env::temp_dir().join(format!("mango-taken-{}", std::process::id()));
+        let downloads = dir.join("downloads");
+        fs::create_dir_all(downloads.join("S")).unwrap();
+        fs::write(downloads.join("S/1.cbz"), b"four").unwrap();
+        fs::write(dir.join("mango.db"), b"not a chapter").unwrap();
+        let whole = dir.join("mango.db").to_str().unwrap().to_owned();
+        assert_eq!(taken(&downloads, &["S/1.cbz".into(), "../mango.db".into(), whole.clone(), "S/gone.cbz".into()]), 4);
+        assert_eq!(saved_at(&downloads, "S/1.cbz"), Some(downloads.join("S/1.cbz")));
+        assert_eq!((saved_at(&downloads, "../mango.db"), saved_at(&downloads, &whole)), (None, None));
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
