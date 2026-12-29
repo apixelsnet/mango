@@ -2,7 +2,7 @@
 
 What changed for people who read with Mango, in plain words. Changes to how Mango is built and tested are left out; the release pages list every pull request. Versions follow `MAJOR.MINOR.PATCH`. Notes for versions before 1.5.2 are on the [releases page](https://github.com/apixelsnet/mango/releases).
 
-## Unreleased
+## 1.9.2 — 2026-12-29
 
 ### Added
 - **Scanlation groups are dragged into order**, with a mouse or a finger. The arrow keys work on the handle too, and a press on it shows a button for each way. The two settings under the list are switches that say what they do when you point at them, or tap their name on a phone.
