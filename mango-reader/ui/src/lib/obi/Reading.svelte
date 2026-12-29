@@ -7,6 +7,7 @@
   import Cover from '../Cover.svelte';
   import { display } from '../display.svelte';
   import Icon from '../Icon.svelte';
+  import { readAt } from '../util';
   import { stand } from './back.svelte';
   import Band from './Band.svelte';
   import Book from './Book.svelte';
@@ -134,7 +135,7 @@
                 <h2 class="display">{r.title}</h2>
                 <p>{r.chapterName}{r.pageCount ? `, page ${r.page + 1} of ${r.pageCount}` : ''}</p>
                 {#if r.pageCount}{@render progress(r)}{/if}
-                <a class="btn" href="#/read/{r.chapterId}">Resume<Icon name="arrow" size={18} stroke={3} /></a>
+                <a class="btn" href={readAt(r.chapterId, r.group)}>Resume<Icon name="arrow" size={18} stroke={3} /></a>
               </div>
             </div>
           {/each}
@@ -150,7 +151,7 @@
       <strong>{current.chapterName}</strong>
       {#if current.pageCount}{@render progress(current)}{/if}
     </div>
-    <a class="btn" href="#/read/{current.chapterId}" aria-label="Resume {current.title}">Resume<Icon name="arrow" size={18} stroke={3} /></a>
+    <a class="btn" href={readAt(current.chapterId, current.group)} aria-label="Resume {current.title}">Resume<Icon name="arrow" size={18} stroke={3} /></a>
   </div>
 {:else}
   <Band label="Continue reading" turn={front.mangaId} inset={34}>
@@ -187,7 +188,7 @@
             </div>
           {/if}
           <div class="acts">
-            <a class="btn big" href="#/read/{front.chapterId}" bind:this={go}>Resume<Icon name="arrow" size={18} stroke={3} /></a>
+            <a class="btn big" href={readAt(front.chapterId, front.group)} bind:this={go}>Resume<Icon name="arrow" size={18} stroke={3} /></a>
             <a class="more-of" href="#/title/{front.mangaId}">Chapters</a>
           </div>
         </div>

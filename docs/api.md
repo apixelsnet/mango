@@ -95,13 +95,13 @@ A test in `api.rs` checks that every route the server answers is listed here.
 
 | Route | What it does |
 |---|---|
-| `GET /api/manga/{id}` | A title with its chapters |
+| `GET /api/manga/{id}` | A title with its chapters, and how reading goes through them: `reading`, with the chapter last opened, the scanlation group followed, and each chapter's uploads, the one to read first |
 | `POST /api/manga/{id}/refresh` | Asks the source for the title and its chapters again |
 | `GET /api/manga/{id}/cover` | The cover image |
 | `PUT /api/manga/{id}/cover` | Sets a cover by hand; the body is the image itself |
 | `PUT /api/manga/{id}/details` | Edits the details; edited fields stop following the source |
 | `DELETE /api/manga/{id}/details` | Lets the details follow the source again |
-| `PUT /api/manga/{id}/scanlators` | Group order, duplicates, and following one group |
+| `PUT /api/manga/{id}/scanlators` | `order` of groups, `dedupe` for one upload per chapter, and `groupOnly` for following one group |
 | `PUT /api/manga/{id}/note` | The reader's own note and rating: `{note, rating}`, 1 to 10 or null; both are set |
 | `PUT /api/manga/{id}/gaps` | Says that chapters the list passes over are not missing, or are after all: `{from, to, hidden}` |
 | `DELETE /api/manga/{id}/removed` | Puts away the note of the chapters the source removed |
@@ -140,7 +140,7 @@ A test in `api.rs` checks that every route the server answers is listed here.
 | `GET /api/history` | Chapters read, newest first |
 | `DELETE /api/history` | Clears the history |
 | `DELETE /api/history/{chapter}` | Forgets one entry |
-| `GET /api/updates` | New chapters of library titles, the last run's state, and what could not be checked: by title (`errors`) and by source (`problems`). `?limit=` up to 1000 (200), `?unread=1`, and `?after=` with the `next` of the answer before for the ones after it; `next` is null at the end |
+| `GET /api/updates` | New chapters of library titles, each once for a title that shows one upload per chapter, the last run's state, and what could not be checked: by title (`errors`) and by source (`problems`). `?limit=` up to 1000 (200), `?unread=1`, and `?after=` with the `next` of the answer before for the ones after it; `next` is null at the end |
 | `GET /api/updates/fresh` | Only the number of new chapters |
 | `POST /api/updates/run` | Starts a library update; `?failed=all`, or a source's id, asks only about the titles that could not be checked |
 | `DELETE /api/updates/run` | Stops the one going on |

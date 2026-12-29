@@ -14,7 +14,7 @@ use crate::{
     notify::Notifier,
     problems::{self, Problem, UNCHECKED},
     settings,
-    titles::{cover_url, id_list, rhythm, Titles, MAX_RELEASE_DAYS},
+    titles::{cover_url, id_list, rhythm, Found, Titles, MAX_RELEASE_DAYS},
     trackers::{self, Trackers},
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -316,17 +316,17 @@ impl Updates {
             }
             Err(e) => {
                 let _ = self.db.call(move |conn| problems::failed(conn, manga, &e, now())).await;
-                Vec::new()
+                Found::default()
             }
         };
-        self.found.lock().unwrap_or_else(|e| e.into_inner()).extend(&new);
+        self.found.lock().unwrap_or_else(|e| e.into_inner()).extend(&new.news);
         self.note(|status| {
             status.done += 1;
-            status.found += new.len();
+            status.found += new.news.len();
             status.failed += usize::from(failed);
         });
-        if auto_download && !new.is_empty() {
-            if let Err(e) = self.downloads.enqueue(new).await {
+        if auto_download && !new.save.is_empty() {
+            if let Err(e) = self.downloads.enqueue(new.save).await {
                 tracing::warn!("could not queue new chapters: {e}");
             }
         }
@@ -357,7 +357,10 @@ fn plan(conn: &Connection, today: i64) -> Result<Plan> {
         sql += " AND m.status NOT IN (2, 4)";
     }
     if settings::get::<bool>(conn, SKIP_UNREAD).unwrap_or(false) {
-        sql += " AND NOT EXISTS (SELECT 1 FROM chapters WHERE manga_id = m.id AND read = 0)";
+        sql += &format!(
+            " AND NOT EXISTS (SELECT 1 FROM chapters c JOIN manga h ON h.id = COALESCE(m.merged_into, m.id)
+                WHERE c.manga_id = m.id AND c.read = 0 AND NOT (h.dedupe AND {READ_ELSEWHERE}))"
+        );
     }
     if settings::get::<bool>(conn, SKIP_UNSTARTED).unwrap_or(false) {
         // A title with no chapters yet is asked: there is nothing to start on.
@@ -455,9 +458,22 @@ fn expected(every: i64, latest: i64, asked: Option<i64>, today: i64) -> bool {
 }
 
 /// A chapter counts as an update when Mango first saw it after its title joined the library,
-/// or after it was merged into a library title.
+/// or after it was merged into a library title. A title `h` that shows one upload per chapter
+/// counts the first upload of it that was found.
 fn is_update() -> String {
-    format!("{FOLLOWED} AND c.fetched_at > COALESCE(m.added_at, 0)")
+    format!("{FOLLOWED} AND c.fetched_at > COALESCE(m.added_at, 0) AND NOT (h.dedupe AND c.again)")
+}
+
+/// Whether another upload of the chapter `c`, from another group or source, is read under the title `h`.
+const READ_ELSEWHERE: &str = "EXISTS (SELECT 1 FROM chapters o
+    WHERE o.read = 1 AND o.manga_id IN (SELECT id FROM manga WHERE id = h.id OR merged_into = h.id)
+      AND c.chapter_number >= 0 AND o.chapter_number BETWEEN c.chapter_number - 0.005 AND c.chapter_number + 0.005
+      AND (o.manga_id != c.manga_id OR COALESCE(o.scanlator, '') != COALESCE(c.scanlator, '')))";
+
+/// Whether the update `c` is read, which with one upload per chapter it also is in another one.
+/// That one came along or later: an older chapter of the same number is of a season before.
+fn is_read() -> String {
+    format!("(c.read OR (h.dedupe AND {}))", READ_ELSEWHERE.replace("WHERE o.read = 1", "WHERE o.read = 1 AND o.fetched_at >= c.fetched_at"))
 }
 
 /// Which of the updates are asked for.
@@ -490,13 +506,14 @@ fn list(conn: &Connection, ask: &Ask) -> Result<(Vec<UpdateItem>, Option<String>
     let after = ask.after.as_deref().map(place_of).transpose()?;
     let (at, title, order, id) = after.clone().unwrap_or_default();
     let mut stmt = conn.prepare(&format!(
-        "SELECT c.id, c.name, c.fetched_at, c.read, c.download_path IS NOT NULL, h.id, h.title, h.thumbnail_url, s.name, c.source_order
+        "SELECT c.id, c.name, c.fetched_at, {}, c.download_path IS NOT NULL, h.id, h.title, h.thumbnail_url, s.name, c.source_order
          FROM chapters c JOIN manga m ON m.id = c.manga_id JOIN manga h ON h.id = COALESCE(m.merged_into, m.id)
          LEFT JOIN sources s ON s.id = m.source_id
          WHERE {}{} AND (?6 = 0 OR (c.fetched_at <= ?2 AND (c.fetched_at < ?2 OR (h.title, c.source_order, c.id) > (?3, ?4, ?5))))
          ORDER BY c.fetched_at DESC, h.title, c.source_order, c.id LIMIT ?1",
+        is_read(),
         is_update(),
-        if ask.unread { " AND c.read = 0" } else { "" },
+        if ask.unread { format!(" AND NOT {}", is_read()) } else { String::new() },
     ))?;
     // One more than asked for tells whether there are more.
     let mut items = stmt
@@ -537,7 +554,12 @@ fn errors(conn: &Connection) -> Result<Vec<UpdateError>> {
 /// Unread chapters found in the last week: the number beside Updates in the menu.
 pub(crate) fn fresh(conn: &Connection) -> Result<i64> {
     Ok(conn.query_row(
-        &format!("SELECT COUNT(*) FROM chapters c JOIN manga m ON m.id = c.manga_id WHERE {} AND c.read = 0 AND c.fetched_at > ?1", is_update()),
+        &format!(
+            "SELECT COUNT(*) FROM chapters c JOIN manga m ON m.id = c.manga_id JOIN manga h ON h.id = COALESCE(m.merged_into, m.id)
+             WHERE c.fetched_at > ?1 AND {} AND NOT {}",
+            is_update(),
+            is_read()
+        ),
         [now() - FRESH_SECS],
         |r| r.get(0),
     )?)
@@ -683,6 +705,34 @@ mod tests {
         assert_eq!(items.iter().map(|i| i.chapter_name.as_str()).collect::<Vec<_>>(), ["Read", "New"]);
         assert_eq!(errors.iter().map(|e| e.title.as_str()).collect::<Vec<_>>(), ["Completed"], "only library titles report errors");
         assert_eq!(fresh(&conn).unwrap(), 1, "the menu counts what is new and unread");
+    }
+
+    #[test]
+    fn updates_name_a_chapter_once() {
+        let conn = database();
+        // Two groups' uploads of chapter 5 of title 6, the second one found later, and read first.
+        conn.execute(
+            "INSERT INTO chapters (id, manga_id, url, name, chapter_number, scanlator, source_order, fetched_at, read, again) VALUES
+                 (61, 6, '5a', 'Five', 5, 'A', 2, 9999999990, 0, 0), (62, 6, '5b', 'Five, B', 5, 'B', 1, 9999999991, 0, 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute("UPDATE manga SET dedupe = 1", []).unwrap();
+        let named = |unread| list(&conn, &Ask { unread, ..Ask::default() }).unwrap().0.into_iter().map(|i| (i.chapter_name, i.read)).collect::<Vec<_>>();
+        let row = |name: &str, read| (name.to_owned(), read);
+        assert_eq!(named(false), [row("Read", true), row("New", false), row("Five", false)]);
+        assert_eq!((named(true).len(), fresh(&conn).unwrap()), (2, 2));
+        set(&conn, SKIP_UNREAD, json!(true));
+        assert_eq!(planned(&conn), [(7, vec![2])], "title 6 has a chapter to read");
+
+        conn.execute("UPDATE chapters SET read = 1 WHERE id = 62", []).unwrap();
+        assert_eq!(named(false), [row("Read", true), row("New", false), row("Five", true)], "read in the other upload");
+        assert_eq!((named(true).len(), fresh(&conn).unwrap()), (1, 1));
+        assert_eq!(planned(&conn), [(7, vec![2]), (8, vec![6])], "and nothing of title 6 is left unread");
+
+        conn.execute("UPDATE manga SET dedupe = 0", []).unwrap();
+        assert_eq!(named(false), [row("Read", true), row("New", false), row("Five, B", true), row("Five", false)], "with every upload shown, every one counts");
+        assert_eq!(fresh(&conn).unwrap(), 2);
     }
 
     #[test]

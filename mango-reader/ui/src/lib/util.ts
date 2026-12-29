@@ -76,6 +76,9 @@ export function chapterShort(chapter: { number: number; name: string }): string 
   return chapter.number >= 0 ? `Ch. ${+chapter.number.toFixed(2)}` : chapter.name;
 }
 
+/** Opens a chapter in the reader. `group` is the scanlation group to go on following, when the chapter is another one's, filling in for it. */
+export const readAt = (chapter: number, group?: string) => `#/read/${chapter}${group === undefined ? '' : `?${new URLSearchParams({ group })}`}`;
+
 /** "Chapter 41", or "Chapters 41–43". */
 export function chapterRange({ from, to }: { from: number; to: number }): string {
   return from === to ? `Chapter ${from}` : `Chapters ${from}–${to}`;

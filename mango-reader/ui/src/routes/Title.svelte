@@ -2,6 +2,7 @@
   import { fail, offer, settle, tell } from '../lib/undoing.svelte';
   import { name } from '../lib/named.svelte';
   import { api, get, message, pending, send, type Category, type Chapter, type Gap, type Namesake, type PageMark, type Queued, type Title } from '../lib/api';
+  import Arrange from '../lib/Arrange.svelte';
   import Cover from '../lib/Cover.svelte';
   import { display } from '../lib/display.svelte';
   import DownloadTag from '../lib/DownloadTag.svelte';
@@ -25,8 +26,10 @@
   import { lands } from '../lib/obi/carry';
   import Similar from '../lib/Similar.svelte';
   import Sure from '../lib/Sure.svelte';
+  import Switch from '../lib/Switch.svelte';
   import Tracking from '../lib/Tracking.svelte';
-  import { ago, chapterRange, chapterShort, copyText, runs, every, langName, sized, STATUS } from '../lib/util';
+  import What from '../lib/What.svelte';
+  import { ago, chapterRange, chapterShort, copyText, runs, every, langName, readAt, sized, STATUS } from '../lib/util';
   import { markdown } from '../lib/markdown';
 
   const WEEK = 7 * 86400;
@@ -117,7 +120,8 @@
   }
   // The order is kept for every title, on the server like the library's.
   const view = $derived<View>({ ...DEFAULT, ...pref<Partial<View>>('title.view', {}) });
-  const groups = $derived([...new Set(chapters.map((c) => c.scanlator ?? '').filter(Boolean))].sort((a, b) => a.localeCompare(b)));
+  // Also of the uploads the list leaves out: it can be narrowed to them, and they can be put first.
+  const groups = $derived([...new Set((title?.chapters ?? []).map((c) => c.scanlator ?? '').filter(Boolean))].sort((a, b) => a.localeCompare(b)));
   // A group a refresh took away narrows nothing.
   const from = $derived(groups.includes(group) ? group : '');
   const filtering = $derived(show !== 'all' || from !== '');
@@ -126,7 +130,8 @@
   const only = $derived(shelved && chapters.some((c) => c.volume === volume) ? volume : undefined);
   const listed = $derived.by(() => {
     const shown: Record<Show, (c: Chapter) => boolean> = { all: () => true, unread: (c) => !c.read, downloaded: (c) => c.downloaded, bookmarked: (c) => c.bookmark };
-    const list = chapters.filter((c) => shown[show](c) && (!from || c.scanlator === from) && (only === undefined || c.volume === only));
+    // A group picked shows all of its uploads, whichever ones the title prefers.
+    const list = (from ? (title?.chapters ?? []) : chapters).filter((c) => shown[show](c) && (!from || c.scanlator === from) && (only === undefined || c.volume === only));
     // Sources list the newest first, and so does every order here until it is turned round.
     if (view.sort !== 'source') {
       const key = view.sort === 'number' ? (c: Chapter) => c.number : (c: Chapter) => c.dateUpload || c.fetchedAt * 1000;
@@ -202,9 +207,28 @@
   const nothing = $derived(
     !chapters.length ? 'No chapters yet.' : show === 'unread' && !from ? 'Every chapter is read.' : 'No chapter fits the filter.',
   );
-  // Reading goes from the bottom of the list up: the next one to read is the last unread.
-  const resume = $derived(chapters.findLast((c) => !c.read) ?? null);
-  const started = $derived(chapters.some((c) => c.read || c.lastPageRead > 0));
+  // Also by an upload the title does not show.
+  const started = $derived((title?.chapters ?? []).some((c) => c.read || c.lastPageRead > 0));
+  // Where reading goes on, as the library works it out too (Reading::next in titles.rs): the chapter
+  // last opened while it is unfinished, else the next one of which no upload is read. Worked out here
+  // so that it moves on with what is marked before that is sent. With everything marked unread it
+  // starts over, whatever was opened last.
+  const resume = $derived.by(() => {
+    const reading = title?.reading;
+    if (!reading) return chapters.findLast((c) => !c.read) ?? null;
+    const byId = new Map(title?.chapters.map((c) => [c.id, c]));
+    const opened = started ? byId.get(reading.opened ?? 0) : undefined;
+    if (opened && !opened.read) return opened;
+    const unread = (uploads: number[]) => !uploads.some((id) => byId.get(id)?.read);
+    const at = opened ? reading.way.findIndex((uploads) => uploads.includes(opened.id)) : -1;
+    const next = reading.way.slice(at + 1).find(unread) ?? reading.way.find(unread);
+    return byId.get(next?.[0] ?? 0) ?? null;
+  });
+  const resumeAt = $derived.by(() => {
+    if (!resume) return '';
+    const group = title?.reading?.group ?? undefined;
+    return readAt(resume.id, group === (resume.scanlator ?? '').trim() ? undefined : group);
+  });
 
   async function load() {
     loading = !title;
@@ -500,18 +524,14 @@
   function startGroups() {
     if (!title) return;
     menu = false;
+    // Those never put in order stand as Mango takes them by itself: the group being read, then the ones with the most uploads.
+    const { chapters, reading } = title;
+    const share = (group: string) => (group === reading?.group ? Infinity : chapters.filter((c) => c.scanlator === group).length);
     const named = title.scanlators.filter((g) => groups.includes(g));
-    order = [...named, ...groups.filter((g) => !named.includes(g))];
+    order = [...named, ...groups.filter((g) => !named.includes(g)).sort((a, b) => (share(a) === share(b) ? 0 : share(b) - share(a)))];
     dedupe = title.dedupe;
     groupOnly = title.groupOnly;
     panel = 'groups';
-  }
-
-  function moveGroup(at: number, by: number) {
-    const next = [...order];
-    const [group] = next.splice(at, 1);
-    next.splice(at + by, 0, group);
-    order = next;
   }
 
   function saveGroups() {
@@ -581,23 +601,32 @@
   function mark(list: Chapter[], read: boolean) {
     if (!list.length) return;
     closeMenus();
-    const before = list.map((chapter) => ({ chapter, read: chapter.read, page: chapter.lastPageRead }));
+    // Read in an upload the list leaves out, a chapter would still be read: it is marked unread there too.
+    const all = read || others ? list : [...new Set([...list, ...list.flatMap(hiddenWith)])];
+    const before = all.map((chapter) => ({ chapter, read: chapter.read, page: chapter.lastPageRead }));
     const changed = list.filter((c) => c.read !== read || c.lastPageRead > 0);
-    for (const chapter of list) {
+    for (const chapter of all) {
       chapter.read = read;
       chapter.lastPageRead = 0;
     }
     const what = changed.length === 1 ? changed[0].name : `${changed.length || list.length} chapters`;
     offer(`${what} marked ${read ? 'read' : 'unread'}.`, {
       undo: () => before.forEach((b) => ((b.chapter.read = b.read), (b.chapter.lastPageRead = b.page))),
-      commit: () => send('PUT', `/manga/${id}/chapters`, { ids: list.map((c) => c.id), read }),
+      commit: () => send('PUT', `/manga/${id}/chapters`, { ids: all.map((c) => c.id), read }),
       failed: reload,
     });
   }
 
+  /** The other uploads of a chapter that the list leaves out. */
+  function hiddenWith(chapter: Chapter): Chapter[] {
+    const uploads = title?.reading?.way.find((ids) => ids.includes(chapter.id)) ?? [];
+    return (title?.chapters ?? []).filter((c) => c.duplicate && uploads.includes(c.id));
+  }
+
   /** The chapters older than this one, in the source's order, that are still unread. */
   function unreadBefore(chapter: Chapter): Chapter[] {
-    return chapters.slice(chapters.indexOf(chapter) + 1).filter((c) => !c.read);
+    const all = title?.chapters ?? [];
+    return all.slice(all.indexOf(chapter) + 1).filter((c) => !c.read && (others || !c.duplicate));
   }
 
   function markUpTo(chapter: Chapter) {
@@ -805,28 +834,27 @@
   {:else if panel === 'groups'}
     <div class="panel editor">
       <h2 class="display caps">Scanlation groups</h2>
-      <p class="muted">The groups whose uploads you want first. With one upload per chapter, the others are hidden from the list.</p>
-      <p class="muted">The next chapter comes from the group you are reading. When it has not uploaded one, the group that goes on longest fills in, and reading goes back once yours has the next. Stay with one group to pass over those chapters instead.</p>
+      <p class="muted">Drag the groups you like best to the top. Reading goes on with the group you started with, and this order decides the rest.</p>
       {#if merged}
         <p class="muted">Sources come before groups: {title.members.map((m) => m.sourceName ?? m.title).join(', ')}.</p>
       {/if}
-      <ul class="rows">
-        {#each order as name, at (name)}
-          <li>
-            <span class="main"><strong>{at + 1}. {name}</strong></span>
-            <span class="tools">
-              <button class="btn icon" aria-label="Move {name} up" disabled={at === 0} onclick={() => moveGroup(at, -1)}><Icon name="up" /></button>
-              <button class="btn icon" aria-label="Move {name} down" disabled={at === order.length - 1} onclick={() => moveGroup(at, 1)}><Icon name="down" /></button>
-            </span>
-          </li>
-        {/each}
-      </ul>
-      <button class="btn" aria-pressed={dedupe} onclick={() => (dedupe = !dedupe)}>
-        {#if dedupe}<Icon name="check" size={18} stroke={3} />{/if}One upload per chapter
-      </button>
-      <button class="btn" aria-pressed={groupOnly} onclick={() => (groupOnly = !groupOnly)}>
-        {#if groupOnly}<Icon name="check" size={18} stroke={3} />{/if}Stay with one group
-      </button>
+      <Arrange bind:items={order} label="Scanlation groups, in order" />
+      <div class="choices">
+        <div class="set" data-tips>
+          <What
+            label="One upload per chapter"
+            tip="What the chapter list shows when several groups uploaded the same chapter. Off: every group’s upload. On: only one, from the group you read or the highest one here."
+          />
+          <Switch on={dedupe} label="One upload per chapter" onflip={(on) => (dedupe = on)} />
+        </div>
+        <div class="set" data-tips>
+          <What
+            label="Stay with one group"
+            tip="What comes next when the group you are reading has not uploaded a chapter. Off: another group fills in, then reading returns to yours. On: that chapter is skipped."
+          />
+          <Switch on={groupOnly} label="Stay with one group" onflip={(on) => (groupOnly = on)} />
+        </div>
+      </div>
       <div class="tools">
         <button class="btn ink" onclick={saveGroups}>Save</button>
         <button class="btn" onclick={() => (panel = null)}>Cancel</button>
@@ -1188,7 +1216,7 @@
             <div class="roll" aria-hidden="true"><Focus /></div>
             <div class="count"><strong class="display">{unread}</strong> unread</div>
             <div class="next">{@render nextUp(resume)}</div>
-            <a class="btn big" href="#/read/{resume.id}">{started ? 'Resume' : 'Start'} {chapterShort(resume)}<Icon name="arrow" size={18} stroke={3} /></a>
+            <a class="btn big" href={resumeAt}>{started ? 'Resume' : 'Start'} {chapterShort(resume)}<Icon name="arrow" size={18} stroke={3} /></a>
           </div>
         {/if}
       </div>
@@ -1330,7 +1358,7 @@
       <!-- The band again, under the thumb. -->
       <div class="dock belted on-band" bind:offsetHeight={dock}>
         <div class="next">{@render nextUp(resume)}</div>
-        <a class="btn big" href="#/read/{resume.id}">{started ? 'Resume' : 'Start'} {chapterShort(resume)}<Icon name="arrow" size={18} stroke={3} /></a>
+        <a class="btn big" href={resumeAt}>{started ? 'Resume' : 'Start'} {chapterShort(resume)}<Icon name="arrow" size={18} stroke={3} /></a>
       </div>
     {:else if !banded() || picking || (display.narrow && chapters.length)}
     <div class="dock" class:picking bind:offsetHeight={dock}>
@@ -1364,7 +1392,7 @@
           {/if}
         </div>
       {:else if resume}
-        <a class="btn big spot" href="#/read/{resume.id}">
+        <a class="btn big spot" href={resumeAt}>
           {started ? 'Resume' : 'Start'} {chapterShort(resume)}<Icon name="arrow" size={18} stroke={3} />
         </a>
       {:else if chapters.length}
@@ -1742,6 +1770,16 @@
 
   .editor .field > :is(input, select) {
     padding-bottom: 10px;
+  }
+
+  /* A list whose order counts stops short of the edge, and what goes with it stops there too. */
+  .choices {
+    max-width: 1100px;
+  }
+
+  .choices .set {
+    padding-right: 0;
+    padding-left: 0;
   }
 
   .picker {

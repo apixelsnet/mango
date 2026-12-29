@@ -210,3 +210,11 @@ Code: `gaps.rs`, `titles.rs`; migration 019; UI in `routes/Title.svelte` and `ro
 - File names Windows keeps for devices (`COM1`, `LPT1`, `con.txt`) get a `_` before them.
 
 Checked by unit tests.
+
+## One upload of a chapter is news (2026-12-29)
+
+A title that shows one upload per chapter (feature 03) was told of every group's upload of a new chapter, and each was saved.
+
+- An upload of a chapter that was here already, or that came along with another in the same look, is marked `chapters.again` (migration 025). For such a title Updates, the number in the menu and notifications leave it out. The mark is made whatever the title shows, so turning the setting on or off changes the list at once; chapters found before the migration carry none and stay as they were.
+- Updates count a chapter as read when it was read in another upload found with it or later. "Skip titles with unread chapters" goes by the same: an upload that is hidden and unread no longer keeps a title from being checked.
+- Automatic download saves what is news. A later upload is saved as well only when the order of groups the reader kept puts it first and the chapter is still unread.
