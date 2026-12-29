@@ -2,6 +2,20 @@
 
 What changed for people who read with Mango, in plain words. Changes to how Mango is built and tested are left out; the release pages list every pull request. Versions follow `MAJOR.MINOR.PATCH`. Notes for versions before 1.5.2 are on the [releases page](https://github.com/apixelsnet/mango/releases).
 
+## Unreleased
+
+### Added
+- **Scanlation groups are dragged into order**, with a mouse or a finger. The arrow keys work on the handle too, and a press on it shows a button for each way. The two settings under the list are switches that say what they do when you point at them, or tap their name on a phone.
+
+### Changed
+- **One upload per chapter goes further.** Turned on for a title, it lists the upload you read, or else the one from the group you put first, the group you are reading, or the group with the most chapters. Another group's upload of a chapter you already have is no longer told of as new, or downloaded again by itself. It is off until you turn it on: ••• › Scanlation groups.
+- **Switches no longer say On or Off beside them**: full, or to the right, is on.
+- **Your order of groups decides who fills in** when the group you are reading has not uploaded the next chapter. Until now the group that went on longest came before it.
+
+### Fixed
+- **Chapters are not taken for the same one when a season starts over at chapter 1.** Titles showing one upload per chapter could hide the new season's.
+- **Resume stays with the scanlation group you read.** Resume on a title's page and Continue reading in the library went through every group's upload of a chapter before the next chapter. They now go on to the next chapter, from the group you were reading, as the reader itself does. Reported by gildedseat in #119.
+
 ## 1.9.1 — 2026-12-27
 
 ### Fixed

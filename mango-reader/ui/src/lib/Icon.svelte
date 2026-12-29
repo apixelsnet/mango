@@ -37,6 +37,7 @@
     book: '<path d="M12 7v13M12 7a3 3 0 0 0-3-3H3v13h6a3 3 0 0 1 3 3M12 7a3 3 0 0 1 3-3h6v13h-6a3 3 0 0 0-3 3"/>',
     user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.5-6 8-6s8 2 8 6"/>',
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v.5"/>',
+    grip: '<path stroke-linecap="square" d="M9 6h.01M9 12h.01M9 18h.01M15 6h.01M15 12h.01M15 18h.01"/>',
     upload: '<path d="M12 15V4M7 9l5-5 5 5M5 20h14"/>',
     lock: '<rect x="5" y="11" width="14" height="10"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
     share: '<circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="m8.2 10.8 7.6-4.4M8.2 13.2l7.6 4.4"/>',

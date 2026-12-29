@@ -6,17 +6,18 @@
 use crate::{
     db::now,
     error::{AppError, Result},
-    titles::{cover_url, head_of, id_list, members},
+    titles::{apart, cover_url, group_of, head_of, listed_chapters, members, reading, Upload},
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Whether the title `m` is followed: in the library, or merged into a title that is.
 pub const FOLLOWED: &str = "(m.barred = 0 AND (m.in_library = 1 OR EXISTS (SELECT 1 FROM manga hd WHERE hd.id = m.merged_into AND hd.in_library = 1)))";
 
-/// One chapter, as `migrate::key` tells chapters apart: by number to the hundredth, else by name.
-const CHAPTER_KEY: &str = "CASE WHEN c.chapter_number >= 0 THEN 'n' || CAST(ROUND(c.chapter_number * 100) AS INTEGER) ELSE 't' || LOWER(TRIM(c.name)) END";
+/// Whether the title `m` shows one upload per chapter and has uploads from more than one group or
+/// source: only then can one of its chapters be there twice.
+const UPLOADED_TWICE: &str = "(m.dedupe AND (MIN(c.manga_id) != MAX(c.manga_id) OR MIN(COALESCE(c.scanlator, '')) != MAX(COALESCE(c.scanlator, ''))))";
 
 /// Joins each title `m` to its chapters `c` and to those of the titles merged into it.
 const WITH_CHAPTERS: &str = "LEFT JOIN (SELECT id AS part, id AS head FROM manga WHERE in_library = 1
@@ -95,7 +96,7 @@ pub struct Stats {
     pub statuses: Vec<Count>,
 }
 
-/// Where to pick up again: the chapter last opened, or the next unread one of that title.
+/// Where to pick up again: the chapter last opened, or the next unread one of that title (`titles::Reading`).
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Resume {
@@ -104,6 +105,9 @@ pub struct Resume {
     pub cover: Option<String>,
     pub chapter_id: i64,
     pub chapter_name: String,
+    /// The scanlation group reading follows, when this chapter is another one's, filling in for it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
     pub page: i64,
     pub page_count: Option<i64>,
 }
@@ -119,6 +123,9 @@ pub struct LibraryView {
 
 /// How many titles in progress are told of beside the one read last.
 const OPEN: usize = 6;
+
+/// How many of the titles read last are looked at to find those.
+const LOOKED_AT: usize = 4 * OPEN;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -150,7 +157,6 @@ pub enum Bulk {
 /// the chapters of the titles merged into it; one that shows one upload per chapter counts chapters, not uploads.
 pub fn read(conn: &Connection) -> Result<LibraryView> {
     let mut problems = crate::problems::lasting(conn)?;
-    let distinct = distinct_counts(conn)?;
     let mut stmt = conn.prepare(&format!(
         "SELECT m.id, m.title, m.thumbnail_url, s.name, m.status, COALESCE(m.added_at, 0),
                 COUNT(c.id), COALESCE(SUM(c.read = 0), 0),
@@ -158,23 +164,19 @@ pub fn read(conn: &Connection) -> Result<LibraryView> {
                 COALESCE((SELECT MAX(read_at) FROM history WHERE manga_id IN (SELECT m.id UNION ALL SELECT id FROM manga WHERE merged_into = m.id)), 0),
                 COALESCE(MAX(CASE WHEN c.date_upload > 0 THEN c.date_upload / 1000 ELSE c.fetched_at END), 0),
                 (SELECT group_concat(category_id) FROM manga_categories WHERE manga_id = m.id),
-                m.author, m.artist, m.genre, m.rating
+                m.author, m.artist, m.genre, m.rating, COALESCE({UPLOADED_TWICE}, 0)
          FROM manga m
          {WITH_CHAPTERS}
          LEFT JOIN sources s ON s.id = m.source_id
          WHERE m.in_library = 1
          GROUP BY m.id"
     ))?;
-    let items = stmt
+    let rows = stmt
         .query_map([], |r| {
             let id: i64 = r.get(0)?;
             let thumbnail: Option<String> = r.get(2)?;
             let categories: Option<String> = r.get(11)?;
-            let (total, unread) = match distinct.get(&id) {
-                Some(&counts) => counts,
-                None => (r.get(6)?, r.get(7)?),
-            };
-            Ok(LibraryItem {
+            let item = LibraryItem {
                 id,
                 title: r.get(1)?,
                 cover: cover_url(id, thumbnail.as_deref()),
@@ -184,17 +186,25 @@ pub fn read(conn: &Connection) -> Result<LibraryView> {
                 genre: r.get::<_, Option<String>>(14)?.filter(|v| !v.is_empty()),
                 status: r.get(4)?,
                 added_at: r.get(5)?,
-                total,
-                unread,
+                total: r.get(6)?,
+                unread: r.get(7)?,
                 downloaded: r.get(8)?,
                 last_read_at: r.get(9)?,
                 latest_at: r.get(10)?,
                 categories: categories.iter().flat_map(|list| list.split(',')).filter_map(|id| id.parse().ok()).collect(),
                 problem: problems.remove(&id),
                 rating: r.get(15)?,
-            })
+            };
+            Ok((item, r.get::<_, bool>(16)?))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut items = Vec::with_capacity(rows.len());
+    for (mut item, twice) in rows {
+        if twice {
+            (item.total, item.unread) = count_chapters(conn, item.id)?;
+        }
+        items.push(item);
+    }
     let resume = resume(conn)?;
     let open = open(conn, &items, resume.as_ref().map(|r| r.manga_id))?;
     Ok(LibraryView { items, categories: categories(conn)?, resume, open })
@@ -205,76 +215,51 @@ fn open(conn: &Connection, items: &[LibraryItem], resume: Option<i64>) -> Result
     let mut started: Vec<&LibraryItem> = items.iter().filter(|i| i.last_read_at > 0 && i.unread > 0 && Some(i.id) != resume).collect();
     started.sort_by_key(|i| std::cmp::Reverse(i.last_read_at));
     let mut open = Vec::new();
-    for item in started {
+    // One whose every chapter is read in some upload counts the others as unread, and is passed over.
+    for item in started.into_iter().take(LOOKED_AT) {
         if open.len() == OPEN {
             break;
         }
-        let last: Option<i64> = conn
-            .query_row(
-                &format!(
-                    "SELECT h.chapter_id FROM history h JOIN manga part ON part.id = h.manga_id
-                     JOIN manga m ON m.id = ?1
-                     WHERE h.manga_id IN ({}) AND part.barred = 0 AND m.barred = 0 ORDER BY h.read_at DESC LIMIT 1",
-                    id_list(&members(conn, item.id)?)
-                ),
-                [item.id],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if let Some(chapter) = last {
-            open.extend(resume_title(conn, item.id, chapter)?);
-        }
+        open.extend(resume_title(conn, item.id)?);
     }
     Ok(open)
 }
 
 fn resume(conn: &Connection) -> Result<Option<Resume>> {
     // What is past the account's limits is not offered, as History does not show it.
-    let last: Option<(i64, i64)> = conn
+    let last: Option<i64> = conn
         .query_row(
-            "SELECT h.manga_id, h.chapter_id FROM history h JOIN manga part ON part.id = h.manga_id
+            "SELECT h.manga_id FROM history h JOIN manga part ON part.id = h.manga_id
              JOIN manga m ON m.id = COALESCE(part.merged_into, part.id)
              WHERE part.barred = 0 AND m.barred = 0 ORDER BY h.read_at DESC LIMIT 1",
             [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| r.get(0),
         )
         .optional()?;
-    let Some((manga, chapter)) = last else { return Ok(None) };
+    let Some(manga) = last else { return Ok(None) };
     let Ok(head) = head_of(conn, manga) else { return Ok(None) };
-    resume_title(conn, head, chapter)
+    resume_title(conn, head)
 }
 
-/// The chapter last opened if it is unfinished; else the oldest unread one of that title,
-/// which with titles merged into it goes by number.
-fn resume_title(conn: &Connection, head: i64, chapter: i64) -> Result<Option<Resume>> {
-    let parts = members(conn, head)?;
-    let order = if parts.len() > 1 { "c.chapter_number < 0, c.chapter_number" } else { "c.source_order DESC" };
-    let resume = conn
-        .query_row(
-            &format!(
-                "SELECT m.id, m.title, m.thumbnail_url, c.id, c.name, c.last_page_read, c.page_count
-                 FROM chapters c JOIN manga m ON m.id = ?1
-                 WHERE c.manga_id IN ({}) AND c.read = 0
-                 ORDER BY c.id = ?2 DESC, {order} LIMIT 1",
-                id_list(&parts)
-            ),
-            params![head, chapter],
-            |r| {
-                let manga_id: i64 = r.get(0)?;
-                let thumbnail: Option<String> = r.get(2)?;
-                Ok(Resume {
-                    manga_id,
-                    title: r.get(1)?,
-                    cover: cover_url(manga_id, thumbnail.as_deref()),
-                    chapter_id: r.get(3)?,
-                    chapter_name: r.get(4)?,
-                    page: r.get(5)?,
-                    page_count: r.get(6)?,
-                })
-            },
-        )
-        .optional()?;
-    Ok(resume)
+/// Where a title goes on, which its own page works out the same way. None when it is read to
+/// its end, was never opened, or is past the account's limits.
+fn resume_title(conn: &Connection, head: i64) -> Result<Option<Resume>> {
+    let found: Option<(String, Option<String>)> =
+        conn.query_row("SELECT title, thumbnail_url FROM manga WHERE id = ?1 AND barred = 0", [head], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+    let Some((title, thumbnail)) = found else { return Ok(None) };
+    let listed = listed_chapters(conn, head)?;
+    let reading = reading(conn, head, &listed)?;
+    let Some(next) = reading.opened.and_then(|_| reading.next(&listed)) else { return Ok(None) };
+    Ok(Some(Resume {
+        manga_id: head,
+        title,
+        cover: cover_url(head, thumbnail.as_deref()),
+        chapter_id: next.id,
+        chapter_name: next.name.clone(),
+        group: reading.group.filter(|group| group != group_of(next)),
+        page: next.last_page_read,
+        page_count: next.page_count,
+    }))
 }
 
 // ---------- categories ----------
@@ -561,29 +546,36 @@ pub fn stats(conn: &Connection, east: i64) -> Result<Stats> {
 
 /// `(chapters, unread)` of each library title, counted as the library counts them.
 fn view_counts(conn: &Connection) -> Result<Vec<(i64, i64)>> {
-    let distinct = distinct_counts(conn)?;
-    let mut stmt =
-        conn.prepare(&format!("SELECT m.id, COUNT(c.id), COALESCE(SUM(c.read = 0), 0) FROM manga m {WITH_CHAPTERS} WHERE m.in_library = 1 GROUP BY m.id"))?;
-    let counts = stmt
-        .query_map([], |r| match distinct.get(&r.get(0)?) {
-            Some(&counts) => Ok(counts),
-            None => Ok((r.get(1)?, r.get(2)?)),
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT m.id, COUNT(c.id), COALESCE(SUM(c.read = 0), 0), COALESCE({UPLOADED_TWICE}, 0) FROM manga m {WITH_CHAPTERS} WHERE m.in_library = 1 GROUP BY m.id"
+    ))?;
+    let mut counts = Vec::new();
+    let mut rows = stmt.query([])?;
+    while let Some(r) = rows.next()? {
+        counts.push(if r.get(3)? { count_chapters(conn, r.get(0)?)? } else { (r.get(1)?, r.get(2)?) });
+    }
     Ok(counts)
 }
 
-/// `(chapters, unread)` of the library titles shown one upload per chapter, which count
-/// chapters by `CHAPTER_KEY`. Counting that way is slow, so the other titles never do.
-fn distinct_counts(conn: &Connection) -> Result<HashMap<i64, (i64, i64)>> {
-    let mut stmt = conn.prepare(&format!(
-        "SELECT m.id, COUNT(DISTINCT {CHAPTER_KEY}), COUNT(DISTINCT {CHAPTER_KEY}) - COUNT(DISTINCT CASE WHEN c.read THEN {CHAPTER_KEY} END)
-         FROM manga m {WITH_CHAPTERS}
-         WHERE m.in_library = 1 AND m.dedupe = 1
-         GROUP BY m.id"
-    ))?;
-    let counts = stmt.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?.collect::<rusqlite::Result<HashMap<_, _>>>()?;
-    Ok(counts)
+/// `(chapters, unread)` of a title that shows one upload per chapter, as its page counts them: a
+/// chapter read in one upload is read. Slower than counting uploads, so only a title that needs it does.
+fn count_chapters(conn: &Connection, head: i64) -> Result<(i64, i64)> {
+    let mut stmt = conn.prepare_cached("SELECT chapter_number, name, scanlator, read FROM chapters WHERE manga_id = ?1 ORDER BY source_order")?;
+    let mut uploads: Vec<(i64, f64, String, Option<String>, bool)> = Vec::new();
+    for manga in members(conn, head)? {
+        for row in stmt.query_map([manga], |r| Ok((manga, r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))? {
+            uploads.push(row?);
+        }
+    }
+    let chapters = apart(
+        &uploads
+            .iter()
+            .map(|(manga, number, name, group, _)| Upload { manga: *manga, group: group.as_deref().map_or("", str::trim), number: *number, name })
+            .collect::<Vec<_>>(),
+    );
+    let read: HashSet<usize> = chapters.iter().zip(&uploads).filter(|(_, upload)| upload.4).map(|(chapter, _)| *chapter).collect();
+    let all: HashSet<usize> = chapters.into_iter().collect();
+    Ok((all.len() as i64, (all.len() - read.len()) as i64))
 }
 
 #[cfg(test)]
@@ -692,6 +684,33 @@ mod tests {
     }
 
     #[test]
+    fn continue_reading_stays_with_the_group() {
+        let conn = database();
+        // Alpha, newest first: 2 by A and by B, 1 by A. Beta: 1 by A and by B.
+        for (id, number, group) in [(10, 2, "A"), (11, 2, "B"), (12, 1, "A"), (20, 1, "A"), (21, 1, "B")] {
+            conn.execute("UPDATE chapters SET chapter_number = ?2, scanlator = ?3 WHERE id = ?1", params![id, number, group]).unwrap();
+        }
+        let reads = |id: i64, at: i64| {
+            conn.execute("UPDATE chapters SET read = 1 WHERE id = ?1", [id]).unwrap();
+            remember(&conn, id).unwrap();
+            conn.execute("UPDATE history SET read_at = ?2 WHERE chapter_id = ?1", [id, at]).unwrap();
+        };
+        reads(20, 10);
+        reads(12, 20);
+        let view = read(&conn).unwrap();
+        let resume = view.resume.unwrap();
+        assert_eq!((resume.chapter_id, resume.group), (10, None), "A's chapter 2, not B's, which is listed below it");
+        assert!(view.open.is_empty(), "Beta's one chapter is read, though not from every group");
+
+        // A has no chapter 2 any more: B fills in, and the reader is told whom it fills in for.
+        conn.execute("DELETE FROM chapters WHERE id = 10", []).unwrap();
+        let resume = read(&conn).unwrap().resume.unwrap();
+        assert_eq!((resume.chapter_id, resume.group.as_deref()), (11, Some("A")));
+        reads(11, 30);
+        assert!(read(&conn).unwrap().resume.is_none());
+    }
+
+    #[test]
     fn categories_inside_categories() {
         let conn = database();
         let top = add_category(&conn, "Reading", None).unwrap();
@@ -724,6 +743,14 @@ mod tests {
         remember(&conn, 21).unwrap();
         assert_eq!(history(&conn, 10, 0).unwrap()[0].manga_id, 1, "its history shows under Alpha");
         assert_eq!(read(&conn).unwrap().resume.unwrap().manga_id, 1);
+
+        // Two groups on one source count once each chapter too; one group's never do.
+        conn.execute("UPDATE manga SET merged_into = NULL WHERE id = 2", []).unwrap();
+        conn.execute("UPDATE chapters SET chapter_number = 1, scanlator = 'A' WHERE manga_id = 1", []).unwrap();
+        let counted = |conn: &Connection| read(conn).unwrap().items.into_iter().find(|i| i.id == 1).unwrap().total;
+        assert_eq!(counted(&conn), 3, "the numbers of one group start over");
+        conn.execute("UPDATE chapters SET scanlator = 'B' WHERE id = 10", []).unwrap();
+        assert_eq!(counted(&conn), 2);
     }
 
     #[test]

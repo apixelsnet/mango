@@ -29,7 +29,7 @@ Code: `mango-reader/src/library.rs`; UI in `routes/Library.svelte`, `History.sve
 
 - The library comes in one answer, with counts per title; sorting, filtering and search happen on screen. Categories, bulk changes and the history are plain database work. None of it calls the host.
 - "Last read" comes from the history, so marking chapters read in bulk does not shuffle the order.
-- Continue reading is the chapter last opened if it is unfinished, else the next unread one of that title.
+- Continue reading is the chapter last opened if it is unfinished, else the next unread one of that title, from the scanlation group being read ([03](03-browse.md), "Resume").
 - The grid is not a hand-made virtual list. Each card is marked so the browser skips laying out and painting the ones off screen.
 
 Measured with 2,000 titles and 120,000 chapters, host asleep: the library call takes 35 ms (400 KB); in the browser the slowest frame while scrolling was 9 ms, a search took 5 to 26 ms, and going back to all titles 77 ms.
@@ -54,7 +54,7 @@ Verification: unit tests and `smoke.py` on Linux, and Chromium at both viewport 
 
 ## Faster library and statistics (2026-10-26)
 
-- Titles showing one upload per chapter are counted in a second, separate query. Before, every title paid for that counting, then threw it away. Statistics count titles with a lighter query of their own instead of building the whole library, and an index of read chapters (migration 014) speeds up the reading days and months.
+- Titles showing one upload per chapter are counted separately (`count_chapters`), and only those with uploads from more than one group or source: no other title can have a chapter twice. Before, every title paid for that counting, then threw it away. Statistics count titles with a lighter query of their own instead of building the whole library, and an index of read chapters (migration 014) speeds up the reading days and months.
 - Measured with 1,000 titles (20 shown one upload per chapter, 10 merged into another), 300,000 chapters and 10,000 history entries: `GET /api/library` went from 190 to 67 ms and `GET /api/stats` from 252 to 91 ms, both answering exactly as before. A database from the previous version takes the new index on start.
 
 ## Undo, screen names and keyboard focus (2026-11-11)

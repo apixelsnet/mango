@@ -178,7 +178,18 @@ export type Title = {
   gaps: Gap[];
   /** The chapters its sources stopped listing lately, for a title in the library. */
   removed: { count: number; numbers: number[]; at: number } | null;
+  /** How reading goes through it, which Resume goes by. A title kept from before Mango sent it has none. */
+  reading?: Reading;
   chapters: Chapter[];
+};
+
+export type Reading = {
+  /** The chapter last opened in the reader. */
+  opened: number | null;
+  /** The scanlation group followed, empty when its uploads name none; null when nothing was read yet. */
+  group: string | null;
+  /** The chapters, the oldest first, each with all its uploads: the one to read, then the others. */
+  way: number[][];
 };
 
 /** One of the two titles of a migration. */
@@ -232,6 +243,8 @@ export type Resume = {
   cover: string | null;
   chapterId: number;
   chapterName: string;
+  /** The scanlation group reading follows, when this chapter is another one's, filling in for it. */
+  group?: string;
   page: number;
   pageCount: number | null;
 };

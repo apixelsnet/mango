@@ -19,7 +19,7 @@
   import { go, ownScroll, route } from '../lib/router.svelte';
   import { banded } from '../lib/theme.svelte';
   import TitleCard from '../lib/TitleCard.svelte';
-  import { takesFocus } from '../lib/util';
+  import { readAt, takesFocus } from '../lib/util';
   import { startTour, tour } from '../lib/guide.svelte';
 
   type Sort = 'lastRead' | 'latest' | 'unread' | 'title' | 'added' | 'rating';
@@ -456,7 +456,7 @@
             </div>
           {/if}
           <div class="tools">
-            <a class="btn big spot" href="#/read/{r.chapterId}">Resume<Icon name="arrow" size={18} stroke={3} /></a>
+            <a class="btn big spot" href={readAt(r.chapterId, r.group)}>Resume<Icon name="arrow" size={18} stroke={3} /></a>
             <a class="btn big" href="#/title/{r.mangaId}">Chapters</a>
           </div>
         </div>

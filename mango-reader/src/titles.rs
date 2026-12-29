@@ -159,6 +159,9 @@ pub struct ChapterView {
     pub volume: Option<f64>,
     /// The title shows one upload per chapter, and prefers another upload of this one.
     pub duplicate: bool,
+    /// Which chapter it is an upload of, as `apart` tells: the same for each upload of one chapter.
+    #[serde(skip)]
+    pub chapter: usize,
 }
 
 /// One of the titles a title is read from: itself, or one merged into it.
@@ -254,6 +257,8 @@ pub struct TitleView {
     pub gaps: Vec<Gap>,
     /// The chapters its sources stopped listing lately, for a title in the library.
     pub removed: Option<Removed>,
+    /// How reading goes through it.
+    pub reading: Reading,
     /// In the source's order: the first is usually the newest. With titles merged in, by number.
     pub chapters: Vec<ChapterView>,
 }
@@ -407,8 +412,7 @@ impl Titles {
     }
 
     /// Asks the source for a title's details, its chapters, or both, and stores the answer.
-    /// Returns the chapters that are new since the last look.
-    pub async fn fetch(&self, id: i64, details: bool, chapters: bool) -> Result<Vec<i64>> {
+    pub async fn fetch(&self, id: i64, details: bool, chapters: bool) -> Result<Found> {
         #[derive(Deserialize)]
         struct Update {
             manga: WireManga,
@@ -428,7 +432,13 @@ impl Titles {
         if source == local::SOURCE {
             let local = self.local.clone();
             let (found, listed) = local::blocking(move || local.details(&manga.url)).await?;
-            return self.db.call(move |conn| apply_update(conn, id, &found, &listed, details, chapters)).await;
+            return self
+                .db
+                .call(move |conn| {
+                    let added = apply_update(conn, id, &found, &listed, details, chapters)?;
+                    news(conn, id, added)
+                })
+                .await;
         }
         let body = json!({ "manga": manga, "chapters": known, "fetchDetails": details, "fetchChapters": chapters });
         let opts = Call { source: Some(source), ..Call::default() };
@@ -438,7 +448,8 @@ impl Titles {
                 if let Some(own) = update.web_url.filter(|own| own.starts_with("https://") || own.starts_with("http://")) {
                     conn.execute("UPDATE manga SET web_url = ?1 WHERE id = ?2", params![own, id])?;
                 }
-                apply_update(conn, id, &update.manga, &update.chapters, details, chapters)
+                let added = apply_update(conn, id, &update.manga, &update.chapters, details, chapters)?;
+                news(conn, id, added)
             })
             .await
     }
@@ -820,23 +831,67 @@ fn edit_details(conn: &mut Connection, id: i64, edit: &Edit) -> Result<usize> {
     Ok(1)
 }
 
-/// Every upload of a chapter but one is marked a duplicate. The one kept is from the
-/// earliest of `members`, then from the group earliest in `groups`, then listed first.
-fn prefer(chapters: &mut [ChapterView], members: &[i64], groups: &[String]) {
-    let rank = |chapter: &ChapterView| {
-        let source = members.iter().position(|id| *id == chapter.manga_id).unwrap_or(usize::MAX);
-        let group = chapter.scanlator.as_deref().and_then(|name| groups.iter().position(|wanted| wanted == name)).unwrap_or(groups.len());
-        (source, group)
-    };
-    let mut best: HashMap<Key, usize> = HashMap::new();
+/// One upload, as far as it takes to tell which chapter it is of.
+pub(crate) struct Upload<'a> {
+    /// The title it belongs to, which is on one source.
+    pub manga: i64,
+    pub group: &'a str,
+    pub number: f64,
+    pub name: &'a str,
+}
+
+/// Which chapter each of a title's uploads is of: a number that the uploads of one chapter share.
+/// They go from the newest to the oldest, as sources list them.
+///
+/// Uploads are of one chapter when its number is the same or, with none, its name. They are not
+/// when they name different volumes, or when one group has both on one source: there the numbers
+/// start over, and taking a new season for the old one would hide its chapters.
+pub(crate) fn apart(uploads: &[Upload]) -> Vec<usize> {
+    let mut alike: HashMap<Key, Vec<usize>> = HashMap::new();
+    for (at, upload) in uploads.iter().enumerate().rev() {
+        alike.entry(key(upload.number, upload.name)).or_default().push(at);
+    }
+    let mut chapters: Vec<usize> = (0..uploads.len()).collect();
+    for alike in alike.into_values().filter(|alike| alike.len() > 1) {
+        let volumes: Vec<Option<u64>> = alike.iter().map(|&at| volume_from_name(uploads[at].name).map(f64::to_bits)).collect();
+        let several = volumes.iter().flatten().collect::<HashSet<_>>().len() > 1;
+        let mut times: HashMap<(Option<u64>, i64, &str), usize> = HashMap::new();
+        let mut first: HashMap<(Option<u64>, usize), usize> = HashMap::new();
+        for (at, volume) in alike.into_iter().zip(volumes) {
+            let volume = volume.filter(|_| several);
+            let time = times.entry((volume, uploads[at].manga, uploads[at].group)).or_default();
+            chapters[at] = *first.entry((volume, *time)).or_insert(at);
+            *time += 1;
+        }
+    }
+    chapters
+}
+
+/// Every upload of a chapter but one is marked a duplicate. The one kept is the one read, or else
+/// begun or bookmarked: a chapter that was read does not come back as unread in another upload.
+/// Then the one from the earliest of `members`, from the group earliest in `groups`, saved here,
+/// from the group that is being read, and from the group with the most uploads, so that a title
+/// nobody began shows one group's as far as they go.
+fn prefer(chapters: &mut [ChapterView], members: &[i64], groups: &[String], reading: Option<&str>) {
+    // How many uploads each group has and, for two with as many, which is listed first.
+    let mut share: HashMap<String, (Reverse<usize>, usize)> = HashMap::new();
     for (at, chapter) in chapters.iter().enumerate() {
-        let one = key(chapter.number, &chapter.name);
-        if best.get(&one).is_none_or(|&kept| rank(chapter) < rank(&chapters[kept])) {
-            best.insert(one, at);
+        share.entry(group_of(chapter).to_owned()).or_insert((Reverse(0), at)).0 .0 += 1;
+    }
+    let rank = |chapter: &ChapterView| {
+        let begun = if chapter.read { 0 } else { 2 - i32::from(chapter.last_page_read > 0 || chapter.bookmark) };
+        let source = members.iter().position(|id| *id == chapter.manga_id).unwrap_or(usize::MAX);
+        let group = group_of(chapter);
+        (begun, source, wanted(groups, group), !chapter.downloaded, reading != Some(group), share[group])
+    };
+    let mut best: HashMap<usize, usize> = HashMap::new();
+    for (at, chapter) in chapters.iter().enumerate() {
+        if best.get(&chapter.chapter).is_none_or(|&kept| rank(chapter) < rank(&chapters[kept])) {
+            best.insert(chapter.chapter, at);
         }
     }
     for (at, chapter) in chapters.iter_mut().enumerate() {
-        chapter.duplicate = best.get(&key(chapter.number, &chapter.name)) != Some(&at);
+        chapter.duplicate = best.get(&chapter.chapter) != Some(&at);
     }
 }
 
@@ -936,19 +991,12 @@ fn streamed_page(conn: &Connection, chapter: i64, page: i64) -> Result<bool> {
 /// Marks the other uploads of a chapter read along with it: the same number, from any of
 /// the title's groups or the titles merged into it.
 fn read_duplicates(conn: &Connection, chapter: i64) -> Result<()> {
-    let found = conn.query_row("SELECT manga_id, chapter_number FROM chapters WHERE id = ?1", [chapter], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?)));
-    let Some((owner, number)) = found.optional()? else { return Ok(()) };
-    if number < 0.0 {
-        return Ok(());
-    }
-    let list = id_list(&members(conn, head_of(conn, owner)?)?);
-    conn.execute(
-        &format!(
-            "UPDATE chapters SET read = 1, last_page_read = 0, read_at = ?2
-             WHERE manga_id IN ({list}) AND id != ?1 AND read = 0 AND ROUND(chapter_number * 100) = ROUND(?3 * 100)"
-        ),
-        params![chapter, now(), number],
-    )?;
+    let owner = conn.query_row("SELECT manga_id FROM chapters WHERE id = ?1 AND chapter_number >= 0", [chapter], |r| r.get::<_, i64>(0)).optional()?;
+    let Some(owner) = owner else { return Ok(()) };
+    let listed = read_chapters(conn, &members(conn, head_of(conn, owner)?)?)?;
+    let Some(read) = listed.iter().find(|c| c.id == chapter) else { return Ok(()) };
+    let others: Vec<i64> = listed.iter().filter(|c| c.chapter == read.chapter && !c.read).map(|c| c.id).collect();
+    conn.execute(&format!("UPDATE chapters SET read = 1, last_page_read = 0, read_at = ?1 WHERE id IN ({})", id_list(&others)), [now()])?;
     Ok(())
 }
 
@@ -985,6 +1033,7 @@ fn chapter_row(r: &Row) -> rusqlite::Result<ChapterView> {
         bookmark: r.get(10)?,
         manga_id: r.get(11)?,
         duplicate: false,
+        chapter: 0,
     })
 }
 
@@ -1101,18 +1150,49 @@ fn read_chapters(conn: &Connection, titles: &[i64]) -> Result<Vec<ChapterView>> 
         let rank = |chapter: &ChapterView| titles.iter().position(|id| *id == chapter.manga_id);
         chapters.sort_by(|a, b| b.number.total_cmp(&a.number).then_with(|| rank(a).cmp(&rank(b))));
     }
+    tell_apart(&mut chapters);
     Ok(chapters)
+}
+
+/// Notes with each upload which chapter it is of.
+fn tell_apart(chapters: &mut [ChapterView]) {
+    let of = apart(&chapters.iter().map(|c| Upload { manga: c.manga_id, group: group_of(c), number: c.number, name: &c.name }).collect::<Vec<_>>());
+    for (chapter, of) in chapters.iter_mut().zip(of) {
+        chapter.chapter = of;
+    }
+}
+
+/// What a title keeps about its scanlation groups.
+struct Groups {
+    /// The groups wanted, the first one first.
+    order: Vec<String>,
+    /// One upload per chapter is shown.
+    one: bool,
+    /// Reading stays with one group, and passes over what it has not uploaded.
+    only: bool,
+}
+
+fn groups_of(conn: &Connection, head: i64) -> Result<Groups> {
+    let row = |r: &Row| Ok(Groups { order: names(r.get(0)?), one: r.get(1)?, only: r.get(2)? });
+    Ok(conn.query_row("SELECT scanlators, dedupe, group_only FROM manga WHERE id = ?1", [head], row)?)
 }
 
 /// Every chapter a title is read from, its own and those of the titles merged into it, with
 /// the uploads it does not prefer marked when it shows one upload per chapter.
 pub(crate) fn listed_chapters(conn: &Connection, head: i64) -> Result<Vec<ChapterView>> {
-    let titles = members(conn, head)?;
-    let (order, dedupe): (Option<String>, bool) = conn.query_row("SELECT scanlators, dedupe FROM manga WHERE id = ?1", [head], |r| Ok((r.get(0)?, r.get(1)?)))?;
-    let mut chapters = read_chapters(conn, &titles)?;
-    if dedupe {
-        prefer(&mut chapters, &titles, &names(order));
+    let groups = groups_of(conn, head)?;
+    if groups.one {
+        return preferred(conn, head, &groups);
     }
+    read_chapters(conn, &members(conn, head)?)
+}
+
+/// The same, with those uploads marked whether the title shows them or not.
+fn preferred(conn: &Connection, head: i64, groups: &Groups) -> Result<Vec<ChapterView>> {
+    let titles = members(conn, head)?;
+    let mut chapters = read_chapters(conn, &titles)?;
+    let reading = place(conn, head, &chapters, groups.only)?.group.map(str::to_owned);
+    prefer(&mut chapters, &titles, &groups.order, reading.as_deref());
     Ok(chapters)
 }
 
@@ -1161,6 +1241,7 @@ pub(crate) fn read_title(conn: &Connection, id: i64) -> Result<TitleView> {
                     rating: r.get(27)?,
                     gaps: Vec::new(),
                     removed: None,
+                    reading: Reading::default(),
                     chapters: Vec::new(),
                 })
             },
@@ -1185,6 +1266,7 @@ pub(crate) fn read_title(conn: &Connection, id: i64) -> Result<TitleView> {
     title.trouble = problems::of_title(conn, id)?;
     title.chapters = listed_chapters(conn, id)?;
     title.gaps = gaps::of_title(conn, id, &title.chapters)?;
+    title.reading = reading(conn, id, &title.chapters)?;
     if title.in_library {
         title.removed = gaps::removed(conn, id, &title.members, &title.chapters)?;
     }
@@ -1267,10 +1349,7 @@ fn read_reader(conn: &Connection, chapter: i64, group: Option<String>) -> Result
     )?;
     let reader_prefs = prefs.and_then(|text| serde_json::from_str(&text).ok());
 
-    let (order, only): (Option<String>, bool) =
-        conn.query_row("SELECT scanlators, group_only FROM manga WHERE id = ?1", [manga_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
-    let order = names(order);
-
+    let Groups { order, only, .. } = groups_of(conn, manga_id)?;
     let listed = listed_chapters(conn, manga_id)?;
     let view = listed.iter().find(|c| c.id == chapter).cloned().ok_or_else(unknown)?;
     // The group reading follows: the one handed on from the chapter read before, which may have
@@ -1289,8 +1368,16 @@ fn read_reader(conn: &Connection, chapter: i64, group: Option<String>) -> Result
         ahead.push(id);
         from = listed.iter().find(|c| c.id == id).and_then(|c| follow(&listed, c, &group, only, &order, true));
     }
-    // The list shows the uploads the title prefers, and the one open.
-    let chapters: Vec<ChapterName> = listed.into_iter().filter(|c| !c.duplicate || c.id == chapter).map(|c| ChapterName { id: c.id, name: c.name }).collect();
+    // With one upload per chapter, the list shows the one open and those reading goes on to in
+    // place of the uploads the title prefers.
+    let mut shown: HashMap<usize, i64> = HashMap::new();
+    if listed.iter().any(|c| c.duplicate) {
+        for id in std::iter::once(chapter).chain(prev).chain(ahead.iter().copied()) {
+            shown.extend(listed.iter().find(|c| c.id == id).map(|c| (c.chapter, id)));
+        }
+    }
+    let in_list = |c: &ChapterView| shown.get(&c.chapter).map_or(!c.duplicate, |id| *id == c.id);
+    let chapters: Vec<ChapterName> = listed.into_iter().filter(in_list).map(|c| ChapterName { id: c.id, name: c.name }).collect();
     let marks = page_marks(conn, &format!("p.chapter_id = {chapter}"))?;
     Ok(ReaderView { chapter: view, manga_id, title, kind, reader_mode, reader_fit, reader_prefs, in_library, prev, next, skipped, ahead, group, chapters, marks })
 }
@@ -1301,59 +1388,162 @@ pub(crate) const MAX_NOTE: usize = 10_000;
 /// The most chapters downloaded ahead of the one open.
 const MOST_AHEAD: usize = 10;
 
+/// How many of the chapters opened last tell which group reading follows.
+const LOOKS_BACK: usize = 20;
+
+/// The most chapters ahead that are looked at to choose which group fills in for another.
+const GAP_SEEN: usize = 100;
+
 /// The scanlation group of an upload, empty when the source names none.
-fn group_of(chapter: &ChapterView) -> &str {
+pub(crate) fn group_of(chapter: &ChapterView) -> &str {
     chapter.scanlator.as_deref().map_or("", str::trim)
+}
+
+/// The chapters these uploads are of, each once and in the order they come, with every upload of it.
+fn by_chapter<'a>(uploads: impl Iterator<Item = &'a ChapterView>) -> Vec<Vec<&'a ChapterView>> {
+    let mut chapters: Vec<Vec<&ChapterView>> = Vec::new();
+    let mut seen: HashMap<usize, usize> = HashMap::new();
+    for upload in uploads {
+        let at = *seen.entry(upload.chapter).or_insert(chapters.len());
+        if at == chapters.len() {
+            chapters.push(Vec::new());
+        }
+        chapters[at].push(upload);
+    }
+    chapters
+}
+
+/// `group`'s upload of a chapter, from the source of `open` first.
+fn upload_of(uploads: &[&ChapterView], open: &ChapterView, group: &str) -> Option<i64> {
+    uploads.iter().filter(|c| group_of(c) == group).min_by_key(|c| c.manga_id != open.manga_id).map(|c| c.id)
+}
+
+/// Where a group stands in the title's order of groups. Those not named come last.
+fn wanted(order: &[String], group: &str) -> usize {
+    order.iter().position(|name| name == group).unwrap_or(order.len())
 }
 
 /// The chapter read after the open one, or before it with `ahead` false, when reading follows
 /// `group`. Which chapter comes next is the list's order, past the open chapter's other uploads.
-/// Of its uploads, `group`'s is read, from the open chapter's source first.
-///
-/// With `only`, a chapter `group` has not uploaded is passed over. Otherwise another group fills
-/// it in: the one that goes on longest through the chapters `group` lacks before it is back, then
-/// the one already being read, the one with most of those chapters, the title's order of groups,
-/// the open chapter's source, the upload the title shows, and the list's order.
+/// With `only`, a chapter `group` has not uploaded is passed over.
 fn follow(listed: &[ChapterView], open: &ChapterView, group: &str, only: bool, order: &[String], ahead: bool) -> Option<i64> {
     let at = listed.iter().position(|c| c.id == open.id)?;
-    let here = key(open.number, &open.name);
     // Sources list the newest first, so reading goes up the list.
     let way: Vec<&ChapterView> = if ahead { listed[..at].iter().rev().collect() } else { listed[at + 1..].iter().collect() };
-    // Each chapter that way, once, in reading order, with every upload of it.
-    let mut chapters: Vec<Vec<&ChapterView>> = Vec::new();
-    let mut seen: HashMap<Key, usize> = HashMap::new();
-    for chapter in way {
-        let one = key(chapter.number, &chapter.name);
-        if one == here {
-            continue;
-        }
-        match seen.get(&one) {
-            Some(&n) => chapters[n].push(chapter),
-            None => {
-                seen.insert(one, chapters.len());
-                chapters.push(vec![chapter]);
-            }
-        }
-    }
-    let ours = |uploads: &[&ChapterView]| uploads.iter().filter(|c| group_of(c) == group).min_by_key(|c| c.manga_id != open.manga_id).map(|c| c.id);
+    let chapters = by_chapter(way.into_iter().filter(|c| c.chapter != open.chapter));
     if only {
-        return chapters.iter().find_map(|uploads| ours(uploads));
+        return chapters.iter().find_map(|uploads| upload_of(uploads, open, group));
     }
+    upload_read(&chapters, open, group, order, ahead)
+}
+
+/// Which upload of the first of `chapters` is read when reading follows `group` from `open`: the
+/// group's own, from the open chapter's source first.
+///
+/// A chapter it has not uploaded another group fills in: the first in the title's order of groups.
+/// With no order kept, the one that goes on longest through the chapters `group` lacks before it
+/// is back, then the one already being read, the one with most of those chapters, the open
+/// chapter's source, the upload the title shows, and the list's order, which `chapters` go against
+/// when they go `ahead`.
+fn upload_read(chapters: &[Vec<&ChapterView>], open: &ChapterView, group: &str, order: &[String], ahead: bool) -> Option<i64> {
     let uploads = chapters.first()?;
-    if let Some(id) = ours(uploads) {
+    if let Some(id) = upload_of(uploads, open, group) {
         return Some(id);
     }
-    let gap: Vec<&Vec<&ChapterView>> = chapters.iter().take_while(|uploads| ours(uploads).is_none()).collect();
+    let gap: Vec<&Vec<&ChapterView>> = chapters.iter().take(GAP_SEEN).take_while(|uploads| upload_of(uploads, open, group).is_none()).collect();
     let has = |uploads: &[&ChapterView], name: &str| uploads.iter().any(|c| group_of(c) == name);
-    let rank = |c: &&&ChapterView| {
+    let rank = |(at, c): &(usize, &&ChapterView)| {
         let name = group_of(c);
         let run = gap.iter().take_while(|uploads| has(uploads, name)).count();
         let across = gap.iter().filter(|uploads| has(uploads, name)).count();
-        let wanted = order.iter().position(|w| w == name).unwrap_or(order.len());
-        let listed_at = listed.iter().position(|other| other.id == c.id);
-        (Reverse(run), name != group_of(open), Reverse(across), wanted, c.manga_id != open.manga_id, c.duplicate, listed_at)
+        let listed_at = if ahead { uploads.len() - at } else { *at };
+        (wanted(order, name), Reverse(run), name != group_of(open), Reverse(across), c.manga_id != open.manga_id, c.duplicate, listed_at)
     };
-    uploads.iter().min_by_key(rank).map(|c| c.id)
+    uploads.iter().enumerate().min_by_key(rank).map(|(_, c)| c.id)
+}
+
+/// How reading goes through a title. Resume on its page and in the library go by it.
+#[derive(Serialize, Default, Debug, PartialEq)]
+pub struct Reading {
+    /// The chapter last opened in the reader.
+    pub opened: Option<i64>,
+    /// The scanlation group followed, empty when its uploads name none. None when nothing was read yet.
+    pub group: Option<String>,
+    /// The chapters in reading order, the oldest first, each with all its uploads: the one to read, then the others.
+    pub way: Vec<Vec<i64>>,
+}
+
+impl Reading {
+    /// Where reading goes on: the chapter last opened while it is unfinished, else the first after
+    /// it of which no upload is read, else the first such one of all. The title page does the same
+    /// for itself (`resume` in Title.svelte), as it shows what is marked before it is sent.
+    pub(crate) fn next<'a>(&self, listed: &'a [ChapterView]) -> Option<&'a ChapterView> {
+        let by_id = |id: i64| listed.iter().find(|c| c.id == id);
+        if let Some(open) = self.opened.and_then(by_id).filter(|c| !c.read) {
+            return Some(open);
+        }
+        let read: HashSet<i64> = listed.iter().filter(|c| c.read).map(|c| c.id).collect();
+        let after = self.opened.and_then(|id| self.way.iter().position(|uploads| uploads.contains(&id))).map_or(0, |at| at + 1);
+        let (before, after) = self.way.split_at(after);
+        let next = after.iter().chain(before).find(|uploads| !uploads.iter().any(|id| read.contains(id)))?;
+        by_id(*next.first()?)
+    }
+}
+
+/// Where reading a title has come to.
+struct Place<'a> {
+    /// The chapter last opened in the reader.
+    opened: Option<&'a ChapterView>,
+    /// The same or, with nothing opened, the furthest chapter marked read.
+    from: Option<&'a ChapterView>,
+    /// The scanlation group followed from there.
+    group: Option<&'a str>,
+}
+
+fn place<'a>(conn: &Connection, head: i64, listed: &'a [ChapterView], only: bool) -> Result<Place<'a>> {
+    let parts = id_list(&members(conn, head)?);
+    let mut stmt = conn.prepare(&format!("SELECT chapter_id FROM history WHERE manga_id IN ({parts}) ORDER BY read_at DESC LIMIT {LOOKS_BACK}"))?;
+    let last = stmt.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<i64>>>()?;
+    let opened: Vec<&ChapterView> = last.iter().filter_map(|id| listed.iter().find(|c| c.id == *id)).collect();
+    let from = opened.first().copied().or_else(|| listed.iter().filter(|c| c.read).min_by_key(|c| c.duplicate));
+    let group = from.map(|from| if only { group_of(from) } else { followed(listed, &opened).unwrap_or(group_of(from)) });
+    Ok(Place { opened: opened.first().copied(), from, group })
+}
+
+/// How reading goes through the title `head`, of which `listed` are the chapters.
+pub(crate) fn reading(conn: &Connection, head: i64, listed: &[ChapterView]) -> Result<Reading> {
+    let Groups { order, only, .. } = groups_of(conn, head)?;
+    let Place { opened, from, group } = place(conn, head, listed, only)?;
+    let chapters = by_chapter(listed.iter().rev());
+    let upload = |at: usize| match (from, group) {
+        (Some(open), Some(group)) if only => upload_of(&chapters[at], open, group),
+        (Some(open), Some(group)) => upload_read(&chapters[at..], open, group, &order, true),
+        // Nothing read yet: the upload the title shows.
+        _ => chapters[at].iter().min_by_key(|c| (c.duplicate, wanted(&order, group_of(c)))).map(|c| c.id),
+    };
+    let way = chapters
+        .iter()
+        .enumerate()
+        .filter_map(|(at, uploads)| {
+            let first = upload(at)?;
+            Some(std::iter::once(first).chain(uploads.iter().map(|c| c.id).filter(|&id| id != first)).collect())
+        })
+        .collect();
+    Ok(Reading { opened: opened.map(|c| c.id), group: group.map(str::to_owned), way })
+}
+
+/// The group reading follows after the chapters `opened`, the last one first. An upload of another
+/// group fills in when the group followed has none of that chapter; when it has, reading went over
+/// to the other one.
+fn followed<'a>(listed: &[ChapterView], opened: &[&'a ChapterView]) -> Option<&'a str> {
+    let mut opened = opened.iter().rev();
+    let mut group = group_of(opened.next()?);
+    for chapter in opened {
+        if listed.iter().any(|c| group_of(c) == group && c.chapter == chapter.chapter) {
+            group = group_of(chapter);
+        }
+    }
+    Some(group)
 }
 
 /// Stores what a source answered about a title. Returns the ids of chapters that are new,
@@ -1486,6 +1676,40 @@ pub(crate) fn apply_update(
     }
     tx.commit()?;
     Ok(added)
+}
+
+/// What a look at a title's source brought.
+#[derive(Default, Debug, PartialEq)]
+pub struct Found {
+    /// The chapters to tell of.
+    pub news: Vec<i64>,
+    /// The uploads to save, for a title whose new chapters are downloaded.
+    pub save: Vec<i64>,
+}
+
+/// Sorts out the uploads just `added` to a title. With one upload per chapter, one of a chapter
+/// that was here already is no news, and is saved only when the title's order of groups puts it
+/// before the one that was. Which ones are no news is kept with them for the list of updates.
+fn news(conn: &Connection, id: i64, added: Vec<i64>) -> Result<Found> {
+    if added.is_empty() {
+        return Ok(Found::default());
+    }
+    let head = head_of(conn, id)?;
+    let groups = groups_of(conn, head)?;
+    let listed = preferred(conn, head, &groups)?;
+    let is_new = |c: &&ChapterView| added.contains(&c.id);
+    let known: HashSet<usize> = listed.iter().filter(|c| !is_new(c)).map(|c| c.chapter).collect();
+    let again: Vec<i64> = listed.iter().filter(is_new).filter(|c| c.duplicate || known.contains(&c.chapter)).map(|c| c.id).collect();
+    conn.execute(&format!("UPDATE chapters SET again = 1 WHERE id IN ({})", id_list(&again)), [])?;
+    if !groups.one {
+        return Ok(Found { news: added.clone(), save: added });
+    }
+    let news: Vec<i64> = added.iter().copied().filter(|id| !again.contains(id)).collect();
+    if groups.order.is_empty() {
+        return Ok(Found { save: news.clone(), news });
+    }
+    let hidden: HashSet<i64> = listed.iter().filter(|c| c.duplicate).map(|c| c.id).collect();
+    Ok(Found { news, save: added.into_iter().filter(|id| !hidden.contains(id)).collect() })
 }
 
 /// Puts the chapters a source no longer lists, kept because they are on disk, back among the
@@ -2092,7 +2316,10 @@ mod tests {
         assert_eq!(ends("/4b", None).1, Some(by_url("/5b")), "opened by itself, B's chapter is followed by B's");
         assert_eq!(ends("/4c", Some("A")).1, Some(by_url("/5b")), "a tie goes to the list's order");
         conn.execute("UPDATE manga SET scanlators = '[\"D\"]' WHERE id = ?1", [id]).unwrap();
-        assert_eq!(ends("/4c", Some("A")).1, Some(by_url("/5d")), "then to the title's order of groups");
+        assert_eq!(ends("/4c", Some("A")).1, Some(by_url("/5d")), "before all of that comes the title's order of groups");
+        assert_eq!(ends("/2a", None).1, Some(by_url("/3a")), "which moves nobody off the group being read");
+        conn.execute("UPDATE manga SET scanlators = '[\"C\",\"B\"]' WHERE id = ?1", [id]).unwrap();
+        assert_eq!(ends("/3a", None).1, Some(by_url("/4c")), "C was put first, though B goes on longer");
 
         // Only the group's own chapters: from 3 straight on to 6, and back.
         conn.execute("UPDATE manga SET group_only = 1 WHERE id = ?1", [id]).unwrap();
@@ -2100,6 +2327,116 @@ mod tests {
         assert_eq!(ends("/6a", None).0, Some(by_url("/3a")));
         assert_eq!(ends("/4c", None), (None, None, "C".into()), "C has no other chapter");
         assert!(read_title(&conn, id).unwrap().group_only);
+    }
+
+    /// A title whose chapters are given newest first as `(url, number, group)`.
+    fn uploads(conn: &mut Connection, source: i64, list: &[(&str, f64, &str)]) -> i64 {
+        let id = save_listing(conn, source, &[manga("/a", "Alpha")]).unwrap()[0].id;
+        let list: Vec<WireChapter> = list
+            .iter()
+            .map(|(url, number, group)| serde_json::from_value(json!({ "url": url, "name": format!("Chapter {number}"), "scanlator": group })).unwrap())
+            .collect();
+        apply_update(conn, id, &manga("/a", "Alpha"), &list, true, true).unwrap();
+        id
+    }
+
+    /// Opens a chapter in the reader at `at`, and reads it to its end with `read`.
+    fn opens(conn: &Connection, url: &str, at: i64, read: bool) {
+        let id: i64 = conn.query_row("SELECT id FROM chapters WHERE url = ?1", [url], |r| r.get(0)).unwrap();
+        save_place(conn, id, 0, read.then_some(true)).unwrap();
+        conn.execute("UPDATE history SET read_at = ?2 WHERE chapter_id = ?1", [id, at]).unwrap();
+    }
+
+    /// Where Resume goes: the chapter's address, and the group followed.
+    fn resumes(conn: &Connection, id: i64) -> (Option<String>, Option<String>) {
+        let title = read_title(conn, id).unwrap();
+        let next = title.reading.next(&title.chapters).map(|c| c.id);
+        let url = next.map(|id| conn.query_row("SELECT url FROM chapters WHERE id = ?1", [id], |r| r.get(0)).unwrap());
+        (url, title.reading.group)
+    }
+
+    #[test]
+    fn resume_stays_with_the_group() {
+        let mut conn = database();
+        // Three groups, A listed last of chapter 2 and first of the others. A has no chapter 4.
+        let list = [
+            ("/5a", 5.0, "A"),
+            ("/5b", 5.0, "B"),
+            ("/4b", 4.0, "B"),
+            ("/4c", 4.0, "C"),
+            ("/3a", 3.0, "A"),
+            ("/3b", 3.0, "B"),
+            ("/3c", 3.0, "C"),
+            ("/2c", 2.0, "C"),
+            ("/2b", 2.0, "B"),
+            ("/2a", 2.0, "A"),
+            ("/1a", 1.0, "A"),
+        ];
+        let id = uploads(&mut conn, 7, &list);
+        let at = |url: &str, group: &str| (Some(url.to_owned()), Some(group.to_owned()));
+        assert_eq!(resumes(&conn, id), (Some("/1a".into()), None), "nothing read: from the start");
+
+        opens(&conn, "/2a", 10, false);
+        assert_eq!(resumes(&conn, id), at("/2a", "A"), "the chapter open is unfinished");
+        opens(&conn, "/2a", 10, true);
+        assert_eq!(resumes(&conn, id), at("/3a", "A"), "not chapter 2 again from B or C, nor chapter 3 from C");
+        opens(&conn, "/3a", 20, true);
+        assert_eq!(resumes(&conn, id), at("/4b", "A"), "B fills in, as in the reader");
+        opens(&conn, "/4b", 30, false);
+        assert_eq!(resumes(&conn, id), at("/4b", "A"), "and A is still followed while it is read");
+        opens(&conn, "/4b", 30, true);
+        assert_eq!(resumes(&conn, id), at("/5a", "A"), "then back to A");
+        opens(&conn, "/5a", 40, true);
+        assert_eq!(resumes(&conn, id), at("/1a", "A"), "at the end, what was passed over");
+        opens(&conn, "/1a", 50, true);
+        assert_eq!(resumes(&conn, id), (None, Some("A".into())), "every chapter is read, though not every upload");
+    }
+
+    #[test]
+    fn resume_goes_over_to_a_group_picked() {
+        let mut conn = database();
+        let list = [("/4a", 4.0, "A"), ("/4b", 4.0, "B"), ("/3b", 3.0, "B"), ("/2a", 2.0, "A"), ("/2b", 2.0, "B"), ("/1a", 1.0, "A"), ("/1b", 1.0, "B")];
+        let id = uploads(&mut conn, 7, &list);
+        opens(&conn, "/1a", 10, true);
+        opens(&conn, "/2b", 20, true);
+        assert_eq!(resumes(&conn, id), (Some("/3b".into()), Some("B".into())), "A had chapter 2 as well, so B was picked");
+        opens(&conn, "/3b", 30, true);
+        assert_eq!(resumes(&conn, id).0, Some("/4b".into()));
+
+        // With A alone, chapter 3 is passed over.
+        conn.execute("DELETE FROM history", []).unwrap();
+        conn.execute("UPDATE chapters SET read = 0", []).unwrap();
+        conn.execute("UPDATE manga SET group_only = 1 WHERE id = ?1", [id]).unwrap();
+        opens(&conn, "/2a", 40, true);
+        assert_eq!(resumes(&conn, id).0, Some("/4a".into()));
+    }
+
+    #[test]
+    fn resume_without_a_chapter_opened() {
+        let mut conn = database();
+        let list = [("/3b", 3.0, "B"), ("/3a", 3.0, "A"), ("/2b", 2.0, "B"), ("/2a", 2.0, "A"), ("/1a", 1.0, "A"), ("/1b", 1.0, "B")];
+        let id = uploads(&mut conn, 7, &list);
+        conn.execute("UPDATE manga SET scanlators = '[\"B\"]' WHERE id = ?1", [id]).unwrap();
+        assert_eq!(resumes(&conn, id).0, Some("/1b".into()), "the group wanted first");
+        // Marked read by hand, or on the source the title was moved from.
+        conn.execute("UPDATE chapters SET read = 1 WHERE url IN ('/1a', '/2a')", []).unwrap();
+        assert_eq!(resumes(&conn, id), (Some("/3a".into()), Some("A".into())), "the group of the furthest one read");
+        conn.execute("UPDATE chapters SET read = 0 WHERE url = '/1a'", []).unwrap();
+        assert_eq!(resumes(&conn, id).0, Some("/1a".into()), "the oldest left");
+    }
+
+    #[test]
+    fn resume_goes_through_merged_titles() {
+        let mut conn = database();
+        let head = uploads(&mut conn, 7, &[("/3", 3.0, ""), ("/1", 1.0, "")]);
+        let other = uploads(&mut conn, 8, &[("/x3", 3.0, ""), ("/x2", 2.0, ""), ("/x1", 1.0, "")]);
+        merge(&mut conn, head, other).unwrap();
+        opens(&conn, "/1", 10, true);
+        assert_eq!(resumes(&conn, head).0, Some("/x2".into()), "the other source has the chapter this one lacks");
+        opens(&conn, "/x2", 20, true);
+        assert_eq!(resumes(&conn, head).0, Some("/x3".into()), "from the source read last");
+        opens(&conn, "/x3", 30, true);
+        assert_eq!(resumes(&conn, head).0, None);
     }
 
     #[test]
@@ -2285,7 +2622,8 @@ mod tests {
         assert_eq!(listed(&conn), [(3.0, other, false), (2.0, head, false), (2.0, other, true), (1.0, head, false)]);
         let duplicate = read_title(&conn, head).unwrap().chapters[2].id;
         let reader = read_reader(&conn, duplicate, None).unwrap();
-        assert_eq!((reader.manga_id, reader.chapters.len()), (head, 4), "an open duplicate stays in reach");
+        assert_eq!((reader.manga_id, reader.chapters.len()), (head, 3), "an open duplicate stands in for the upload that shows");
+        assert!(reader.chapters.iter().any(|c| c.id == duplicate));
         let first = read_title(&conn, head).unwrap().chapters[3].id;
         let reader = read_reader(&conn, first, None).unwrap();
         assert_eq!(reader.chapters.len(), 3, "otherwise reading passes over it");
@@ -2320,14 +2658,93 @@ mod tests {
                 downloaded: false,
                 bookmark: false,
                 manga_id: 1,
-                volume: None,
-                duplicate: false,
+                ..Default::default()
             })
             .collect();
-        prefer(&mut list, &[1], &["B".into()]);
+        tell_apart(&mut list);
+        prefer(&mut list, &[1], &["B".into()], None);
         assert_eq!(list.iter().map(|c| c.duplicate).collect::<Vec<_>>(), [true, false, false, false]);
-        prefer(&mut list, &[1], &[]);
-        assert_eq!(list.iter().map(|c| c.duplicate).collect::<Vec<_>>(), [false, true, false, false], "no order: the first listed");
+        prefer(&mut list, &[1], &[], None);
+        assert_eq!(list.iter().map(|c| c.duplicate).collect::<Vec<_>>(), [true, false, false, false], "no order: the group with the most uploads");
+        prefer(&mut list, &[1], &[], Some("A"));
+        assert_eq!(list.iter().map(|c| c.duplicate).collect::<Vec<_>>(), [false, true, false, false], "before that, the group being read");
+        list[0].downloaded = true;
+        prefer(&mut list, &[1], &[], Some("B"));
+        assert!(!list[0].duplicate, "what is saved already shows");
+        list[1].read = true;
+        prefer(&mut list, &[1], &["A".into()], Some("A"));
+        assert!(!list[1].duplicate, "a chapter read in one upload is read");
+    }
+
+    #[test]
+    fn uploads_of_one_chapter() {
+        // Newest first: `(title, group, number, name)`, and the chapters they are told to be of.
+        let of = |list: &[(i64, &'static str, f64, &'static str)]| {
+            apart(&list.iter().map(|&(manga, group, number, name)| Upload { manga, group, number, name }).collect::<Vec<_>>())
+        };
+        assert_eq!(of(&[(1, "A", 2.0, "Ch 2"), (1, "B", 2.0, "Two"), (1, "A", 1.0, "Ch 1")]), [1, 1, 2]);
+        assert_eq!(of(&[(1, "", 1.0, "Ch 1"), (2, "", 1.0, "Ch 1")]), [1, 1], "two sources, one chapter");
+        assert_eq!(of(&[(1, "A", -1.0, "Extra "), (1, "B", -1.0, "extra"), (1, "A", -1.0, "Notes")]), [1, 1, 2]);
+        // The numbers start over: nobody's second chapter 1 is an upload of the first.
+        assert_eq!(of(&[(1, "", 1.0, "S2 Ch 1"), (1, "", 1.0, "Ch 1")]), [0, 1]);
+        assert_eq!(of(&[(1, "A", 1.0, "S2 1"), (1, "B", 1.0, "S2 1"), (1, "A", 1.0, "1"), (1, "B", 1.0, "1")]), [1, 1, 3, 3]);
+        assert_eq!(of(&[(1, "B", 1.0, "Vol.2 Ch.1"), (1, "A", 1.0, "Vol.1 Ch.1")]), [0, 1]);
+        assert_eq!(of(&[(1, "B", 1.0, "Vol.1 Ch.1"), (1, "A", 1.0, "Ch.1")]), [1, 1], "one that names no volume is not of another");
+    }
+
+    #[test]
+    fn a_title_shows_one_upload_per_chapter() {
+        let mut conn = database();
+        let id = uploads(&mut conn, 7, &[("/3c", 3.0, "C"), ("/3a", 3.0, "A"), ("/2b", 2.0, "B"), ("/2a", 2.0, "A"), ("/1a", 1.0, "A"), ("/1b", 1.0, "B")]);
+        let shown = |conn: &Connection| -> Vec<String> {
+            let title = read_title(conn, id).unwrap();
+            let kept = title.chapters.iter().filter(|c| !c.duplicate).map(|c| c.id);
+            kept.map(|id| conn.query_row("SELECT url FROM chapters WHERE id = ?1", [id], |r| r.get(0)).unwrap()).collect()
+        };
+        assert_eq!(shown(&conn).len(), 6, "every upload, until one per chapter is asked for");
+        conn.execute("UPDATE manga SET dedupe = 1", []).unwrap();
+        assert_eq!(shown(&conn), ["/3a", "/2a", "/1a"], "A has the most: the list stays with A");
+        opens(&conn, "/1b", 10, true);
+        assert_eq!(shown(&conn), ["/3a", "/2b", "/1b"], "what was read shows, and B's from there on");
+        assert_eq!(resumes(&conn, id).0.as_deref(), Some("/2b"));
+        // The reader's list names each chapter once, in the uploads reading goes through.
+        let open: i64 = conn.query_row("SELECT id FROM chapters WHERE url = '/2a'", [], |r| r.get(0)).unwrap();
+        let reader = read_reader(&conn, open, None).unwrap();
+        assert_eq!(reader.chapters.len(), 3);
+        assert!([Some(open), reader.prev, reader.next].iter().flatten().all(|id| reader.chapters.iter().any(|c| c.id == *id)));
+        conn.execute("UPDATE manga SET scanlators = '[\"C\",\"B\",\"A\"]' WHERE id = ?1", [id]).unwrap();
+        assert_eq!(shown(&conn), ["/3c", "/2b", "/1b"], "the order kept comes before both");
+    }
+
+    #[test]
+    fn another_upload_is_no_news() {
+        let mut conn = database();
+        let up = |url: &str, number: f64, group: &str| -> WireChapter {
+            serde_json::from_value(json!({ "url": url, "name": format!("Chapter {number}"), "scanlator": group })).unwrap()
+        };
+        let id = uploads(&mut conn, 7, &[("/1a", 1.0, "A")]);
+        conn.execute("UPDATE manga SET dedupe = 1", []).unwrap();
+        let mut list = vec![up("/1a", 1.0, "A")];
+        let mut look = |conn: &mut Connection, more: &[WireChapter]| {
+            list.splice(0..0, more.iter().map(|c| up(&c.url, number_from_name(&c.name), c.scanlator.as_deref().unwrap())));
+            let added = apply_update(conn, id, &manga("/a", "Alpha"), &list, false, true).unwrap();
+            let found = news(conn, id, added).unwrap();
+            let named = |ids: Vec<i64>| -> Vec<String> {
+                let url = |id| conn.query_row("SELECT url FROM chapters WHERE id = ?1", [id], |r| r.get(0)).unwrap();
+                ids.into_iter().map(url).collect()
+            };
+            (named(found.news), named(found.save))
+        };
+        assert_eq!(look(&mut conn, &[up("/2b", 2.0, "B"), up("/2a", 2.0, "A")]), (vec!["/2a".into()], vec!["/2a".into()]), "two at once are one chapter");
+        assert_eq!(look(&mut conn, &[up("/1b", 1.0, "B")]), (vec![], vec![]), "chapter 1 was here");
+        // The group wanted first comes later: not told of twice, but it is what the title shows.
+        assert_eq!(look(&mut conn, &[up("/3b", 3.0, "B")]).0, ["/3b"]);
+        conn.execute("UPDATE manga SET scanlators = '[\"A\",\"B\"]' WHERE id = ?1", [id]).unwrap();
+        assert_eq!(look(&mut conn, &[up("/3a", 3.0, "A")]), (vec![], vec!["/3a".into()]));
+        opens(&conn, "/3b", 10, true);
+        assert_eq!(look(&mut conn, &[up("/3c", 3.0, "C")]), (vec![], vec![]), "read already");
+        conn.execute("UPDATE manga SET dedupe = 0 WHERE id = ?1", [id]).unwrap();
+        assert_eq!(look(&mut conn, &[up("/2c", 2.0, "C")]), (vec!["/2c".into()], vec!["/2c".into()]), "every upload is told of when all show");
     }
 
     #[test]

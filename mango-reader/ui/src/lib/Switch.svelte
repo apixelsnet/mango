@@ -5,7 +5,6 @@
 
 <button class="switch" type="button" role="switch" aria-checked={on} aria-label={label} {disabled} onclick={() => onflip(!on)}>
   <span class="track"><span class="knob"></span></span>
-  <span class="state" aria-hidden="true">{on ? 'On' : 'Off'}</span>
 </button>
 
 <style>
@@ -13,15 +12,10 @@
     display: inline-flex;
     flex: none;
     align-items: center;
-    gap: 10px;
     min-height: 44px;
     padding: 0;
     border: 0;
     background: none;
-    font-size: 12px;
-    font-weight: 900;
-    letter-spacing: calc(0.08em * var(--loose));
-    text-transform: var(--capitals);
   }
 
   .switch:disabled {
@@ -55,16 +49,8 @@
     transform: translateX(24px);
   }
 
-  .state {
-    min-width: 2.4em;
-    text-align: left;
-  }
-
   /* Obi: full is on, hollow is off, so neither needs a color. */
   :global(:root[data-design='obi']) .switch {
-    font-size: 14px;
-    font-weight: 700;
-
     & .track {
       width: 60px;
       height: 30px;
