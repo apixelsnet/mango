@@ -77,9 +77,12 @@ export function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** The source whose web view may help with what was thrown, if any. */
+/** In place of a source: its site asks for a check, and this Mango has no web view to pass it in. */
+export const NO_VIEW = 'none';
+
+/** The source whose web view may help with what was thrown, if any; or `NO_VIEW`. */
 export function wayIn(error: unknown): string | null {
-  return error instanceof ApiError ? error.webView : null;
+  return error instanceof ApiError ? (error.webView ?? (error.code === 'site_check' ? NO_VIEW : null)) : null;
 }
 
 export type Release = {

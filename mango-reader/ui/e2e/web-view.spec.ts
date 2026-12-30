@@ -156,6 +156,39 @@ test('who may not open one is told who can', async ({ page }) => {
   await expect(page.getByRole('link', { name: /web view/i })).toHaveCount(0);
 });
 
+test('without a web view here, a check says so and leads nowhere', async ({ page }) => {
+  await site(page, { may: false });
+  const none = { error: { code: 'site_check', message: 'This site requires verification (Cloudflare). The web view is not available here.' } };
+  await page.route(`**/api/sources/${SOURCE}/popular?*`, (route) => route.fulfill({ status: 503, json: none }));
+  await page.goto(`/#/source/${SOURCE}`);
+  await expect(page.getByRole('alert')).toContainText('The web view is not available here.');
+  await expect(page.getByRole('alert')).not.toContainText('Ask an admin');
+  await expect(page.getByRole('link', { name: /web view|plan/i })).toHaveCount(0);
+});
+
+test('a hosted reader whose plan has no web view is shown the plans', async ({ page }) => {
+  await site(page, { may: false });
+  const none = { error: { code: 'site_check', message: 'This site requires verification (Cloudflare). The web view is not available here.' } };
+  await page.route('**/api/auth', (route) =>
+    route.fulfill({ json: { login: true, setup: false, setupCode: false, signup: false, signedIn: true, named: true, name: 'me', admin: false, webView: false, account: 'https://mango.example/account/' } }),
+  );
+  let webView: boolean | undefined = false;
+  await page.route('**/api/plan', (route) => route.fulfill({ json: { name: 'Free', storage: null, full: false, opds: false, trackers: false, autoDownload: false, proxy: false, webView, updatesEvery: 12 } }));
+  await page.route(`**/api/sources/${SOURCE}/popular?*`, (route) => route.fulfill({ status: 503, json: none }));
+  await page.route('**/api/chapters/1/pages', (route) => route.fulfill({ status: 503, json: none }));
+  for (const at of [`/#/source/${SOURCE}`, '/#/read/1']) {
+    await page.goto(at);
+    await expect(page.getByRole('alert').getByRole('link', { name: 'Not in your plan' })).toHaveAttribute('href', 'https://mango.example/account/');
+    await expect(page.getByRole('alert')).toContainText('The web view lets you complete this verification yourself.');
+  }
+  // A service from before the web view says nothing of it: nothing is locked.
+  webView = undefined;
+  await page.goto(`/#/source/${SOURCE}`);
+  await page.reload();
+  await expect(page.getByRole('alert')).toContainText('The web view is not available here.');
+  await expect(page.getByRole('link', { name: 'Not in your plan' })).toHaveCount(0);
+});
+
 test('the reader, a title and Updates lead there too', async ({ page }) => {
   await site(page);
   await page.route('**/api/chapters/1/pages', (route) => route.fulfill({ status: 503, json: STOPPED }));

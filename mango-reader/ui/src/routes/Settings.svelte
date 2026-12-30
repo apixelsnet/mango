@@ -495,6 +495,7 @@
       ? [
           !plan.is.trackers && 'Trackers',
           !plan.is.autoDownload && 'Automatic downloads',
+          lacks('webView') && 'Web view',
           !plan.is.opds && 'OPDS reading apps',
           !plan.is.proxy && 'Proxy',
           tooOften(6) && `Library updates more often than every ${plan.is.updatesEvery} hours`,

@@ -149,7 +149,7 @@ pub struct Host {
 /// without. The runtime has no web view for macOS.
 fn web_view(wanted: bool) -> std::result::Result<Option<PathBuf>, &'static str> {
     if !wanted {
-        return Err("The web view is disabled on this server.");
+        return Err("The web view is not available here.");
     }
     if cfg!(target_os = "macos") {
         return Err("The web view is not available on macOS.");

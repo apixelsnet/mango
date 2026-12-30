@@ -16,6 +16,8 @@ export type Plan = {
   autoDownload: boolean;
   /** Setting a proxy the sources reach sites through. */
   proxy: boolean;
+  /** Opening a source's site in the web view. An older service does not say. */
+  webView?: boolean;
   /** The fewest hours between automatic library checks. */
   updatesEvery: number | null;
 };
@@ -55,7 +57,7 @@ export function ask() {
 export const asksOn = (area: string) => plan.is?.full === true && !FREEING.includes(area);
 
 /** Whether the plan leaves this out. Never where no plan holds. */
-export const lacks = (what: 'opds' | 'trackers' | 'autoDownload' | 'proxy') => plan.is !== null && !plan.is[what];
+export const lacks = (what: 'opds' | 'trackers' | 'autoDownload' | 'proxy' | 'webView') => plan.is?.[what] === false;
 
 /** Whether an automatic check this many hours apart is more often than the plan allows. */
 export const tooOften = (hours: number) => hours > 0 && plan.is?.updatesEvery != null && hours < plan.is.updatesEvery;

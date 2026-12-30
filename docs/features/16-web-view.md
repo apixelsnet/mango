@@ -8,7 +8,7 @@ A source's site, opened in a browser on Mango's server and shown in Mango. For a
 - **What it shows.** The page as the server's browser draws it. A press, a drag, the wheel, a finger and typing go to it; a finger moves the page, and held still it takes hold of what is under it. On a phone the keyboard button brings up the keyboard. Escape gives the keyboard back to Mango.
 - **What it says.** That verification is required; that it is complete, with a button back; or that the site has blocked this server's address, which no web view changes and a proxy may. A source that was stopped is asked again on the way back, and titles its site kept from being checked are asked again at the next look. Some sites have a check of their own behind the first; it is complete only after both.
 - **Mango never passes a check by itself.** It shows it to a person. A solver (feature 01) stays what it was: with one set, a check goes to it first.
-- **Who may.** Whoever may change a source's settings, since what the site gives is the source's for every account: an admin, or everyone with `MANGO_ANYONE_INSTALLS`. Not an account with limits. Others read that an admin can open it.
+- **Who may.** Whoever may change a source's settings, since what the site gives is the source's for every account: an admin, or everyone with `MANGO_ANYONE_INSTALLS`. Not an account with limits. Others read that an admin can open it. On a hosted Mango whose plan leaves it out (`webView: false` in `/api/plan`), a reader is shown the plans instead.
 
 ## How it is built
 

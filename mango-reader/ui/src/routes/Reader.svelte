@@ -8,7 +8,7 @@
   import { aheadFor, marginFor, stopwatch, timing } from '../lib/pace.svelte';
   import { name } from '../lib/named.svelte';
   import { flushSync, tick, untrack } from 'svelte';
-  import { get, message, send, wayIn, type PageMark, type ReaderInfo } from '../lib/api';
+  import { get, message, NO_VIEW, send, wayIn, type PageMark, type ReaderInfo } from '../lib/api';
   import Sure from '../lib/Sure.svelte';
   import { hold, sent, worthHolding } from '../lib/unsent';
   import { session } from '../lib/session.svelte';
@@ -836,7 +836,7 @@
         else {
           const said = (await response.json().catch(() => null))?.error;
           why[i] = said?.message ?? `Mango answered ${response.status}.`;
-          doors[i] = said?.webView ?? '';
+          doors[i] = said?.webView ?? (said?.code === 'site_check' ? NO_VIEW : '');
         }
       })
       .catch(() => (why[i] = 'Mango did not answer.'));
