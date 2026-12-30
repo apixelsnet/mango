@@ -29,7 +29,7 @@ Extensions are compiled Kotlin. They call OkHttp, Jsoup, kotlinx.serialization a
 
 ## How the runtime is taken
 
-Not by copying source. The build downloads that server's release jar (named in the `Dockerfile` and `NOTICE`) at a pinned version and sha256, deletes the parts the host never touches, and ships the rest as `runtime.jar`. Our own code is one small jar beside it.
+Not by copying source. The build downloads that server's release jar (named in the `Dockerfile` and `NOTICE`) at a pinned version and sha256, deletes the parts the host never touches, and ships the rest as `runtime.jar`. Our own code is one small jar beside it, with the Android classes the runtime leaves unfinished (see the last section). Apache PDFBox is a fourth jar, for sources whose chapters are PDFs.
 
 - Removed: embedded browser (JCEF), web server, GraphQL, databases, web UI, tray, Android framework resources. 183 MB becomes 135 MB. Until host 0.7.1 the JS engine (GraalVM) went too, and it was 99 MB. Bouncy Castle goes too, for its signed jar beside it (see below).
 - Kept and used: Android compatibility layer, source API, network stack, extension loaders, config.
@@ -38,7 +38,7 @@ Not by copying source. The build downloads that server's release jar (named in t
 - Cost: our code calls the runtime's internals (`PackageTools`, `AndroidManifestParser`, `createAppModule`, `ServerConfig`). A new release of it can rename them; the smoke test catches that.
 - The strip list is by trial: removing a package that something still references fails at start-up or on first use. Extend it only with the smoke test passing.
 
-License: the runtime jar is MPL-2.0, some parts Apache-2.0. We ship it unmodified apart from deleted entries and point to its source tag.
+License: the runtime jar is MPL-2.0, some parts Apache-2.0. We ship it unmodified apart from deleted entries and point to its source tag. Twelve of its classes are in our own jar with methods added or replaced; `NOTICE` says which and where the additions are.
 
 ## Protocol (version 8, frozen)
 
@@ -283,3 +283,22 @@ A site that answers 429 is left alone for a while. A reader reported a source th
 - The log names the source and what was asked of it: `a source failed: <name> (<language>, <id>), page list of <chapter>: ...`, with every cause of the failure and without the frames that are the same each time.
 
 Checked with a stand-in source that always answers 429, a chapter opened before and one never opened, and with the reported extension itself against its site.
+
+## Android classes the runtime leaves unfinished (2026-12-30, host 0.10.0)
+
+Some of the runtime's Android classes only throw, or lack methods. All 1,840 extensions of a public store were tried to find which ones matter: installed, then filters, settings, popular, latest, search, a title, its pages, one page and a cover, each in a shut-in container. Every extension's calls were also compared with what the runtime has, which finds the gaps no site can show.
+
+- `mango-extension-host/android/add` holds whole classes: `RectF`, `Path`, `Matrix`, `Point`, color filters, `SpannableString` and its spans, `PdfRenderer`, and the text sorting and searching of `android.icu`, which the runtime carries under another name.
+- `mango-extension-host/android/patch` holds methods merged into the runtime's own `Canvas`, `Paint`, `Bitmap`, `Typeface`, `Rect`, `TextLine` and two settings classes by `Merge.java` during the build. Nothing of the runtime's source is copied. Both kinds go into `mango-host.jar`, which comes first on the class path.
+- Wrong before, not only missing: `Canvas.rotate` took degrees for radians, outlined text used another layout than the filled text, and font measures had the wrong sign.
+- The web view, with the same kind of patch on the runtime's `KcefWebViewProvider` and two classes inside it:
+  - A script given to a page got the word `return` before it, so one made of statements never ran, and one without a value never answered; the extension waited until its time was up. The browser's own `Runtime.evaluate` runs it now, and the answer is JSON, or `null`, as on a phone.
+  - A page's start and end were told for every frame inside it too, and with no address when the browser had let go of the frame by then, which stopped the extension's own code. Only the page itself counts now, and its address is kept.
+  - Every script and picture of a page was marked as a request for the page itself (`isForMainFrame`). Only the page's document is now.
+- A script a source runs itself gets a thread with a 16 MB stack (`DeepScript`). The host's own threads have 512 KB, to spare memory, and some sites' scripts overflowed that.
+- `Check.java` draws with them and compares pixels, and runs a few scripts; the build stops when one is wrong.
+- After a runtime upgrade the build stops if a method a patch stands on is gone. A patch the runtime has made unnecessary can be deleted.
+
+Fixed by it: sources that draw text on their pages, that turn or mirror the tiles of a scrambled page, whose chapters are PDFs, and that take a key or a page list from a web view. JPEG 2000 and JBIG2 pictures inside a PDF stay blank.
+
+Not covered: what needs a real screen (dialogs, a view drawn to a picture), video frames, and Cronet, the browser's network library, which a few extensions load as a file of their own.
