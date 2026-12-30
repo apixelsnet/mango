@@ -15,6 +15,7 @@ import android.icu.text.Collator;
 import android.icu.text.Normalizer2;
 import android.icu.text.RuleBasedCollator;
 import android.icu.text.StringSearch;
+import android.os.LocaleList;
 import android.os.ParcelFileDescriptor;
 import android.text.Layout;
 import android.text.SpannableString;
@@ -294,6 +295,8 @@ public class Check implements Runnable {
     }
 
     private static void sorting() {
+        LocaleList locales = LocaleList.getDefault();
+        check("the languages", locales.size() == 1 && locales.get(0).equals(Locale.getDefault()) && LocaleList.forLanguageTags("pt-BR,en").get(1).equals(Locale.ENGLISH), locales);
         RuleBasedCollator names = (RuleBasedCollator) Collator.getInstance(Locale.of("es"));
         names.setStrength(Collator.PRIMARY);
         names.setNumericCollation(true);

@@ -288,7 +288,7 @@ Checked with a stand-in source that always answers 429, a chapter opened before 
 
 Some of the runtime's Android classes only throw, or lack methods. All 1,840 extensions of a public store were tried to find which ones matter: installed, then filters, settings, popular, latest, search, a title, its pages, one page and a cover, each in a shut-in container. Every extension's calls were also compared with what the runtime has, which finds the gaps no site can show.
 
-- `mango-extension-host/android/add` holds whole classes: `RectF`, `Path`, `Matrix`, `Point`, color filters, `SpannableString` and its spans, `PdfRenderer`, and the text sorting and searching of `android.icu`, which the runtime carries under another name.
+- `mango-extension-host/android/add` holds whole classes: `RectF`, `Path`, `Matrix`, `Point`, color filters, `SpannableString` and its spans, `PdfRenderer`, `LocaleList`, and the text sorting and searching of `android.icu`, which the runtime carries under another name.
 - `mango-extension-host/android/patch` holds methods merged into the runtime's own `Canvas`, `Paint`, `Bitmap`, `Typeface`, `Rect`, `TextLine` and two settings classes by `Merge.java` during the build. Nothing of the runtime's source is copied. Both kinds go into `mango-host.jar`, which comes first on the class path.
 - Wrong before, not only missing: `Canvas.rotate` took degrees for radians, outlined text used another layout than the filled text, and font measures had the wrong sign.
 - The web view, with the same kind of patch on the runtime's `KcefWebViewProvider` and two classes inside it:
