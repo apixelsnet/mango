@@ -123,7 +123,14 @@ fn begin() -> Result<config::Config, String> {
 async fn web_view() -> Result<(), String> {
     let cfg = begin()?;
     std::fs::create_dir_all(&cfg.data_dir).map_err(|e| format!("cannot create {}: {e}", cfg.data_dir.display()))?;
-    web_view::serve(cfg, shutdown()).await
+    // The mark `mango health` looks for, as a whole Mango leaves it.
+    let mut instance = [0u8; 16];
+    getrandom::fill(&mut instance).map_err(|e| format!("no random bytes: {e}"))?;
+    let (instance, mark) = (hex::encode(instance), cfg.data_dir.join(INSTANCE));
+    db::write_private(&mark, &instance).map_err(|e| format!("cannot write {}: {e}", mark.display()))?;
+    let served = web_view::serve(cfg, instance, shutdown()).await;
+    let _ = std::fs::remove_file(mark);
+    served
 }
 
 async fn run() -> Result<(), String> {

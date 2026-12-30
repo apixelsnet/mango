@@ -34,6 +34,7 @@ MANGO_WEBVIEW_TOKEN=<token>
 ```
 
 - `mango web-view` has no library, no accounts and no screens. It answers whoever has the token (16 characters or more), and shows three pages at once unless `MANGO_WEBVIEW_SESSIONS` says otherwise; one more is told to try again later.
+- `mango health` answers for it as for a whole Mango, so the image's own health check holds.
 - It has to leave through the same public address as the others, or a passed check is of no use to them.
 - Its pages reach public addresses only. Each has a profile of its own: one Mango's cookies are never another's.
 - Sources that open a web view of their own still need a browser in their own Mango.

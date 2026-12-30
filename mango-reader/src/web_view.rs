@@ -9,13 +9,14 @@
 //! back is handed to it.
 
 use crate::{
+    auth,
     config::Config,
     error::{AppError, Result},
     host::{Call, Host, Proxy},
 };
 use axum::{
     body::{to_bytes, Body},
-    extract::{Request, State},
+    extract::{Query, Request, State},
     http::{header, Method, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -226,6 +227,11 @@ fn known(id: &str) -> bool {
 
 // ---------- for other Mangos ----------
 
+#[derive(Deserialize)]
+struct Asked {
+    challenge: String,
+}
+
 struct Service {
     host: Arc<Host>,
     /// The hash of the token: comparing hashes tells nothing of the token by how long it takes.
@@ -234,7 +240,7 @@ struct Service {
 
 /// `mango web-view`: nothing but the browser, for Mangos that name this one. No library, no
 /// accounts. The host starts with the first page and stops soon after the last.
-pub async fn serve(mut cfg: Config, shutdown: impl std::future::Future<Output = ()> + Send + 'static) -> std::result::Result<(), String> {
+pub async fn serve(mut cfg: Config, instance: String, shutdown: impl std::future::Future<Output = ()> + Send + 'static) -> std::result::Result<(), String> {
     let token =
         cfg.host.webview_token.take().ok_or(format!("MANGO_WEBVIEW_TOKEN must be set, to {TOKEN_LEN} characters or more: whoever has it uses this browser"))?;
     cfg.host.webview = true;
@@ -254,10 +260,18 @@ pub async fn serve(mut cfg: Config, shutdown: impl std::future::Future<Output = 
         .route("/web-views/{id}/cookies", get(pass_on))
         .layer(middleware::from_fn_with_state(service.clone(), with_token))
         .route("/health", get(|| async { Json(json!({ "ok": true })) }))
+        // Where `mango health` asks a Mango to show that it is the one that runs on its data folder.
+        .route("/api/auth", get(|Query(asked): Query<Asked>| async move { Json(vouch(&instance, &asked.challenge)) }))
         .with_state(service);
     let served = axum::serve(listener, app).with_graceful_shutdown(shutdown).await;
     host.stop().await;
     served.map_err(|e| e.to_string())
+}
+
+/// What `mango health` wants to hear: only the one that wrote `instance` down can say it.
+fn vouch(instance: &str, challenge: &str) -> Value {
+    let fits = challenge.len() == 32 && challenge.bytes().all(|b| b.is_ascii_hexdigit());
+    json!({ "proof": fits.then(|| auth::answer_to(instance, challenge)) })
 }
 
 async fn with_token(State(service): State<Arc<Service>>, request: Request, next: Next) -> Response {
@@ -294,6 +308,14 @@ mod tests {
         assert!(head(&news(r#"{"passed":true}"#, b"")[..9]).is_none());
         assert!(head(b"\0\0").is_none());
         assert!(head(&[0xff; 12]).is_none());
+    }
+
+    #[test]
+    fn the_health_check_hears_from_the_right_one() {
+        let challenge = "0123456789abcdef0123456789abcdef";
+        assert_eq!(vouch("mine", challenge)["proof"], auth::answer_to("mine", challenge));
+        assert_ne!(vouch("mine", challenge), vouch("another", challenge));
+        assert_eq!(vouch("mine", "anything else")["proof"], Value::Null);
     }
 
     #[test]
