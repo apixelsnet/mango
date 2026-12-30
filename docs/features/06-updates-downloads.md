@@ -13,7 +13,7 @@ Find new chapters, and keep chapters on disk.
 ## MVP — downloads
 
 - Queue: add, pause, resume, reorder, cancel. Progress per chapter.
-- Retries with backoff. Survives a restart.
+- Retries with backoff. Survives a restart. A source whose site asks for fewer requests is waited for without using up a chapter's tries (see 01).
 - Saved as CBZ with `ComicInfo.xml`, at `downloads/<source>/<title>/<chapter>.cbz`.
 - Reader uses the CBZ when present, no network needed.
 - Per title: auto-download new chapters. Global option: delete after reading.

@@ -24,7 +24,7 @@ The core of the app. Must feel instant.
 Code: `mango-reader/ui/src/routes/Reader.svelte`; pages come from `mango-reader/src/images.rs`.
 
 - All four modes, three fits, zoom (Ctrl and wheel, `+` `-` `0`, pinch), keys, tap zones, swipe, wheel, the controls overlay. Mode and fit are remembered per title.
-- A chapter opened before shows its first page without asking the source: the page count is in the database and the pages are on disk. Otherwise the page list is the only thing the first page waits for.
+- A chapter opened before shows its first page without asking the source: the page count is in the database and the pages are on disk. Otherwise the page list is the only thing the first page waits for. While a site asks for fewer requests, the list kept from last time stands in (2026-12-30; see 01, "A site that asks for fewer requests").
 - The next three pages are fetched ahead, and near the end the first two of the next chapter.
 - Webtoon mode keeps only the images near the screen in the document; each page keeps its height once seen.
 - Page cache: `<data>/cache`, 1 GB by default (`cache_mb`), least recently used goes first. It is swept every ten minutes, and at once when a tenth of the cap went in since the last sweep. A single image over an eighth of the cap is sent but not kept. Since 2026-11-15 the cap is one for the whole server: every account's cache is swept together by one task, the oldest page across all of them first, where each account had a cap of its own before.

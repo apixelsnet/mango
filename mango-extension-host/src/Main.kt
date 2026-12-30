@@ -53,6 +53,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.bouncycastle.jce.provider.BouncyCastleProvider
 import org.cef.network.CefCookie
@@ -95,6 +96,8 @@ import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.security.Security
 import java.time.Duration
+import java.time.Instant
+import java.time.format.DateTimeFormatter
 import java.util.Date
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
@@ -107,11 +110,11 @@ import kotlin.concurrent.thread
 import kotlin.io.path.absolutePathString
 import kotlin.system.exitProcess
 
-private const val PROTOCOL = 7
+private const val PROTOCOL = 8
 
 /** The largest picture passed on, in bytes. The core reads no more than this either. */
 private const val MAX_IMAGE = 64 shl 20
-private const val HOST_VERSION = "0.9.0"
+private const val HOST_VERSION = "0.10.0"
 private val PKG_NAME = Regex("[A-Za-z0-9_.]+")
 
 /** Whether an address is on the public internet: not this machine, nor a private or shared network. */
@@ -166,6 +169,8 @@ private class ApiError(
     val status: Int,
     val code: String,
     message: String,
+    /** Seconds the site asked to be left alone for, when it said. */
+    val retryAfter: Long? = null,
 ) : Exception(message)
 
 private data class Installed(
@@ -431,7 +436,63 @@ private fun initRuntime(dataDir: Path) {
     AndroidCompatInitializer().init()
     AndroidCompat().startApp(app)
     application = app
+    hearRetryAfter()
     prepareWebView()
+}
+
+/** A site that asked for fewer requests and said for how long: when it did, and the seconds. */
+private class SlowDown(
+    val at: Long,
+    val seconds: Long,
+)
+
+/** The last such answer of each site, by host name. */
+private val slowDowns = ConcurrentHashMap<String, SlowDown>()
+
+/**
+ * Listens for `Retry-After` on every answer the sources get. A source learns only the status
+ * of a failed answer: the runtime closes it and drops its headers. Every source builds its
+ * client from the runtime's, so the listener goes in there, before the first source is made.
+ */
+private fun hearRetryAfter() {
+    val network = Injekt.get<NetworkHelper>()
+    val listening: OkHttpClient =
+        network.client
+            .newBuilder()
+            .addNetworkInterceptor { chain ->
+                val answer = chain.proceed(chain.request())
+                if (answer.code == 429 || answer.code == 503) {
+                    retryAfter(answer.header("Retry-After"), Instant.now())?.let {
+                        slowDowns[answer.request.url.host] = SlowDown(System.currentTimeMillis(), it)
+                    }
+                }
+                answer
+            }.build()
+    // The client is made once, on first use, and has no setter.
+    runCatching {
+        NetworkHelper::class.java.getDeclaredField("client\$delegate").apply { isAccessible = true }.set(network, lazyOf(listening))
+    }.onFailure { System.err.println("sites that say how long to wait will not be heard: ${it.message}") }
+}
+
+/** The seconds a `Retry-After` header names, as a number or as a date. */
+internal fun retryAfter(
+    header: String?,
+    now: Instant,
+): Long? {
+    val text = header?.trim().orEmpty()
+    val seconds =
+        text.toLongOrNull()
+            ?: runCatching { Duration.between(now, Instant.from(DateTimeFormatter.RFC_1123_DATE_TIME.parse(text))).seconds + 1 }.getOrNull()
+    return seconds?.takeIf { it > 0 }
+}
+
+/** What the site of [src], or a part of it such as `api.` before its name, asked for since [since]. */
+private fun askedToWait(
+    src: Source,
+    since: Long,
+): Long? {
+    val site = runCatching { URI((src as HttpSource).baseUrl).host.lowercase().removePrefix("www.") }.getOrNull() ?: return null
+    return slowDowns.entries.firstOrNull { (host, asked) -> asked.at >= since && (host == site || host.endsWith(".$site")) }?.value?.seconds
 }
 
 /** A web view starts with the cookies the sources already hold. */
@@ -720,21 +781,52 @@ private fun install(body: JsonObject): JsonObject {
     }
 }
 
-/** Runs a call into extension code with a time limit and maps its failures. */
-private fun <T> call(block: suspend () -> T): T =
-    try {
+/**
+ * Runs a call into extension code with a time limit and maps its failures. [what] is asked of
+ * [src]; the log names both, so that failures can be told apart and repeats counted.
+ */
+private fun <T> call(
+    src: Source,
+    what: String,
+    block: suspend () -> T,
+): T {
+    val started = System.currentTimeMillis()
+
+    // The reader gets a sentence; the log keeps where it failed, for a bug report.
+    fun log(e: Throwable) = System.err.println("a source failed: ${src.name} (${src.lang}, ${src.id}), $what: ${trace(e)}")
+    return try {
         runBlocking { withTimeout(callTimeoutMs) { block() } }
     } catch (e: ApiError) {
         throw e
     } catch (e: TimeoutCancellationException) {
         throw ApiError(504, "timeout", "The source did not answer in time")
     } catch (e: LinkageError) {
+        log(e)
         throw ApiError(501, "needs_optional_module", "This source needs a module that is not installed: ${e.message}")
     } catch (e: Throwable) {
-        // The reader gets a sentence; the log keeps where it failed, for a bug report.
-        System.err.println("a source failed: ${e.stackTraceToString().lines().take(24).joinToString("\n")}")
-        throw ApiError(502, "source_error", told(e))
+        log(e)
+        throw ApiError(502, "source_error", told(e), if (status(e) in setOf(429, 503)) askedToWait(src, started) else null)
     }
+}
+
+/** What a source's failure goes back to, the failure itself first. */
+private fun causes(e: Throwable): List<Throwable> = generateSequence(e) { it.cause }.take(8).toList()
+
+/**
+ * Each of a failure's causes with its first frames, down to where the coroutines and Mango's
+ * own calls start: those are the same every time, and would crowd out the cause that matters.
+ */
+private fun trace(e: Throwable): String =
+    causes(e).joinToString("\nCaused by: ") { cause ->
+        val frames = cause.stackTrace.takeWhile { frame -> OWN_FRAMES.none { frame.className.startsWith(it) } }.take(12)
+        (listOf(cause.toString()) + frames.map { "\tat $it" }).joinToString("\n")
+    }
+
+private val OWN_FRAMES = listOf("mango.host.", "kotlinx.coroutines.", "kotlin.coroutines.")
+
+/** The error status a site answered with, as the runtime reports it. */
+private fun status(e: Throwable): Int? =
+    causes(e).firstOrNull { it.javaClass.simpleName == "HttpException" }?.message?.let { Regex("""\d{3}""").find(it)?.value?.toInt() }
 
 /**
  * A source's failure in words for the reader. The runtime wraps a site's error status in
@@ -742,7 +834,7 @@ private fun <T> call(block: suspend () -> T): T =
  * a check down it keeps only the solver's own status, dropping the reason.
  */
 private fun told(e: Throwable): String {
-    val chain = generateSequence(e) { it.cause }.take(8).toList()
+    val chain = causes(e)
     proxyAddress?.let { (host, port) ->
         // OkHttp names the address it failed at as `name/ip:port`.
         val failed = chain.mapNotNull { it.message }.firstOrNull { it.startsWith("Failed to connect to") }
@@ -759,12 +851,16 @@ private fun told(e: Throwable): String {
             return if (proxySignsIn) "The proxy at $host:$port turned its name and password down" else "The proxy at $host:$port wants a name and password"
         }
     }
+    // The solver saw the page without being checked, so there is nothing it could hand on. This one carries no message.
+    if (chain.any { it.javaClass.simpleName == "CloudflareBypassException" }) {
+        return "The site's Cloudflare check stopped this request, but the solver was not shown one, so it could not help."
+    }
     val http = chain.firstOrNull { it.javaClass.simpleName == "HttpException" }
         ?: return e.message ?: e.javaClass.simpleName
     if (http.stackTrace.any { it.className.endsWith(".CFClearance") }) {
         return "The site's Cloudflare check stopped this request and the solver could not get past it. The site may be blocking this server."
     }
-    val status = http.message?.let { Regex("""\d{3}""").find(it)?.value }
+    val status = status(http)
     return if (status != null) "The site answered HTTP $status" else "The site answered with an error"
 }
 
@@ -772,7 +868,7 @@ private fun told(e: Throwable): String {
 
 /** What a source lets its user set, drawn the way it would draw it on a phone. */
 private fun drawScreen(src: Source): PreferenceScreen =
-    call {
+    call(src, "preferences") {
         val screen = PreferenceScreen(application)
         if (src is ConfigurableSource) {
             screen.sharedPreferences = src.sourcePreferences()
@@ -849,7 +945,7 @@ private fun setPreference(
             is MultiSelectListPreference -> (given as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }?.toSet()
             else -> bad("position: nothing to set there")
         } ?: bad("value")
-    call {
+    call(src, "a preference") {
         // As on a phone: the source hears of the change first and may refuse it.
         val accepted = runCatching { pref.callChangeListener(value) }.getOrDefault(true)
         if (accepted && pref.key != null) pref.saveNewValue(value)
@@ -1067,7 +1163,7 @@ private fun routeSource(
 ) {
     if (action == "filters" && method == "GET") {
         val src = source(id)
-        send(ex, 200, buildJsonObject { put("filters", JsonArray(call { src.getFilterList() }.map(::filterJson))) })
+        send(ex, 200, buildJsonObject { put("filters", JsonArray(call(src, "filters") { src.getFilterList() }.map(::filterJson))) })
         return
     }
     if (action == "preferences" && (method == "GET" || method == "PUT")) {
@@ -1083,17 +1179,17 @@ private fun routeSource(
 
     when (action) {
         "popular" -> {
-            send(ex, 200, mangasPageJson(call { src.getPopularManga(page) }))
+            send(ex, 200, mangasPageJson(call(src, "popular titles, page $page") { src.getPopularManga(page) }))
         }
 
         "latest" -> {
-            send(ex, 200, mangasPageJson(call { src.getLatestUpdates(page) }))
+            send(ex, 200, mangasPageJson(call(src, "latest titles, page $page") { src.getLatestUpdates(page) }))
         }
 
         "search" -> {
             val changes = body["filters"]?.let { it as? JsonArray ?: bad("filters") }.orEmpty()
             val found =
-                call {
+                call(src, "a search, page $page") {
                     // As on a phone: a search carries the source's own list, changed or not.
                     // A source that cannot make its list is searched without one, as before.
                     val filters = runCatching { src.getFilterList() }.getOrElse { if (changes.isEmpty()) FilterList() else throw it }
@@ -1106,7 +1202,7 @@ private fun routeSource(
         "manga" -> {
             val manga = mangaFrom(body.obj("manga") ?: bad("manga"))
             val known = (body["chapters"] as? JsonArray).orEmpty().map { chapterFrom(it.jsonObject) }
-            val update = call { src.getMangaUpdate(manga, known, body.bool("fetchDetails", true), body.bool("fetchChapters", true)) }
+            val update = call(src, "title ${manga.url}") { src.getMangaUpdate(manga, known, body.bool("fetchDetails", true), body.bool("fetchChapters", true)) }
             send(
                 ex,
                 200,
@@ -1121,7 +1217,7 @@ private fun routeSource(
 
         "pages" -> {
             val chapter = chapterFrom(body.obj("chapter") ?: bad("chapter"))
-            send(ex, 200, buildJsonObject { put("pages", JsonArray(call { src.getPageList(chapter) }.map(::pageJson))) })
+            send(ex, 200, buildJsonObject { put("pages", JsonArray(call(src, "page list of ${chapter.url}") { src.getPageList(chapter) }.map(::pageJson))) })
         }
 
         "image" -> {
@@ -1137,17 +1233,18 @@ private fun routeSource(
                     // each redirect too (`PublicSockets`).
                     val ownHost = runCatching { URI(src.baseUrl).host }.getOrNull()
                     val client = src.client.newBuilder().socketFactory(PublicSockets(ownHost)).build()
-                    call {
+                    call(src, "a cover") {
                         val answer = client.newCall(Request.Builder().url(address).headers(src.headers).build()).execute()
                         if (!answer.isSuccessful) {
                             answer.close()
-                            throw ApiError(502, "source_error", "HTTP ${answer.code} for the cover")
+                            val wait = answer.header("Retry-After").takeIf { answer.code == 429 || answer.code == 503 }
+                            throw ApiError(502, "source_error", "HTTP ${answer.code} for the cover", retryAfter(wait, Instant.now()))
                         }
                         answer
                     }
                 } else {
                     val target = pageFrom(body.obj("page") ?: bad("page or cover"))
-                    call {
+                    call(src, "page ${target.index + 1}") {
                         if (target.imageUrl.isNullOrEmpty()) target.imageUrl = src.getImageUrl(target)
                         src.getImage(target)
                     }
@@ -1155,7 +1252,7 @@ private fun routeSource(
             response.use { r ->
                 // Read whole before anything is answered: a source that breaks off half way is an
                 // error then. Passed on as it comes, it would end as a complete, shorter picture.
-                val bytes = call { r.body.byteStream().readNBytes(MAX_IMAGE + 1) }
+                val bytes = call(src, "a picture") { r.body.byteStream().readNBytes(MAX_IMAGE + 1) }
                 if (bytes.isEmpty()) throw ApiError(502, "source_error", "The source sent an empty picture")
                 if (bytes.size > MAX_IMAGE) throw ApiError(502, "source_error", "The picture is larger than Mango reads")
                 ex.responseHeaders.add("Content-Type", r.header("Content-Type") ?: "application/octet-stream")
@@ -1192,6 +1289,7 @@ private fun handle(
                         buildJsonObject {
                             put("code", error.code)
                             put("message", error.message ?: "")
+                            error.retryAfter?.let { put("retryAfter", it) }
                         },
                     )
                 },

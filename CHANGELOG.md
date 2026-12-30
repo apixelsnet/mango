@@ -2,6 +2,12 @@
 
 What changed for people who read with Mango, in plain words. Changes to how Mango is built and tested are left out; the release pages list every pull request. Versions follow `MAJOR.MINOR.PATCH`. Notes for versions before 1.5.2 are on the [releases page](https://github.com/apixelsnet/mango/releases).
 
+## Unreleased
+
+### Fixed
+- **A site that asks for fewer requests is left alone for a while.** When a site answered "too many requests" (HTTP 429), every page of the open chapter asked it again, which could keep a source blocked for hours. Mango now waits, for as long as the site says or half a minute at first, and tells you how long is left. A chapter you opened before stays readable meanwhile, and downloads from that site wait without using up their tries. Reported by gildedseat in [#122](https://github.com/apixelsnet/mango/issues/122).
+- **The server's log says which source failed and what it was asked for**, with the cause, so a problem with an extension can be reported in one line.
+
 ## 1.9.2 — 2026-12-29
 
 ### Added

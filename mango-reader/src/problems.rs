@@ -53,6 +53,7 @@ pub fn kind(e: &AppError) -> &'static str {
         "unknown_source" | "needs_optional_module" | "not_implemented" | "bad_extension" => return EXTENSION,
         "timeout" | "host_timeout" => return SLOW,
         "no_chapters" => return EMPTY,
+        "source_busy" => return BUSY,
         _ => {}
     }
     let text = e.message.to_ascii_lowercase();

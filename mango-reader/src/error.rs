@@ -14,11 +14,13 @@ pub struct AppError {
     pub status: StatusCode,
     pub code: String,
     pub message: String,
+    /// Seconds a site asked to be left alone for, when a source failed by that and the site said.
+    pub retry_after: Option<u64>,
 }
 
 impl AppError {
     pub fn new(status: u16, code: &str, message: impl Into<String>) -> Self {
-        Self { status: StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR), code: code.to_owned(), message: message.into() }
+        Self { status: StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR), code: code.to_owned(), message: message.into(), retry_after: None }
     }
 
     pub fn bad_request(message: impl Into<String>) -> Self {

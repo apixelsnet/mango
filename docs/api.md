@@ -117,7 +117,7 @@ A test in `api.rs` checks that every route the server answers is listed here.
 | `GET /api/manga/{id}/migrate/{to}` | The title beside the one it would move to |
 | `POST /api/manga/{id}/migrate/{to}` | Moves or copies the title's place, progress and links |
 | `GET /api/chapters/{id}` | What the reader needs to open a chapter |
-| `GET /api/chapters/{id}/pages` | How many pages it has |
+| `GET /api/chapters/{id}/pages` | How many pages it has. This route and the two below answer 429 `source_busy`, with how long to wait in the message, while the source's site asks for fewer requests |
 | `POST /api/chapters/{id}/pages/reload` | Fetches the page list again from the source |
 | `GET /api/chapters/{id}/pages/{index}` | One page image; `?light=1` for a smaller JPEG |
 | `PUT /api/chapters/{id}/progress` | Saves where the reader is: `{page, read}` |

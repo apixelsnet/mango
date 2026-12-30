@@ -1,9 +1,12 @@
 openapi: 3.1.0
 info:
   title: Mango extension host
-  version: "7"
+  version: "8"
   description: |
-    Contract between the Rust core and the extension host. Protocol version 7.
+    Contract between the Rust core and the extension host. Protocol version 8.
+
+    Version 8 differs from 7 in one place: a failure carries `retryAfter` when the
+    site said for how long it wants to be left alone. Version 7 dropped it.
 
     Version 7 differs from 6 in one place: `/extensions/install` takes `jar`, the
     extension file itself (base64), in place of `url`. The core has downloaded and
@@ -35,8 +38,8 @@ info:
     - Every request carries `Authorization: Bearer <token>`. The core chooses the
       token and hands it to the host when it starts it.
     - Bodies are JSON. Source ids are 64-bit, so they travel as strings.
-    - Every response carries `X-Mango-Protocol: 7`.
-    - Failures return `{"error": {"code", "message"}}`.
+    - Every response carries `X-Mango-Protocol: 8`.
+    - Failures return `{"error": {"code", "message"}}`, and `retryAfter` where it applies.
 
     Changing a field or a status code means a new protocol version.
 servers:
@@ -416,3 +419,8 @@ components:
                 sha256_mismatch, bad_extension (422), not_implemented, apk_not_supported,
                 needs_optional_module (501), source_error, download_failed (502), timeout (504).
             message: { type: string }
+            retryAfter:
+              type: integer
+              description: |
+                Seconds, from the `Retry-After` of a site that answered 429 or 503. Left out
+                when the site named none.

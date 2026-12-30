@@ -281,8 +281,14 @@ impl Downloads {
     /// The sources left alone for now, and until when.
     fn held_back(&self) -> HashMap<i64, i64> {
         let at = now();
-        let outages = self.outages.lock().unwrap_or_else(|e| e.into_inner());
-        outages.iter().filter(|(_, outage)| outage.until > at).map(|(source, outage)| (*source, outage.until)).collect()
+        // A site that asks for fewer requests is not asked for the next chapter either, so that
+        // the wait uses up no chapter's tries.
+        let mut held: HashMap<i64, i64> = self.images.at_rest().into_iter().map(|(source, left)| (source, at + left.as_secs() as i64 + 1)).collect();
+        for (source, outage) in self.outages.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(_, outage)| outage.until > at) {
+            let until = held.entry(*source).or_default();
+            *until = outage.until.max(*until);
+        }
+        held
     }
 
     /// Tries every source again at once: someone asked.

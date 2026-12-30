@@ -34,15 +34,15 @@ Not by copying source. The build downloads that server's release jar (named in t
 - Removed: embedded browser (JCEF), web server, GraphQL, databases, web UI, tray, Android framework resources. 183 MB becomes 135 MB. Until host 0.7.1 the JS engine (GraalVM) went too, and it was 99 MB. Bouncy Castle goes too, for its signed jar beside it (see below).
 - Kept and used: Android compatibility layer, source API, network stack, extension loaders, config.
 - Our code (`mango-extension-host/src/`) starts only that runtime and serves the protocol. It never starts that server.
-- Upgrading the runtime is a version and hash bump in the `Dockerfile` (at the repository root since step 9; `--target host` builds the host alone, `--target jars` its two jars), followed by the smoke test.
+- Upgrading the runtime is a version and hash bump in the `Dockerfile` (at the repository root since step 9; `--target host` builds the host alone, `--target jars` its jars), followed by the smoke test.
 - Cost: our code calls the runtime's internals (`PackageTools`, `AndroidManifestParser`, `createAppModule`, `ServerConfig`). A new release of it can rename them; the smoke test catches that.
 - The strip list is by trial: removing a package that something still references fails at start-up or on first use. Extend it only with the smoke test passing.
 
 License: the runtime jar is MPL-2.0, some parts Apache-2.0. We ship it unmodified apart from deleted entries and point to its source tag.
 
-## Protocol (version 7, frozen)
+## Protocol (version 8, frozen)
 
-The protocol is at version 7 (2026-11-15); each version after 3 has a section of its own below: 4 under "Install says what was asked for", 5 under "Filters", 6 under "A title's own address", 7 under "Install takes the checked file". A change to it is a new version, made on both sides at once.
+The protocol is at version 8 (2026-12-30); each version after 3 has a section of its own below: 4 under "Install says what was asked for", 5 under "Filters", 6 under "A title's own address", 7 under "Install takes the checked file", 8 under "A site that asks for fewer requests". A change to it is a new version, made on both sides at once.
 
 Version 3 (2026-10-11, host 0.5.0) changed one thing: preferences answer and take a change, where they were reserved; see below.
 
@@ -154,6 +154,8 @@ Checked on Linux with `smoke.py`, which stands in for both a site that shows the
 Not checked: a real FlareSolverr against a real Cloudflare check.
 
 **When the solver is turned down (2026-10-29).** A site whose Cloudflare bans the solver's address made the solver answer 500, and the runtime kept only that status: the reader saw "HTTP error 500" under a Java class name. The host now finds that case in the failure's chain and says the site's Cloudflare check stopped the request and may be blocking the server. Any other error status a site answers reads "The site answered HTTP <n>". The protocol did not change.
+
+**When the solver is shown no check (2026-12-30).** Some sites check the source and let the solver's browser in, which then has no cookie to hand on. The reader saw the name of a Java class; now it says what happened. A cover may only come from a public address or the source's own server, so the smoke test's stand-ins are the server of a second extension, `MANGO_SMOKE_SERVER_PKG`.
 
 The core sends every 502 and 504 out as 503, same JSON body. A proxy in front (Cloudflare's, for one) replaced a 502's body with its own page, so a hosted reader saw only "Mango answered 502". The host still answers the core 502 and 504, as the protocol says.
 
@@ -268,3 +270,16 @@ A cover's address comes from the source's site and was fetched as given, with th
 - **A host that dies soon after it started counts as failed wherever that is noticed**, so the wait before the next start grows as it was meant to. Its child processes go with it.
 
 Checked on Linux: `smoke.py` of the host and of the core; a picture cut off half way asked of eight sources, an error from each; and a list cut in half, after which the extension still answered.
+
+## A site that asks for fewer requests (2026-12-30, host 0.10.0, protocol 8)
+
+A site that answers 429 is left alone for a while. A reader reported a source that answered 429 for hours: Mango had not remembered the refused page list, so every picture of an open chapter asked for it again, 42 times in 21 seconds, which keeps a site's limit from ever running out.
+
+- The host answers `retryAfter`, the seconds of the site's `Retry-After` header, as a number or a date. A source never sees that header: the runtime closes a failed answer and keeps only its status. The host listens in the runtime's own client, from which every source builds its own.
+- The core (`host.rs`, `Rest`) leaves the source alone for that long, up to an hour; without the header for 30 seconds, then 1, 2 and 5 minutes when it is refused again. The wait is the site's, so all accounts share it. Calls made meanwhile are answered at once, with how long is left, and never reach the site. A success ends it, and 15 quiet minutes start the count again.
+- Only page lists wait. A search, a list or a title someone asks for by hand still goes to the site.
+- The last page list of a chapter is kept beside its pages (`list.json`), and used while the source cannot give a new one: the pictures are mostly on another server than the list.
+- Downloads of a source at rest are held, and use up none of a chapter's tries.
+- The log names the source and what was asked of it: `a source failed: <name> (<language>, <id>), page list of <chapter>: ...`, with every cause of the failure and without the frames that are the same each time.
+
+Checked with a stand-in source that always answers 429, a chapter opened before and one never opened, and with the reported extension itself against its site.

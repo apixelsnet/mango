@@ -7,6 +7,7 @@
 use crate::{
     config::{HostConfig, ProxySetting},
     error::{AppError, Result},
+    problems,
 };
 use reqwest::Method;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -30,7 +31,7 @@ use tokio::{
 
 /// The archive of classes the host writes as it stops, and starts from the next time.
 pub const CLASSES: &str = "host.jsa";
-const PROTOCOL: u32 = 7;
+const PROTOCOL: u32 = 8;
 /// Cap on one image from a source.
 const MAX_IMAGE: usize = 64 << 20;
 const PING_EVERY: Duration = Duration::from_secs(15);
@@ -46,6 +47,12 @@ const SETTLED: Duration = Duration::from_secs(10);
 const PATIENCE: Duration = Duration::from_secs(2);
 /// How long a host gets to exit after being asked, before it is killed.
 const EXIT_GRACE: Duration = Duration::from_secs(5);
+/// How long a source whose site asks for fewer requests is not asked for page lists, by how
+/// often in a row it did. A site that says how long goes before these, up to `REST_MAX`.
+const RESTS: [Duration; 4] = [Duration::from_secs(30), Duration::from_secs(60), Duration::from_secs(120), Duration::from_secs(300)];
+const REST_MAX: Duration = Duration::from_secs(3600);
+/// A site that asked for fewer requests this long ago, and not since, starts over with the first of them.
+const RESTED: Duration = Duration::from_secs(900);
 
 struct Running {
     child: Child,
@@ -85,6 +92,31 @@ pub struct Call {
     pub timeout: Option<Duration>,
     /// The source the call goes to, so the per-source cap applies.
     pub source: Option<i64>,
+    /// Leave the source alone while its site asks for fewer requests: the call is then
+    /// answered here, with how long to wait, and never reaches the site.
+    pub rests: bool,
+}
+
+/// A source whose site asked for fewer requests.
+struct Rest {
+    until: Instant,
+    /// How often in a row it asked.
+    times: usize,
+}
+
+impl Rest {
+    /// The rest after one more such answer. `asked` is what the site itself said, in seconds.
+    fn after(before: Option<&Rest>, asked: Option<u64>, now: Instant) -> Self {
+        let before = before.filter(|rest| now.saturating_duration_since(rest.until) < RESTED);
+        let times = match before {
+            // Calls that were on their way together are one answer, not several in a row.
+            Some(rest) if rest.until > now => rest.times,
+            Some(rest) => rest.times + 1,
+            None => 1,
+        };
+        let wait = asked.map(|secs| Duration::from_secs(secs.max(1)).min(REST_MAX)).unwrap_or(RESTS[times.min(RESTS.len()) - 1]);
+        Self { until: before.map_or(now + wait, |rest| rest.until.max(now + wait)), times }
+    }
 }
 
 pub struct Host {
@@ -96,6 +128,9 @@ pub struct Host {
     in_flight: AtomicUsize,
     last_used: StdMutex<Instant>,
     caps: StdMutex<HashMap<i64, Arc<Semaphore>>>,
+    /// The sources whose site asked for fewer requests. One list for every account: the
+    /// site sees them all come from this server.
+    rests: StdMutex<HashMap<i64, Rest>>,
     starts: watch::Sender<u64>,
     /// Where Cloudflare's checks are sent to be passed; see `set_solver`.
     solver: StdMutex<Solver>,
@@ -272,6 +307,7 @@ impl Host {
             in_flight: AtomicUsize::new(0),
             last_used: StdMutex::new(Instant::now()),
             caps: StdMutex::new(HashMap::new()),
+            rests: StdMutex::default(),
             starts: watch::channel(0).0,
             solver: StdMutex::default(),
             proxy: StdMutex::default(),
@@ -317,7 +353,25 @@ impl Host {
     /// Sends one request to the host, starting it first when it is asleep, and reads its JSON answer.
     pub async fn call<T: DeserializeOwned>(&self, method: Method, path: &str, body: Option<&Value>, opts: Call) -> Result<T> {
         let _held = self.enter(opts.source).await?;
-        let response = self.exchange(method, path, body, opts.timeout).await?;
+        let resting = opts.source.filter(|_| opts.rests);
+        // Looked at once the call's turn has come: those waiting beside one that was turned
+        // away would otherwise all still go to the site.
+        if let Some(wait) = resting.and_then(|source| self.resting(source)) {
+            return Err(asks_for_fewer(wait));
+        }
+        let answer = self.exchange(method, path, body, opts.timeout).await;
+        if let Some(source) = resting {
+            match &answer {
+                // One that was let through before the site said so does not end the wait.
+                Ok(_) => self.rests().retain(|id, rest| *id != source || rest.until > Instant::now()),
+                Err(e) if problems::kind(e) == problems::BUSY => {
+                    self.rest(source, e.retry_after);
+                    return Err(asks_for_fewer(self.resting(source).unwrap_or_default()));
+                }
+                Err(_) => {}
+            }
+        }
+        let response = answer?;
         response.json().await.map_err(|e| AppError::new(502, "host_error", format!("Unreadable answer from the extension host: {e}")))
     }
 
@@ -461,6 +515,28 @@ impl Host {
                 }
             }
         }
+    }
+
+    fn rests(&self) -> std::sync::MutexGuard<'_, HashMap<i64, Rest>> {
+        self.rests.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Leaves a source alone for a while: its site asked for fewer requests.
+    pub(crate) fn rest(&self, source: i64, asked: Option<u64>) {
+        let mut rests = self.rests();
+        let rest = Rest::after(rests.get(&source), asked, Instant::now());
+        rests.insert(source, rest);
+    }
+
+    /// How much longer a source is left alone. None: it is not.
+    fn resting(&self, source: i64) -> Option<Duration> {
+        self.rests().get(&source)?.until.checked_duration_since(Instant::now()).filter(|left| !left.is_zero())
+    }
+
+    /// The sources left alone because their site asked for fewer requests, and for how much longer.
+    pub fn at_rest(&self) -> Vec<(i64, Duration)> {
+        let now = Instant::now();
+        self.rests().iter().filter_map(|(source, rest)| Some((*source, rest.until.checked_duration_since(now)?))).collect()
     }
 
     fn touch(&self) {
@@ -688,7 +764,18 @@ async fn host_error(response: reqwest::Response) -> AppError {
     let message = body["error"]["message"].as_str().unwrap_or("The extension host reported an error");
     // A 401 or 500 from the host is the core's fault or the host's bug, never the caller's.
     let status = if matches!(status, 401 | 500) { 502 } else { status };
-    AppError::new(status, code, message)
+    AppError { retry_after: body["error"]["retryAfter"].as_u64(), ..AppError::new(status, code, message) }
+}
+
+/// What a call gets while its source is left alone.
+fn asks_for_fewer(wait: Duration) -> AppError {
+    let secs = wait.as_secs_f32().ceil().max(1.0) as u64;
+    let wait = match secs {
+        1 => "a second".to_owned(),
+        2..120 => format!("{secs} seconds"),
+        _ => format!("{} minutes", secs.div_ceil(60)),
+    };
+    AppError { retry_after: Some(secs), ..AppError::new(429, "source_busy", format!("The site asks for fewer requests (HTTP 429). Try again in {wait}.")) }
 }
 
 fn backoff(failures: u32) -> Duration {
@@ -744,9 +831,9 @@ mod tests {
 
     #[test]
     fn ready_line() {
-        assert_eq!(parse_ready("MANGO_HOST_READY port=41233 protocol=7"), Some(Ok(41233)));
+        assert_eq!(parse_ready("MANGO_HOST_READY port=41233 protocol=8"), Some(Ok(41233)));
         assert!(matches!(parse_ready("MANGO_HOST_READY port=41233 protocol=1"), Some(Err(why)) if why.contains("protocol 1")));
-        assert!(matches!(parse_ready("MANGO_HOST_READY port=0 protocol=7"), Some(Err(_))));
+        assert!(matches!(parse_ready("MANGO_HOST_READY port=0 protocol=8"), Some(Err(_))));
         assert_eq!(parse_ready("some log line"), None);
     }
 
@@ -778,6 +865,38 @@ mod tests {
         assert!(!format!("{kept:?}").contains("secret"));
         assert_eq!(kept.shown()["hasPassword"], true);
         assert!(!kept.shown().to_string().contains("secret"));
+    }
+
+    #[test]
+    fn a_site_that_asks_for_fewer_requests_is_left_alone() {
+        let start = Instant::now();
+        let secs = |rest: &Rest, from: Instant| rest.until.duration_since(from).as_secs();
+        let first = Rest::after(None, None, start);
+        assert_eq!((secs(&first, start), first.times), (30, 1));
+        // Another call that was already on its way does not count again.
+        let beside = Rest::after(Some(&first), None, start + Duration::from_secs(1));
+        assert_eq!((secs(&beside, start), beside.times), (31, 1));
+        // Asked again once the wait was over, and turned away again: longer each time.
+        let (mut rest, mut waits) = (first, Vec::new());
+        for _ in 0..5 {
+            let at = rest.until;
+            rest = Rest::after(Some(&rest), None, at);
+            waits.push(secs(&rest, at));
+        }
+        assert_eq!(waits, [60, 120, 300, 300, 300]);
+        // What the site says goes first, within reason, and never shortens a wait going on.
+        assert_eq!(secs(&Rest::after(None, Some(90), start), start), 90);
+        assert_eq!(secs(&Rest::after(None, Some(864_000), start), start), 3600);
+        let long = Rest::after(None, Some(90), start);
+        assert_eq!(secs(&Rest::after(Some(&long), Some(5), start), start), 90);
+        // Long ago is forgotten.
+        let later = rest.until + RESTED;
+        assert_eq!(secs(&Rest::after(Some(&rest), None, later), later), 30);
+
+        let told = asks_for_fewer(Duration::from_millis(29_500));
+        assert_eq!((told.status.as_u16(), problems::kind(&told), told.retry_after), (429, problems::BUSY, Some(30)));
+        assert!(told.message.ends_with("Try again in 30 seconds."), "{}", told.message);
+        assert!(asks_for_fewer(Duration::from_secs(600)).message.ends_with("Try again in 10 minutes."));
     }
 
     #[test]

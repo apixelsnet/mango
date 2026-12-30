@@ -11,6 +11,10 @@ The store and the extension are not named here. They come from the environment:
     MANGO_SMOKE_STORE  the address of a file in a Mihon-compatible extension store,
                        such as its repo.json or its index.pb
     MANGO_SMOKE_PKG    the package of an extension in that store
+    MANGO_SMOKE_SERVER_PKG
+                       the package of another in that store, for a server of one's own,
+                       whose address is a setting; without it, nothing is checked about
+                       a site that asks for fewer requests, nor with a solver
 
 With a solver address, which must be the one the host was started with
 (MANGO_HOST_SOLVER_URL) and on this machine, it stands in for that solver and for a
@@ -42,6 +46,7 @@ try:
 except KeyError as missing:
     sys.exit(f"Set {missing.args[0]}: the top of this file says what goes in it.")
 
+SERVER_PKG = os.environ.get("MANGO_SMOKE_SERVER_PKG")
 base, token = sys.argv[1].rstrip("/"), sys.argv[2]
 solver = sys.argv[3].rstrip("/") if len(sys.argv) > 3 else None
 
@@ -200,6 +205,45 @@ if pick:
 else:
     print("no switch among them to try a change on")
 
+
+class Busy(http.server.BaseHTTPRequestHandler):
+    """A site that asks for fewer requests, and says for how long when the address ends in a number."""
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        wait = self.path.rsplit("/", 1)[1]
+        self.send_response(429)
+        if wait.isdigit():
+            self.send_header("Retry-After", wait)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
+if SERVER_PKG:
+    busy = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Busy)
+    threading.Thread(target=busy.serve_forever, daemon=True).start()
+    # A cover may only come from a public address or from the source's own server, so that is what the stand-ins are.
+    own = install(SERVER_PKG)[0]["sources"][0]["id"]
+    prefs, _ = call("GET", f"/sources/{own}/preferences")
+    at = next(n for n, p in enumerate(prefs["preferences"]) if "address" in (p.get("title") or "").lower())
+    change = {"position": at, "key": prefs["preferences"][at]["key"], "value": f"http://127.0.0.1:{busy.server_port}"}
+    call("PUT", f"/sources/{own}/preferences", change)
+    for wait in ("90", "unsaid"):
+        req = urllib.request.Request(base + f"/sources/{own}/image", data=json.dumps({"cover": f"http://127.0.0.1:{busy.server_port}/{wait}"}).encode(), method="POST")
+        req.add_header("Authorization", "Bearer " + token)
+        try:
+            urllib.request.urlopen(req, timeout=60)
+            sys.exit("FAIL: a picture came from a site that answered 429")
+        except urllib.error.HTTPError as err:
+            said = json.loads(err.read())["error"]
+            if err.code != 502 or "429" not in said["message"] or said.get("retryAfter") != (90 if wait == "90" else None):
+                sys.exit(f"FAIL: a site that asks for fewer requests answered HTTP {err.code}: {said}")
+    print("a site that asks for fewer requests is told as one, with how long it wants")
+elif solver:
+    sys.exit("Set MANGO_SMOKE_SERVER_PKG as well: the top of this file says what goes in it.")
+
 if solver:
     PICTURE = b"\x89PNG\r\n\x1a\n" + bytes(64)
     asked = []
@@ -222,7 +266,7 @@ if solver:
             return "cloudflare"
 
         def do_GET(self):
-            passed = "cf_clearance=smoke" in self.headers.get("Cookie", "") and self.path != "/blocked.png"
+            passed = "cf_clearance=smoke" in self.headers.get("Cookie", "") and self.path not in ("/blocked.png", "/unseen.png")
             self.answer(200, "image/png", PICTURE) if passed else self.answer(403, "text/html", b"Just a moment...")
 
     class Solver(Quiet):
@@ -234,7 +278,9 @@ if solver:
                 refused = {"status": "error", "message": "Error: Error solving the challenge. Cloudflare has blocked this request."}
                 return self.answer(500, "application/json", json.dumps(refused).encode())
             cookie = {"name": "cf_clearance", "value": "smoke", "domain": "127.0.0.1", "path": "/"}
-            solution = {"url": request["url"], "status": 200, "userAgent": "Smoke/1.0", "cookies": [cookie]}
+            # A site may check the source and not the solver, which then has no cookie to hand on.
+            cookies = [] if request["url"].endswith("/unseen.png") else [cookie]
+            solution = {"url": request["url"], "status": 200, "userAgent": "Smoke/1.0", "cookies": cookies}
             answer = {"status": "ok", "message": "Challenge solved!", "solution": solution, "startTimestamp": 0, "endTimestamp": 0, "version": "smoke"}
             self.answer(200, "application/json", json.dumps(answer).encode())
 
@@ -243,25 +289,26 @@ if solver:
     for server in (site, stand_in):
         threading.Thread(target=server.serve_forever, daemon=True).start()
     address = f"http://127.0.0.1:{site.server_port}/cover.png"
-    got, ms = call("POST", f"/sources/{sid}/image", {"cover": address}, raw=True)
+    got, ms = call("POST", f"/sources/{own}/image", {"cover": address}, raw=True)
     sent = asked[0] if asked else {}
     if got != PICTURE or len(asked) != 1 or (sent.get("cmd"), sent.get("url"), sent.get("session")) != ("request.get", address, "mango"):
         sys.exit(f"solver: the check was not passed: {len(got)} bytes, asked {asked}")
     print(f"solver: one check handed over and passed in {ms} ms")
-    got, ms = call("POST", f"/sources/{sid}/image", {"cover": address}, raw=True)
+    got, ms = call("POST", f"/sources/{own}/image", {"cover": address}, raw=True)
     if got != PICTURE or len(asked) != 1:
         sys.exit("solver: the cookie was not kept for the next call")
     print(f"solver: the next call went straight through in {ms} ms")
-    req = urllib.request.Request(base + f"/sources/{sid}/image", data=json.dumps({"cover": address.replace("cover", "blocked")}).encode(), method="POST")
-    req.add_header("Authorization", "Bearer " + token)
-    try:
-        urllib.request.urlopen(req, timeout=180)
-        sys.exit("solver: a check the solver turned down came through")
-    except urllib.error.HTTPError as err:
-        said = json.loads(err.read())["error"]["message"]
-        if err.code != 502 or "Cloudflare check" not in said:
-            sys.exit(f"solver: a check the solver turned down answered HTTP {err.code}: {said}")
-    print(f"solver: a check the solver turned down says so: {said}")
+    for name, what in (("blocked", "turned down"), ("unseen", "was not shown")):
+        req = urllib.request.Request(base + f"/sources/{own}/image", data=json.dumps({"cover": address.replace("cover", name)}).encode(), method="POST")
+        req.add_header("Authorization", "Bearer " + token)
+        try:
+            urllib.request.urlopen(req, timeout=180)
+            sys.exit(f"solver: a check the solver {what} came through")
+        except urllib.error.HTTPError as err:
+            said = json.loads(err.read())["error"]["message"]
+            if err.code != 502 or "Cloudflare check" not in said:
+                sys.exit(f"solver: a check the solver {what} answered HTTP {err.code}: {said}")
+        print(f"solver: a check the solver {what} says so: {said}")
 
 if os.environ.get("MANGO_SMOKE_PROXY_PORT"):
     PICTURE = b"\x89PNG\r\n\x1a\n" + bytes(32)
