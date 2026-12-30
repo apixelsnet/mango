@@ -1,6 +1,6 @@
 # 16 — Web view
 
-A source's site, opened in a browser on Mango's server and shown in Mango. For a site that checks that a person is asking before it answers (Cloudflare), and for one that wants a sign-in. What the site gives the browser, the source uses from then on.
+A source's site, opened in a browser on Mango's server and shown in Mango. For a site that checks that a person is asking before it answers (Cloudflare), and for one that wants a sign-in. What the site gives the browser, the source uses until the site asks again.
 
 ## What it does
 
@@ -14,7 +14,7 @@ A source's site, opened in a browser on Mango's server and shown in Mango. For a
 
 - **Host** (`WebViews.kt`, `Relay.kt`, `Checks.kt`). A page is a tab of the browser that sources' own web views use too, with a profile of its own that is gone when it closes. It draws without a window; only the part that changed since the last question goes out, as a JPEG, and the question waits up to 20 seconds for something to change. An open page that rests costs nothing on the way.
 - **What a page can reach.** All of its traffic goes through a relay inside the host, which looks names up itself and lets through public addresses only, and the source's own server when that is at home. The relay also takes the page the way the source goes: through the proxy that is set. A check is passed for one address, so another way out would be of no use.
-- **How a passed check holds.** It holds for the browser it was passed in, so the source's requests to that site carry the browser's name as well as the cookie. Kept over a restart in `web-view-agents.json`, beside the cookies.
+- **How a passed check holds.** The site decides for how long; Cloudflare's default is 30 minutes. After that the check comes back, also in the middle of a download, whatever the cookie says of its own age. It holds for the browser it was passed in, so the source's requests to that site carry the browser's name as well as the cookie. Kept over a restart in `web-view-agents.json`, beside the cookies.
 - **Telling checks from refusals.** The runtime took every 403 and 503 of a site behind Cloudflare for a check. The host now looks first: a check is `site_check`, an address turned away is `site_refuses`, and a refusal of the site's own goes to the source, which often knows what to make of it. Some sites refuse a source's requests even with a passed check, while the browser reads them. The failure says that, and the log has Cloudflare's reason and whether a passed check was sent.
 - **Core** (`web_view.rs`). An account has one web view at a time, and only it can see or steer it. The address is the host's to say, never the caller's. The cookies reach the source before the screen hears that the check was passed.
 - **Screen** (`routes/WebView.svelte`). One request for news and one for what the reader did are under way at most, so a slow connection gets fewer pictures, not later ones.
