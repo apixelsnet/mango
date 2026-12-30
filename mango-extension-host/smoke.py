@@ -211,16 +211,17 @@ else:
 
 
 class Busy(http.server.BaseHTTPRequestHandler):
-    """A site that asks for fewer requests, and says for how long when the address ends in a number."""
+    """A site that asks for fewer requests, and says for how long at one address."""
+
+    waits = {"/90": "90"}
 
     def log_message(self, *args):
         pass
 
     def do_GET(self):
-        wait = self.path.rsplit("/", 1)[1]
         self.send_response(429)
-        if wait.isdigit():
-            self.send_header("Retry-After", wait)
+        if self.path in self.waits:
+            self.send_header("Retry-After", self.waits[self.path])
         self.send_header("Content-Length", "0")
         self.end_headers()
 
