@@ -112,15 +112,16 @@
       <button
         class="btn icon"
         aria-label="Put {source.name} in a folder"
-        title="Folder"
+        title={source.folder ? `In the folder ${source.folder}` : 'Put in a folder'}
         onclick={() => ((filing = filing === source.id ? null : source.id), (folderName = source.folder ?? ''))}
       >
-        <Icon name="list" />
+        <Icon name="folder" fill={!!source.folder} />
       </button>
       <button
         class="btn icon spot-on"
         aria-pressed={source.pinned}
         aria-label={source.pinned ? `Unpin ${source.name}` : `Pin ${source.name}`}
+        title={source.pinned ? 'Unpin' : 'Pin to the top'}
         onclick={() => change(source, { pinned: !source.pinned })}
       >
         <Icon name="pin" fill={source.pinned} />
@@ -129,6 +130,7 @@
         class="btn icon"
         aria-pressed={source.hidden}
         aria-label={source.hidden ? `Show ${source.name}` : `Hide ${source.name}`}
+        title={source.hidden ? 'Show in this list' : 'Hide from this list'}
         onclick={() => change(source, { hidden: !source.hidden })}
       >
         <Icon name={source.hidden ? 'eyeoff' : 'eye'} />

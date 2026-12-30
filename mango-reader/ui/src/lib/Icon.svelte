@@ -14,6 +14,7 @@
     check: '<path d="m5 12 5 5 9-10"/>',
     grid: '<rect x="4" y="4" width="6" height="6"/><rect x="14" y="4" width="6" height="6"/><rect x="4" y="14" width="6" height="6"/><rect x="14" y="14" width="6" height="6"/>',
     spines: '<path d="M4 4h4v16H4zM10 4h4v16h-4zM17 5l3.5.8-3 14.5-3.5-.8"/>',
+    folder: '<path d="M3 6h7l2 3h9v11H3z"/>',
     list: '<path d="M4 6h16M4 12h16M4 18h16"/>',
     globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>',
     pin: '<path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7"/>',
