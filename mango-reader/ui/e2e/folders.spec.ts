@@ -64,3 +64,76 @@ test('closed with Escape, its button or a press beside it, a source stays where 
   if (isMobile) expect(Math.round(box.y + box.height)).toBe(view.height);
   else expect(box.width).toBeLessThan(440);
 });
+
+/** Six sources: two pinned, one of them in a folder with a third, one hidden in it, one in a folder in another language. */
+const SOURCES = [
+  { id: '1', name: 'Pinned one', lang: 'en', pinned: true, hidden: false, folder: null },
+  { id: '2', name: 'Pinned and filed', lang: 'en', pinned: true, hidden: false, folder: 'Weekend & more' },
+  { id: '3', name: 'Filed', lang: 'en', pinned: false, hidden: false, folder: 'Weekend & more' },
+  { id: '4', name: 'Hidden and filed', lang: 'en', pinned: false, hidden: true, folder: 'Weekend & more' },
+  { id: '5', name: 'Of another language', lang: 'fr', pinned: false, hidden: false, folder: 'French' },
+  { id: '6', name: 'Plain', lang: 'en', pinned: false, hidden: false, folder: null },
+].map((s) => ({ pkg: s.id, baseUrl: null, supportsLatest: true, ...s }));
+
+test.describe('what a search asks', () => {
+  // The answers are made up here, which a service worker would pass by.
+  test.use({ serviceWorkers: 'block' });
+  const asked: string[] = [];
+
+  test.beforeEach(async ({ page }) => {
+    asked.length = 0;
+    await page.route('**/api/sources', (route) => route.fulfill({ json: { sources: SOURCES } }));
+    await page.route('**/api/sources/*/search?*', (route) => {
+      asked.push(new URL(route.request().url()).pathname.split('/')[3]);
+      return route.fulfill({ json: { items: [], hasNextPage: false } });
+    });
+  });
+
+  test('is the pinned sources, a folder or all of them, picked on Browse', async ({ page }) => {
+    await page.goto('/#/browse');
+    const pick = page.getByRole('group', { name: 'Sources to search' });
+    // A folder with nothing to show in the languages picked is not offered.
+    await expect(pick.getByRole('button')).toHaveText(['Pinned', 'Weekend & more', 'All']);
+    await expect(pick.getByRole('button', { name: 'Pinned' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('searchbox', { name: 'Search pinned sources' })).toBeVisible();
+
+    await pick.getByRole('button', { name: 'Weekend & more' }).click();
+    await page.getByRole('searchbox', { name: 'Search in Weekend & more' }).fill('naruto');
+    await page.keyboard.press('Enter');
+    await expect(page.getByText('“naruto” in Weekend & more')).toBeVisible();
+    await expect.poll(() => asked.sort()).toEqual(['2', '3']);
+
+    // Another set, and other words in it, from the results.
+    await pick.getByRole('button', { name: 'All' }).click();
+    await expect(page.getByText('“naruto” in all sources in your languages')).toBeVisible();
+    await expect.poll(() => asked.splice(2).sort()).toEqual(['1', '2', '3', '6']);
+    // Words typed and not asked yet go along.
+    await page.getByRole('searchbox').fill('bleach');
+    await pick.getByRole('button', { name: 'Weekend & more' }).click();
+    await expect(page.getByText('“bleach” in Weekend & more')).toBeVisible();
+    await page.getByRole('searchbox').fill('one piece');
+    await page.keyboard.press('Enter');
+    await expect(page.getByText('“one piece” in Weekend & more')).toBeVisible();
+
+    // Browse still has what was picked there.
+    await page.getByRole('link', { name: 'Browse' }).first().click();
+    await expect(pick.getByRole('button', { name: 'Weekend & more' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('is the same choice for a title that moves, and the pinned sources when a folder is gone', async ({ page }) => {
+    await page.goto('/#/search?q=naruto&for=1&in=folder%3AGone');
+    await expect(page.getByText('“naruto” in your pinned sources')).toBeVisible();
+    await expect.poll(() => asked.sort()).toEqual(['1', '2']);
+    await page.getByRole('group', { name: 'Sources to search' }).getByRole('button', { name: 'Weekend & more' }).click();
+    await expect(page.getByRole('heading', { name: 'Move' })).toBeVisible();
+    await expect(page.getByText('“naruto” in Weekend & more')).toBeVisible();
+    expect(new URLSearchParams(page.url().split('?')[1]).get('for')).toBe('1');
+  });
+
+  test('is not asked about when there is nothing to choose from', async ({ page }) => {
+    await page.route('**/api/sources', (route) => route.fulfill({ json: { sources: [SOURCES[5]] } }));
+    await page.goto('/#/browse');
+    await expect(page.getByRole('searchbox', { name: 'Search all sources' })).toBeVisible();
+    await expect(page.getByRole('group', { name: 'Sources to search' })).toHaveCount(0);
+  });
+});

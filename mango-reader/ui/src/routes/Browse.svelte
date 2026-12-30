@@ -8,6 +8,8 @@
   import Notice from '../lib/Notice.svelte';
   import { browseLangs, setPref } from '../lib/prefs.svelte';
   import { go } from '../lib/router.svelte';
+  import { chosen as chosenOf, scopes } from '../lib/scope';
+  import SearchIn from '../lib/SearchIn.svelte';
   import { fail } from '../lib/undoing.svelte';
   import { langName } from '../lib/util';
 
@@ -18,6 +20,8 @@
   let showHidden = $state(false);
   let picking = $state(false);
   let words = $state('');
+  // What the field searches, as picked last while Mango was open.
+  let within = $state(recall<string>('searchIn') ?? null);
 
   const langs = $derived([...new Set(sources.filter((s) => s.id !== '0').map((s) => s.lang))].sort());
   const chosen = $derived(browseLangs(sources));
@@ -35,6 +39,8 @@
   );
   // The source whose folder is being picked.
   let filing = $state<Source | null>(null);
+  const choices = $derived(scopes(sources));
+  const scope = $derived(chosenOf(choices, within));
   const hiddenCount = $derived(sources.filter((s) => s.hidden).length);
 
   async function load() {
@@ -84,11 +90,11 @@
     }
   }
 
-  /** Every source at once: the pinned ones, or those in the languages picked here. */
+  /** Several sources at once: the pinned ones, those in a folder, or those in the languages picked here. */
   function search(event: SubmitEvent) {
     event.preventDefault();
     const text = words.trim();
-    if (text) go('/search?q=' + encodeURIComponent(text));
+    if (text) go(`/search?q=${encodeURIComponent(text)}&in=${encodeURIComponent(scope.id)}`);
   }
 
   const pickLangs = (langs: string[]) => setPref('browse.langs', langs).catch(fail);
@@ -152,10 +158,13 @@
     </div>
   </div>
 
-  <form class="field" role="search" onsubmit={search}>
-    <Icon name="search" size={18} stroke={3} />
-    <input type="search" bind:value={words} placeholder="Search all sources" aria-label="Search all sources" enterkeyhint="search" />
-  </form>
+  <div class="pick">
+    <form class="field" role="search" onsubmit={search}>
+      <Icon name="search" size={18} stroke={3} />
+      <input type="search" bind:value={words} placeholder={scope.field} aria-label={scope.field} enterkeyhint="search" />
+    </form>
+    <SearchIn {choices} current={scope.id} onpick={(id) => ((within = id), keep('searchIn', id))} />
+  </div>
 
   <Notice {loading} {error} retry={load} />
 
@@ -231,7 +240,15 @@
 {/if}
 
 <style>
+  .pick {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px 20px;
+  }
+
   form {
+    flex: 1 1 260px;
     max-width: 560px;
   }
 

@@ -278,7 +278,7 @@
             q={route.query.get('q') ?? ''}
             from={Number(route.query.get('for')) || null}
             merge={Number(route.query.get('merge')) || null}
-            everywhere={route.query.get('in') === 'all'}
+            within={route.query.get('in')}
           />
         {/key}
       {:else if area === 'migrate' && parts[1] === 'many'}

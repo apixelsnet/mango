@@ -8,6 +8,7 @@ What changed for people who read with Mango, in plain words. Changes to how Mang
 - **A web view for sites that check who is asking.** When Cloudflare stops a source, Mango now says so and shows an **Open web view** button right there: you pass the check yourself in a browser on your server, and the source reads the site from then on. It works for sites that want a sign-in too. You find it on every source's page, behind the globe button. It needs the `full` image, or Windows; an admin opens it, unless everyone may bring in extensions.
 - **When a site turns your server away for good, Mango says that instead**, since no check gets you past it. A proxy may.
 - **Several small Mangos can share one browser** (`mango web-view`), so a server with little memory has the web view as well.
+- **Search in a folder.** Under the search field on Browse you pick what is searched: your pinned sources, one of your folders, or all of them. The search page has the same buttons, also when you move a title or add a source to it.
 
 ### Changed
 - **Moving a source to a folder has a window of its own.** It lists your folders, so one press moves the source, and has a field for a new one. The button that opens it shows a folder, filled when the source is in one; before, it looked like a handle to drag the source by.
