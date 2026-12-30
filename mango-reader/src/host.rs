@@ -707,6 +707,9 @@ impl Host {
             .env("MANGO_HOST_WEBVIEW_SHARED", if self.cfg.webview_shared { "1" } else { "0" })
             // The browser looks for a desktop's message bus, and says so at length when there is none.
             .env("DBUS_SESSION_BUS_ADDRESS", std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap_or_else(|_| "disabled:".into()))
+            // The browser sets these two itself, to the same values. New ones make the C library move the
+            // list of variables, and a thread of the browser that reads it just then takes the host down.
+            .envs(web_view.then_some([("GDK_BACKEND", "x11"), ("FC_FONTATIONS", "1")]).into_iter().flatten())
             .env("MANGO_HOST_SOLVER_URL", &solver.url)
             .env("MANGO_HOST_SOLVER_TIMEOUT_SECONDS", solver.timeout_secs.to_string())
             .env("MANGO_HOST_PROXY_URL", &proxy.url)

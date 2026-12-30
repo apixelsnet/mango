@@ -64,6 +64,6 @@ On Linux, in the `full` image:
 - **Lent to another Mango**: one limited to 512 MB, read-only, with its own web view off, opened pages in the browser of a `mango web-view` beside it. It held 133 MB, the other 318 MB, and 22 MB after a minute's rest. A call without the token is refused.
 - **Screens** (`e2e/web-view.spec.ts`, in three browsers at desktop and phone size): the way in from a source, the reader, a title and Updates; a press lands where it was made; typing, keys and the wheel; one that closed opens again; a ban; an account that may not. By eye in both designs, light and dark, from 390 to 2400 pixels, and with the size setting at its largest.
 
-Found on the way: extensions of the newer kind move the runtime's handling of Cloudflare to the end of their chain, past a listener placed beside it, so the two are now one; in Firefox a character put together from several keys was lost; Escape did not leave the page while its Back button was switched off.
+Found on the way: the host could crash while the browser started, once in a day of trying it, since the browser adds two environment variables while its other threads read them; the core now sets both beforehand; extensions of the newer kind move the runtime's handling of Cloudflare to the end of their chain, past a listener placed beside it, so the two are now one; in Firefox a character put together from several keys was lost; Escape did not leave the page while its Back button was switched off.
 
 Not checked: Windows and arm64. A page left open for hours.
