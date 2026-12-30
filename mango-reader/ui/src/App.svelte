@@ -39,6 +39,7 @@
     migrate: lazy(() => import('./routes/Migrate.svelte')),
     migrateMany: lazy(() => import('./routes/MigrateMany.svelte')),
     linkMany: lazy(() => import('./routes/LinkMany.svelte')),
+    webView: lazy(() => import('./routes/WebView.svelte')),
     stats: lazy(() => import('./routes/Stats.svelte')),
     welcome: lazy(() => import('./routes/Welcome.svelte')),
   };
@@ -49,7 +50,7 @@
   const NAV: { to: string; label: string; icon: IconName; under: string[] }[] = [
     { to: '/', label: 'Library', icon: 'book', under: ['', 'stats'] },
     { to: '/updates', label: 'Updates', icon: 'refresh', under: ['updates'] },
-    { to: '/browse', label: 'Browse', icon: 'globe', under: ['browse', 'source', 'search', 'extensions', 'extension'] },
+    { to: '/browse', label: 'Browse', icon: 'globe', under: ['browse', 'source', 'search', 'extensions', 'extension', 'web-view'] },
     { to: '/downloads', label: 'Downloads', icon: 'download', under: ['downloads'] },
     { to: '/history', label: 'History', icon: 'clock', under: ['history'] },
   ];
@@ -135,6 +136,7 @@
     migrate: 'Move',
     link: 'Link titles',
     source: 'Source',
+    'web-view': 'Web view',
     extensions: 'Extensions',
     extension: 'Extension',
     title: 'Title',
@@ -157,7 +159,7 @@
   // A new screen takes the focus to its heading, so a screen reader says where it now is and
   // the keyboard starts from the top, not from the link that was pressed. Moving within a
   // screen (Settings' sections, a search's words) does not count, nor does the first screen.
-  const screen = $derived(area + (['title', 'source', 'extension', 'migrate'].includes(area) ? '/' + parts.slice(1).join('/') : ''));
+  const screen = $derived(area + (['title', 'source', 'extension', 'migrate', 'web-view'].includes(area) ? '/' + parts.slice(1).join('/') : ''));
   let mainEl = $state<HTMLElement>();
   let firstScreen = true;
   let looking = 0;
@@ -301,6 +303,12 @@
         {#key parts[1]}
           <Source id={parts[1]} />
         {/key}
+      {:else if area === 'web-view' && parts[1]}
+        {#await later.webView() then { default: WebView }}
+          {#key parts[1]}
+            <WebView id={parts[1]} />
+          {/key}
+        {/await}
       {:else if area === 'extensions'}
         {#await later.extensions() then { default: Extensions }}<Extensions />{/await}
       {:else if area === 'extension' && parts[1]}

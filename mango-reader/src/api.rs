@@ -16,7 +16,7 @@ use crate::{
     limits::{Held, Limits},
     migrate::{self, Comparison, Outcome},
     notify::{self, Notifier},
-    opds, push, settings,
+    opds, problems, push, settings,
     spaces::Spaces,
     store::{CatalogItem, CatalogQuery, Installed, StoreInfo, Stores},
     titles::{Browse, Edit, Listing, Namesake, PageMark, ReaderView, TitleView, Titles},
@@ -24,6 +24,7 @@ use crate::{
     ui,
     updates::{Ask, Status, Updates, UpdatesView},
     version::{self, Releases},
+    web_view::{Size, WebViews},
 };
 use axum::{
     body::{to_bytes, Body, Bytes},
@@ -58,6 +59,7 @@ pub struct AppState {
     pub releases: Arc<Releases>,
     pub host: Arc<Host>,
     pub stores: Stores,
+    pub web_views: Arc<WebViews>,
     pub titles: Titles,
     pub images: Images,
     pub downloads: Downloads,
@@ -110,7 +112,9 @@ pub fn router(state: Spaces) -> Router {
         .route("/sources/{id}", put(change_source))
         .route("/sources/{id}/preferences", get(source_preferences).put(set_source_preference))
         .route("/sources/{id}/filters", get(source_filters))
+        .route("/sources/{id}/web-view", post(open_web_view))
         .route("/sources/{id}/{kind}", get(browse))
+        .route("/web-views/{view}", get(web_view_news).post(web_view_does).delete(close_web_view))
         .route("/manga/{id}", get(title))
         .route("/manga/{id}/refresh", post(refresh_title))
         .route("/manga/{id}/cover", get(cover).put(set_cover).layer(DefaultBodyLimit::max(MAX_COVER + 1024)))
@@ -691,6 +695,62 @@ async fn set_source_preference(Me(app): Me, Path(id): Path<i64>, Json(change): J
         app.me.admin()?;
     }
     Ok(Json(app.stores.set_preference(id, &change).await?))
+}
+
+// ---------- a source's site, shown to a person ----------
+
+impl AppState {
+    /// Who may open one: whoever may change what a source is set to, since a sign-in there is the
+    /// source's for every account. Not an account with limits: the whole web is behind it.
+    pub fn may_open_web_view(&self) -> Result<()> {
+        if let Some(why) = self.host.no_web_view() {
+            return Err(AppError::new(501, "no_web_view", why));
+        }
+        if !self.stores.open_to(&self.me) || (!self.me.admin && self.limits.get().any()) {
+            return self.me.admin();
+        }
+        Ok(())
+    }
+}
+
+/// Opens the site of one of the account's sources, at the address a check stopped it if one did.
+async fn open_web_view(Me(app): Me, Path(id): Path<i64>, Json(size): Json<Size>) -> Result<Json<Value>> {
+    app.may_open_web_view()?;
+    app.stores.on_the_web(id).await?;
+    Ok(Json(json!({ "id": app.web_views.open(app.me.id, id, size).await? })))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Looked {
+    after: u64,
+    seen: u64,
+}
+
+/// What is new on the page, in the host's own form: see `web_view.rs`.
+async fn web_view_news(Me(app): Me, Path(view): Path<String>, Query(looked): Query<Looked>) -> Result<Response> {
+    let (news, passed) = app.web_views.news(app.me.id, &view, looked.after, looked.seen).await?;
+    if let Some(source) = passed {
+        app.db.call(move |conn| problems::again(conn, source)).await?;
+    }
+    Ok(([(header::CONTENT_TYPE, "application/octet-stream")], news).into_response())
+}
+
+#[derive(Deserialize)]
+struct Done {
+    events: Value,
+}
+
+async fn web_view_does(Me(app): Me, Path(view): Path<String>, Json(did): Json<Done>) -> Result<Json<Value>> {
+    app.web_views.does(app.me.id, &view, &did.events).await?;
+    Ok(done())
+}
+
+/// Closes it. The source keeps the site's cookies, and with them a sign-in made there.
+async fn close_web_view(Me(app): Me, Path(view): Path<String>) -> Result<Json<Value>> {
+    let source = app.web_views.close(app.me.id, &view).await?;
+    app.db.call(move |conn| problems::again(conn, source)).await?;
+    Ok(done())
 }
 
 // ---------- browse and titles ----------

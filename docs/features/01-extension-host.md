@@ -175,7 +175,7 @@ Some sites turn away the address a server goes out from, a cloud host's for one,
 - A SOCKS5 proxy that turns the name and password down reads "The proxy at host:port turned its name and password down"; one that wants them when none are set, "The proxy at host:port wants a name and password".
 - The HTTP contract did not change.
 
-Not covered: the solver keeps its own way out (the runtime sends it no proxy), so a site behind both a ban and a check still fails; the web view's browser does not use it either.
+Not covered: the solver keeps its own way out (the runtime sends it no proxy), so a site behind both a ban and a check still fails there. The web view's browser goes through the proxy since host 0.10.0 (feature 16).
 
 Checked on Linux. Core tests check the tidying and what is refused; the core's `smoke.py` sets it, reads it back, has a bad one refused and a reader turned away. The host's `smoke.py` stands in for a proxy: a named site went through it, another went straight out. End to end, on a core with a real store and a real extension whose site turns the hosted instances away, behind a logging CONNECT proxy: popular, a cover, a title with its chapters, a chapter's pages and a page all came through, and every request went through the proxy (the site's API and its image host); a dead proxy answered 503 with the sentence above; a proxy for other sites left the source going out directly; taking it away worked. In a browser: the card loads the setting, shows why a value is refused, saves a tidied one that is still there after a reload, saves on Enter, and fits a phone; the source's page showed the proxy's sentence and, with the proxy taken away, its titles.
 
@@ -191,6 +191,7 @@ About 40 extensions open a web view. The runtime has one, built on a Chromium (J
 - The host, the browser and a lent display share a process group, so a host that has to be killed takes them along.
 - `java -cp mango-host.jar:runtime.jar mango.host.MainKt check-webview` opens a page in a web view, runs a script in it and prints `MANGO_WEBVIEW_OK` or `MANGO_WEBVIEW_FAILED`. It serves nothing and needs no token.
 - The HTTP contract did not change: still protocol 2.
+- A person can open a source's site in it since host 0.10.0: feature 16.
 
 Checked with `check-webview`: on Linux in a throwaway container with the libraries and a virtual display, inside the `full` image with its trimmed Java, and on Windows with Java 24. Each downloaded the browser (529 MB on Linux, 572 MB on Windows), loaded a page and got the script's answer back. A second start took 1.2 s on Linux. With the browser up, everything in the container together held about 920 MB, shared memory counted more than once. The whole smoke test of the core passes against the `full` image, where the host runs under `xvfb-run`.
 

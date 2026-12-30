@@ -5,8 +5,12 @@ info:
   description: |
     Contract between the Rust core and the extension host. Protocol version 8.
 
-    Version 8 differs from 7 in one place: a failure carries `retryAfter` when the
-    site said for how long it wants to be left alone. Version 7 dropped it.
+    Version 8 differs from 7 in two places. A failure carries `retryAfter` when the
+    site said for how long it wants to be left alone; version 7 dropped it. And a
+    source's site can be shown to a person: `/sources/{id}/web-view` and `/web-views`,
+    with the codes `site_check` (the site checks that a person is asking) and
+    `site_refuses` (it turns this address away, which no web view changes), which
+    were `source_error`.
 
     Version 7 differs from 6 in one place: `/extensions/install` takes `jar`, the
     extension file itself (base64), in place of `url`. The core has downloaded and
@@ -264,6 +268,114 @@ paths:
       responses:
         "200": { $ref: "#/components/responses/Preferences" }
         "400": { description: "bad_request: no such entry, another entry at that place, an entry that is switched off, or a value of the wrong kind" }
+  /sources/{id}/web-view:
+    get:
+      summary: Where a person's web view of the source's site starts, and with which cookies
+      parameters: [{ $ref: "#/components/parameters/sourceId" }]
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebPage" }
+        "422": { description: "no_site: the source names no address" }
+    post:
+      summary: Hand the source what a web view brought back, so its own requests pass where the person did
+      parameters: [{ $ref: "#/components/parameters/sourceId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WebViewCookies" }
+      responses:
+        "200": { description: "Kept" }
+  /web-views:
+    post:
+      summary: Open a page for a person. It need not be this host's own source; the browser of one Mango can serve others.
+      description: |
+        The page reaches public addresses only, and `ownHost`, unless the browser is
+        shared. Closed by itself two minutes after it was last asked about.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/WebPage"
+                - type: object
+                  properties:
+                    proxy:
+                      type: object
+                      description: "The way out: a check is passed for one address"
+                      properties:
+                        url: { type: string }
+                        sites: { type: array, items: { type: string } }
+                        username: { type: string }
+                        password: { type: string }
+                    width: { type: integer, minimum: 280, maximum: 1600 }
+                    height: { type: integer, minimum: 280, maximum: 1600 }
+                    scale: { type: number, minimum: 1, maximum: 2 }
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: { type: object, required: [id], properties: { id: { type: string } } }
+        "501": { description: "no_web_view: switched off, or none on this system" }
+        "503": { description: "web_view_busy: as many are open as may be" }
+  /web-views/{view}:
+    parameters: [{ name: view, in: path, required: true, schema: { type: string } }]
+    get:
+      summary: What is new on the page. Waits up to 20 seconds for something.
+      parameters:
+        - { name: after, in: query, schema: { type: integer }, description: "The last `at` that was answered" }
+        - { name: seen, in: query, schema: { type: integer }, description: "The last `seen` that was answered" }
+      responses:
+        "200":
+          description: "Four bytes, big-endian: the length of the JSON (WebViewNews) that follows. After it a JPEG of what changed, when something did."
+          content:
+            application/octet-stream: {}
+        "404": { description: "web_view_closed" }
+    post:
+      summary: What the person did
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                events:
+                  type: array
+                  items:
+                    type: object
+                    required: [type]
+                    properties:
+                      type: { enum: [move, drag, down, up, wheel, text, key, back, reload, size] }
+                      x: { type: number }
+                      y: { type: number }
+                      dx: { type: number, description: "wheel: to the right" }
+                      dy: { type: number, description: "wheel: downward" }
+                      text: { type: string }
+                      key: { type: string, description: "Enter, Backspace, Tab, Escape, Delete, an arrow, Home, End, PageUp or PageDown" }
+                      width: { type: integer, description: "size, with height and scale" }
+                      height: { type: integer }
+                      scale: { type: number }
+      responses:
+        "200": { description: "Done, or left out when the page has no use for it" }
+        "404": { description: "web_view_closed" }
+    delete:
+      summary: Close the page
+      responses:
+        "200": { description: "Closed" }
+  /web-views/{view}/cookies:
+    get:
+      summary: The cookies of every site the page went through, and the browser they hold for
+      parameters: [{ name: view, in: path, required: true, schema: { type: string } }]
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebViewCookies" }
+        "404": { description: "web_view_closed" }
 components:
   securitySchemes:
     token: { type: http, scheme: bearer }
@@ -307,6 +419,51 @@ components:
                 type: array
                 items: { $ref: "#/components/schemas/Preference" }
   schemas:
+    WebPage:
+      type: object
+      required: [address]
+      properties:
+        address: { type: string }
+        checked: { type: boolean, description: "A check stopped the source at this address" }
+        ownHost: { type: [string, "null"], description: "The site's host when it is not on the public internet, as a server at home" }
+        cookies: { type: array, items: { $ref: "#/components/schemas/Cookie" } }
+    WebViewCookies:
+      type: object
+      required: [address, agent, cookies]
+      properties:
+        address: { type: string }
+        agent: { type: string, description: "The browser's User-Agent: a passed check holds for no other" }
+        cookies: { type: array, items: { $ref: "#/components/schemas/Cookie" } }
+    Cookie:
+      type: object
+      required: [name, value, domain, path]
+      properties:
+        name: { type: string }
+        value: { type: string }
+        domain: { type: string }
+        path: { type: string }
+        secure: { type: boolean }
+        httpOnly: { type: boolean }
+        expires: { type: integer, description: "Seconds since 1970; left out for one that ends with the browser" }
+    WebViewNews:
+      type: object
+      properties:
+        at: { type: integer, description: "Counts pictures" }
+        seen: { type: integer, description: "Counts what is told beside them" }
+        stage: { enum: [starting, open, failed] }
+        downloaded: { type: integer, description: "Bytes of the browser so far, while it is fetched the first time" }
+        url: { type: string }
+        title: { type: string }
+        loading: { type: boolean }
+        back: { type: boolean }
+        check: { type: boolean, description: "The page is a check that a person is asking" }
+        banned: { type: boolean, description: "The site turns this address away" }
+        passed: { type: boolean, description: "A check was there and is not any more" }
+        trouble: { type: [string, "null"] }
+        width: { type: integer, description: "Of the whole picture" }
+        height: { type: integer }
+        x: { type: integer, description: "Where the JPEG goes" }
+        y: { type: integer }
     Filter:
       type: object
       required: [type, name]

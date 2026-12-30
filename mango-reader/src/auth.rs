@@ -279,6 +279,8 @@ pub struct Status {
     provider: Option<String>,
     /// An admin set limits on this account: it does not look after its extensions itself.
     limited: bool,
+    /// Whether this account may open a source's site in a web view, and there is one.
+    web_view: bool,
     /// Where the signed-in reader's account is kept, when whoever runs this Mango keeps one.
     #[serde(skip_serializing_if = "Option::is_none")]
     account: Option<String>,
@@ -625,6 +627,7 @@ impl Auth {
             passkeys: self.on && locked(&self.accounts).iter().any(|account| account.passkeys > 0),
             provider: self.provider.as_ref().filter(|_| self.on).map(|provider| provider.name().to_owned()),
             limited: false,
+            web_view: false,
             account: who.as_ref().and(self.front.account.clone()),
             id: who.as_ref().map(|who| who.id),
             name: who.map(|who| who.name),
@@ -1631,8 +1634,9 @@ fn with_cookie(auth: &Auth, token: &str, headers: &HeaderMap) -> Response {
 
 async fn status(State(server): State<Spaces>, ConnectInfo(peer): ConnectInfo<SocketAddr>, Query(asked): Query<Asked>, headers: HeaderMap) -> Json<Status> {
     let mut status = server.auth.status(&headers, Auth::local(peer.ip(), &headers), asked.challenge.as_deref());
-    if let Some(app) = server.auth.who(&headers).filter(|who| !who.admin).and_then(|who| server.of(who).ok()) {
-        status.limited = app.limits.get().any();
+    if let Some(app) = server.auth.who(&headers).and_then(|who| server.of(who).ok()) {
+        status.limited = !app.me.admin && app.limits.get().any();
+        status.web_view = app.may_open_web_view().is_ok();
     }
     Json(status)
 }

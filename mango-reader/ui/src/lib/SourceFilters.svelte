@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { get, message, type FilterChange, type SourceFilter } from './api';
+  import { get, message, wayIn, type FilterChange, type SourceFilter } from './api';
   import { untrack } from 'svelte';
   import Icon from './Icon.svelte';
   import Notice from './Notice.svelte';
@@ -12,6 +12,7 @@
   let made: SourceFilter[] = [];
   let loading = $state(true);
   let error = $state<string | null>(null);
+  let webView = $state<string | null>(null);
 
   /** The source's list with these changes made. One that no longer fits, as the source moved its filters, is left out. */
   function changed(list: SourceFilter[], to: FilterChange[]): SourceFilter[] {
@@ -41,6 +42,7 @@
       filters = changed(made, wanted);
     } catch (e) {
       error = message(e);
+      webView = wayIn(e);
     }
     loading = false;
   }

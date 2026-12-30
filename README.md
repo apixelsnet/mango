@@ -161,8 +161,10 @@ it does, how it was built, and what was and was not tried.
   and fetch chapters whole or page by page.
 * **Cloudflare.** Sources behind a Cloudflare check hand it to a FlareSolverr
   you point Mango at.
-* **Web view.** Sources that open a browser of their own get one: a Chromium
-  that is downloaded the first time such a source is used.
+* **Web view.** When a site checks that a person is asking, or wants a sign-in,
+  open it from the source's page and pass it there: a Chromium on your server
+  shows it, and the source goes on from where you left. Sources that open a
+  browser of their own use the same one. It is downloaded the first time.
 * **Desktop.** A small program shows Mango in a window of its own, with a tray
   icon.
 
@@ -317,13 +319,17 @@ install. The repository's signing key is remembered when the repository is added
 ever changes, Mango refuses to install from that repository until you accept the new
 key. Installed sources show up under Browse.
 
-A few sources open a web view to read a page the way a browser does. For
-those the extension host downloads a Chromium, once, about 550 MB, into the data
-folder, and runs it without a window while such a source is in use. That works on
+Some sites check that a person is asking before they answer, or want a sign-in.
+The globe button on a source's page opens its site in a web view, where you do
+either by hand; a source that is stopped by a check shows the way there. A few
+sources open a web view themselves to read a page the way a browser does. For
+both the extension host downloads a Chromium, once, about 550 MB, into the data
+folder, and runs it without a window while it is in use. That works on
 Windows as it is. On Linux it needs a display, or `xvfb-run` to lend one, and the
 libraries Chromium links: the `full` image has them, the plain image does not,
-and there such a source answers that the web view is switched off. There is none
-for macOS. `MANGO_WEBVIEW=off` turns it off anywhere.
+and there Mango answers that it has no web view. There is none
+for macOS. `MANGO_WEBVIEW=off` turns it off anywhere. Several small Mangos can
+share the browser of one: see [the web view](docs/features/16-web-view.md).
 
 Some sources sit behind a Cloudflare check that only a browser passes. Run a
 [FlareSolverr](https://github.com/FlareSolverr/FlareSolverr), or anything that
@@ -385,7 +391,8 @@ win. The full list is in
 | `MANGO_OIDC_ISSUER` | Address of an OpenID Connect provider that signs people in, such as `https://id.example.org`. Goes with `MANGO_OIDC_CLIENT_ID` and, for most, `MANGO_OIDC_CLIENT_SECRET`. Allow Mango's address followed by `/api/auth/provider/back` there. |
 | `MANGO_OIDC_NAME` | What the sign-in button calls that provider. |
 | `MANGO_OIDC_SIGNUP` | `on` makes an account for everyone the provider signs in. Otherwise an account's holder connects it first, under **Settings › Account**. |
-| `MANGO_WEBVIEW` | `off` keeps sources from opening a web view, and the browser from being downloaded. |
+| `MANGO_WEBVIEW` | `off` keeps sources and people from opening a web view, and the browser from being downloaded. |
+| `MANGO_WEBVIEW_URL`, `MANGO_WEBVIEW_TOKEN` | Another Mango started with `mango web-view`, whose browser is used in place of this one's own, and the token it was given. See [the web view](docs/features/16-web-view.md). |
 | `MANGO_RELEASES_TOKEN` | A token that may read the repository, when its releases are not public. |
 
 ### New versions

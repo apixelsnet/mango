@@ -173,7 +173,7 @@ private class PublicSockets(private val ownHost: String?) : javax.net.SocketFact
         createSocket().apply { bind(InetSocketAddress(local, localPort)); connect(InetSocketAddress(host, port)) }
 }
 
-private class ApiError(
+internal class ApiError(
     val status: Int,
     val code: String,
     message: String,
@@ -219,7 +219,7 @@ private val sources = ConcurrentHashMap<Long, Source>()
 private val loadedPkgs = ConcurrentHashMap.newKeySet<String>()
 private val lastRequest = AtomicLong(System.currentTimeMillis())
 private val downloader = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.ALWAYS).build()
-private val webViewWanted = System.getenv("MANGO_HOST_WEBVIEW") == "1"
+internal val webViewWanted = System.getenv("MANGO_HOST_WEBVIEW") == "1"
 
 /** Host and port of the proxy the core named, so a failure to reach it can be told apart. */
 @Volatile private var proxyAddress: Pair<String, Int>? = null
@@ -231,21 +231,21 @@ private lateinit var application: App
 
 // ---------- JSON helpers ----------
 
-private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
+internal fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
 
-private fun JsonObject.int(
+internal fun JsonObject.int(
     key: String,
     default: Int,
 ): Int = (this[key] as? JsonPrimitive)?.intOrNull ?: default
 
-private fun JsonObject.bool(
+internal fun JsonObject.bool(
     key: String,
     default: Boolean,
 ): Boolean = (this[key] as? JsonPrimitive)?.booleanOrNull ?: default
 
-private fun JsonObject.obj(key: String): JsonObject? = this[key] as? JsonObject
+internal fun JsonObject.obj(key: String): JsonObject? = this[key] as? JsonObject
 
-private fun bad(what: String): Nothing = throw ApiError(400, "bad_request", "Missing or invalid field: $what")
+internal fun bad(what: String): Nothing = throw ApiError(400, "bad_request", "Missing or invalid field: $what")
 
 private fun mangaJson(m: SManga): JsonObject =
     buildJsonObject {
@@ -446,7 +446,8 @@ private fun initRuntime(dataDir: Path) {
     AndroidCompatInitializer().init()
     AndroidCompat().startApp(app)
     application = app
-    hearRetryAfter()
+    Checks.prepare(dataDir, solver.isNotEmpty())
+    listen()
     prepareWebView()
 }
 
@@ -460,11 +461,12 @@ private class SlowDown(
 private val slowDowns = ConcurrentHashMap<String, SlowDown>()
 
 /**
- * Listens for `Retry-After` on every answer the sources get. A source learns only the status
- * of a failed answer: the runtime closes it and drops its headers. Every source builds its
- * client from the runtime's, so the listener goes in there, before the first source is made.
+ * Listens to every answer the sources get, for `Retry-After` and for checks (Checks.kt). A
+ * source learns only the status of a failed answer: the runtime closes it and drops its
+ * headers. Every source builds its client from the runtime's, so the listeners go in there,
+ * before the first source is made.
  */
-private fun hearRetryAfter() {
+private fun listen() {
     val network = Injekt.get<NetworkHelper>()
     val listening: OkHttpClient =
         network.client
@@ -477,11 +479,15 @@ private fun hearRetryAfter() {
                     }
                 }
                 answer
+            }.addNetworkInterceptor(Checks::dress)
+            .apply {
+                val runtimes = interceptors().indexOfFirst { it.javaClass.simpleName == "CloudflareInterceptor" }
+                if (runtimes >= 0) interceptors()[runtimes] = CloudflareInterceptor(interceptors()[runtimes])
             }.build()
     // The client is made once, on first use, and has no setter.
     runCatching {
         NetworkHelper::class.java.getDeclaredField("client\$delegate").apply { isAccessible = true }.set(network, lazyOf(listening))
-    }.onFailure { System.err.println("sites that say how long to wait will not be heard: ${it.message}") }
+    }.onFailure { System.err.println("sites that say how long to wait, or that check who asks, will not be heard: ${it.message}") }
 }
 
 /** The seconds a `Retry-After` header names, as a number or as a date. */
@@ -525,20 +531,42 @@ private object CookieHandOver : KcefWebViewProvider.InitBrowserHandler {
  */
 private fun prepareWebView() {
     WebView.setProviderFactory { view ->
-        if (browserAsked.compareAndSet(false, true)) {
-            if (webViewWanted) {
-                System.err.println("starting the browser for a web view; the first time it is downloaded, which takes a while")
-                // A browser that was cut short leaves its lock behind, and the next one would refuse its profile.
-                runCatching {
-                    File(Injekt.get<ApplicationDirs>().cacheDir, "kcef").listFiles { file -> file.name.startsWith("Singleton") }?.forEach { it.delete() }
-                }
-                CEFManager.init()
-            } else {
-                CefHelper.cefApp.value = Result.failure(IllegalStateException("This source needs the web view, which is switched off"))
-            }
-        }
+        startBrowser()
         KcefWebViewProvider(view)
     }
+}
+
+/** Starts the browser the first time it is called, and again after a start that failed. Does not wait for it. */
+@Synchronized
+internal fun startBrowser() {
+    if (!browserAsked.compareAndSet(false, true) && !(webViewWanted && CefHelper.cefApp.value.isFailure)) return
+    if (!webViewWanted) {
+        CefHelper.cefApp.value = Result.failure(IllegalStateException("This source needs the web view, which is switched off"))
+        return
+    }
+    System.err.println("starting the browser for a web view; the first time it is downloaded, which takes a while")
+    // A browser that was cut short leaves its lock behind, and the next one would refuse its profile.
+    runCatching {
+        File(Injekt.get<ApplicationDirs>().cacheDir, "kcef").listFiles { file -> file.name.startsWith("Singleton") }?.forEach { it.delete() }
+    }
+    CefHelper.cefApp.value = Result.success(null)
+    WebViews.prepare()
+    CEFManager.init()
+}
+
+/** How the web views the sources open reach the web: as the sources do, and no further than public addresses and the sources' own. */
+internal fun sourcesWay(): Way {
+    val url = System.getenv("MANGO_HOST_PROXY_URL")?.trim().orEmpty()
+    val sites = System.getenv("MANGO_HOST_PROXY_SITES").orEmpty().split(',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+    val proxy = if (url.isEmpty()) null else Upstream(url, sites, System.getenv("MANGO_HOST_PROXY_USERNAME").orEmpty(), System.getenv("MANGO_HOST_PROXY_PASSWORD").orEmpty())
+    return Way(::isOfASource, proxy)
+}
+
+/** Whether a source reads this very host: one that reads a server on the owner's network has its web view there too. */
+private fun isOfASource(host: String): Boolean {
+    val named = installed.values.asSequence().flatMap { it.sources }.mapNotNull { it.jsonObject.str("baseUrl") }
+    val set = sources.values.asSequence().mapNotNull { runCatching { (it as? HttpSource)?.baseUrl }.getOrNull() }
+    return (named + set).any { runCatching { URI(it).host?.lowercase() }.getOrNull() == host }
 }
 
 /** Opens a page in a web view and runs a script in it. Prints what came of it; for `check-webview`. */
@@ -816,7 +844,14 @@ private fun <T> call(
     } catch (e: Throwable) {
         log(e)
         val wait = if (status(e) in setOf(429, 503)) askedToWait(src, started) else null
-        throw ApiError(502, "source_error", told(e), wait, outOfMemory = causes(e).any { it is OutOfMemoryError })
+        val barrier = causes(e).firstNotNullOfOrNull { it as? BarrierException }?.barrier
+        val code =
+            when (barrier) {
+                Barrier.CHECK -> "site_check"
+                Barrier.BANNED -> "site_refuses"
+                null -> "source_error"
+            }
+        throw ApiError(502, code, told(e), wait, outOfMemory = causes(e).any { it is OutOfMemoryError })
     }
 }
 
@@ -852,13 +887,13 @@ private fun <T> readPage(
 }
 
 /** What a source's failure goes back to, the failure itself first. */
-private fun causes(e: Throwable): List<Throwable> = generateSequence(e) { it.cause }.take(8).toList()
+internal fun causes(e: Throwable): List<Throwable> = generateSequence(e) { it.cause }.take(8).toList()
 
 /**
  * Each of a failure's causes with its first frames, down to where the coroutines and Mango's
  * own calls start: those are the same every time, and would crowd out the cause that matters.
  */
-private fun trace(e: Throwable): String =
+internal fun trace(e: Throwable): String =
     causes(e).joinToString("\nCaused by: ") { cause ->
         val frames = cause.stackTrace.takeWhile { frame -> OWN_FRAMES.none { frame.className.startsWith(it) } }.take(12)
         (listOf(cause.toString()) + frames.map { "\tat $it" }).joinToString("\n")
@@ -877,6 +912,7 @@ private fun status(e: Throwable): Int? =
  */
 private fun told(e: Throwable): String {
     val chain = causes(e)
+    chain.firstNotNullOfOrNull { it as? BarrierException }?.let { return it.message!! }
     proxyAddress?.let { (host, port) ->
         // OkHttp names the address it failed at as `name/ip:port`.
         val failed = chain.mapNotNull { it.message }.firstOrNull { it.startsWith("Failed to connect to") }
@@ -1187,9 +1223,52 @@ private fun route(ex: HttpExchange) {
             send(ex, 200, buildJsonObject { put("removed", true) })
         }
 
+        method == "POST" && path == "web-views" -> {
+            send(ex, 200, WebViews.open(readBody(ex)))
+        }
+
+        parts.size in 2..3 && parts[0] == "web-views" -> {
+            routeWebView(ex, method, WebViews.get(parts[1]), parts.getOrNull(2))
+        }
+
         parts.size == 3 && parts[0] == "sources" -> {
             val id = parts[1].toLongOrNull() ?: throw ApiError(404, "unknown_source", "Bad source id")
             routeSource(ex, method, id, parts[2])
+        }
+
+        else -> {
+            throw ApiError(404, "not_found", "No such endpoint")
+        }
+    }
+}
+
+private fun routeWebView(
+    ex: HttpExchange,
+    method: String,
+    view: WebPage,
+    what: String?,
+) {
+    when {
+        method == "GET" && what == null -> {
+            val asked = ex.requestURI.query.orEmpty().split('&').associate { it.substringBefore('=') to it.substringAfter('=', "").toLongOrNull() }
+            val news = view.news(asked["after"] ?: 0, asked["seen"] ?: 0)
+            ex.responseHeaders.add("Content-Type", "application/octet-stream")
+            ex.sendResponseHeaders(200, news.size.toLong())
+            ex.responseBody.use { it.write(news) }
+        }
+
+        method == "POST" && what == null -> {
+            view.does((readBody(ex)["events"] as? JsonArray ?: bad("events")).take(200))
+            send(ex, 200, buildJsonObject { put("ok", true) })
+        }
+
+        method == "GET" && what == "cookies" -> {
+            send(ex, 200, view.cookies())
+        }
+
+        method == "DELETE" && what == null -> {
+            view.close()
+            send(ex, 200, buildJsonObject { put("closed", true) })
         }
 
         else -> {
@@ -1214,6 +1293,10 @@ private fun routeSource(
         send(ex, 200, preferencesJson(source(id)))
         return
     }
+    if (action == "web-view" && method == "GET") {
+        send(ex, 200, Checks.opening(source(id)))
+        return
+    }
     if (method != "POST") throw ApiError(404, "not_found", "No such endpoint")
 
     val src = source(id)
@@ -1221,6 +1304,11 @@ private fun routeSource(
     val page = body.int("page", 1)
 
     when (action) {
+        "web-view" -> {
+            Checks.handOver(src, body)
+            send(ex, 200, buildJsonObject { put("ok", true) })
+        }
+
         "popular" -> {
             send(ex, 200, mangasPageJson(call(src, "popular titles, page $page") { src.getPopularManga(page) }))
         }

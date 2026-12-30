@@ -1499,7 +1499,7 @@
           <section class="card">
             <CardHead title="Cloudflare" />
             <form class="set" data-tips onsubmit={saveSolver}>
-              <What label="FlareSolverr address" tip="Used to pass Cloudflare checks on protected sources. Any compatible service works. Leave empty to disable." />
+              <What label="FlareSolverr address" tip="Used to pass Cloudflare checks on protected sources. Any compatible service works. Leave empty to disable; checks can then be completed manually in the web view on the source’s page." />
               <label class="field grow">
                 <span class="sr">FlareSolverr address</span>
                 <input type="url" bind:value={solver.url} placeholder="http://localhost:8191" autocomplete="off" />

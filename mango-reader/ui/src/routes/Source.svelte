@@ -1,14 +1,16 @@
 <script lang="ts">
   import { fail } from '../lib/undoing.svelte';
   import { name } from '../lib/named.svelte';
-  import { get, message, send, type Card, type FilterChange, type Listing, type Source } from '../lib/api';
-  import { onDestroy } from 'svelte';
+  import { get, message, send, wayIn, type Card, type FilterChange, type Listing, type Source } from '../lib/api';
+  import { onDestroy, untrack } from 'svelte';
   import { banded } from '../lib/theme.svelte';
   import Icon from '../lib/Icon.svelte';
+  import { letIn } from '../lib/letIn';
   import { keep, recall } from '../lib/keep';
   import Notice from '../lib/Notice.svelte';
   import { pref, setPref } from '../lib/prefs.svelte';
   import { route } from '../lib/router.svelte';
+  import { session } from '../lib/session.svelte';
   import SourceFilters from '../lib/SourceFilters.svelte';
   import TitleCard from '../lib/TitleCard.svelte';
   import { langName, whenVisible } from '../lib/util';
@@ -40,6 +42,7 @@
   let more = $state(kept?.more ?? false);
   let loading = $state(false);
   let error = $state<string | null>(null);
+  let webView = $state<string | null>(null);
   // Answers to a list the user has already left are dropped.
   let current = 0;
 
@@ -64,6 +67,7 @@
     } catch (e) {
       if (mine !== current) return;
       error = message(e);
+      webView = wayIn(e);
     }
     loading = false;
   }
@@ -139,7 +143,8 @@
   get<{ sources: Source[] }>('/sources')
     .then((all) => (source = all.sources.find((s) => s.id === id) ?? null))
     .catch(() => {});
-  if (!kept) load(true);
+  // A list left empty had failed, or was still on its way.
+  untrack(() => (!kept?.items.length || letIn(id)) && load(true));
   onDestroy(() => keep('source', $state.snapshot({ id, tab, typed, query, changes, items, page, more })));
 </script>
 
@@ -171,6 +176,9 @@
         <button class="btn" aria-expanded={filtering} onclick={toggleFilters}>
           <Icon name="filter" size={18} />Filter{tab === 'search' && changes.length ? ' on' : ''}
         </button>
+      {/if}
+      {#if id !== '0' && session.webView}
+        <a class="btn icon" href="#/web-view/{id}" aria-label="Open the site in a web view" title="Web view"><Icon name="globe" /></a>
       {/if}
       <button class="btn icon" aria-label="Load this list again" onclick={() => load(true)}><Icon name="refresh" /></button>
     </div>
@@ -210,7 +218,7 @@
     {/each}
   </div>
 
-  <Notice {loading} {error} retry={() => load(items.length === 0)} />
+  <Notice {loading} {error} {webView} where="here" retry={() => load(items.length === 0)} />
   {#if !loading && !error && items.length === 0}
     <Notice>Nothing here.</Notice>
   {/if}

@@ -16,11 +16,19 @@ pub struct AppError {
     pub message: String,
     /// Seconds a site asked to be left alone for, when a source failed by that and the site said.
     pub retry_after: Option<u64>,
+    /// The source whose web view may help: its site checks who asks, or wants a sign-in.
+    pub web_view: Option<i64>,
 }
 
 impl AppError {
     pub fn new(status: u16, code: &str, message: impl Into<String>) -> Self {
-        Self { status: StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR), code: code.to_owned(), message: message.into(), retry_after: None }
+        Self {
+            status: StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+            code: code.to_owned(),
+            message: message.into(),
+            retry_after: None,
+            web_view: None,
+        }
     }
 
     pub fn bad_request(message: impl Into<String>) -> Self {
@@ -52,7 +60,10 @@ impl IntoResponse for AppError {
         } else if self.status.is_server_error() {
             tracing::warn!("{self}");
         }
-        let body = json!({ "error": { "code": self.code, "message": self.message } });
+        let mut body = json!({ "error": { "code": self.code, "message": self.message } });
+        if let Some(source) = self.web_view {
+            body["error"]["webView"] = source.to_string().into();
+        }
         // A proxy in front of Mango (Cloudflare's, for one) shows its own page in place of a
         // 502 or 504, so the reason never reaches the reader. Both go out as 503, which such
         // proxies pass on as it is.

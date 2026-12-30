@@ -1,13 +1,14 @@
 <script lang="ts">
   import { fail, offer, settle, tell } from '../lib/undoing.svelte';
   import { name } from '../lib/named.svelte';
-  import { api, get, message, pending, send, type Category, type Chapter, type Gap, type Namesake, type PageMark, type Queued, type Title } from '../lib/api';
+  import { api, get, message, pending, send, wayIn, type Category, type Chapter, type Gap, type Namesake, type PageMark, type Queued, type Title } from '../lib/api';
   import Arrange from '../lib/Arrange.svelte';
   import Cover from '../lib/Cover.svelte';
   import { display } from '../lib/display.svelte';
   import DownloadTag from '../lib/DownloadTag.svelte';
   import Icon from '../lib/Icon.svelte';
   import { keep, recall } from '../lib/keep';
+  import { letIn } from '../lib/letIn';
   import Notice from '../lib/Notice.svelte';
   import Count from '../lib/obi/Count.svelte';
   import Focus from '../lib/obi/Focus.svelte';
@@ -28,6 +29,7 @@
   import Sure from '../lib/Sure.svelte';
   import Switch from '../lib/Switch.svelte';
   import Tracking from '../lib/Tracking.svelte';
+  import WayIn from '../lib/WayIn.svelte';
   import What from '../lib/What.svelte';
   import { ago, chapterRange, chapterShort, copyText, runs, every, langName, readAt, sized, STATUS } from '../lib/util';
   import { markdown } from '../lib/markdown';
@@ -69,6 +71,7 @@
   // A failed refresh keeps what is on screen and says so, instead of replacing it.
   let refreshing = $state(false);
   let refreshError = $state<string | null>(null);
+  let webView = $state<string | null>(null);
   let menu = $state(false);
   // Null until More or Less is pressed: the summary then starts as Settings say, folded by default.
   let wholeText = $state<boolean | null>(null);
@@ -240,7 +243,8 @@
       keep('title', fresh);
       title = fresh;
       // A title only seen in a list has no details or chapters yet.
-      if (!title.initialized || title.chapters.length === 0) refresh();
+      const stale = letIn(title.sourceId, ...title.members.map((member) => member.sourceId));
+      if (stale || !title.initialized || title.chapters.length === 0) refresh();
       loadQueue();
     } catch (e) {
       error = message(e);
@@ -269,6 +273,7 @@
       title = await send<Title>('POST', `/manga/${id}/refresh`);
     } catch (e) {
       refreshError = message(e);
+      webView = wayIn(e);
     }
     refreshing = false;
   }
@@ -960,7 +965,7 @@
 {/snippet}
 
 {#snippet list()}
-  <Notice loading={refreshing} error={refreshError} retry={refresh} />
+  <Notice loading={refreshing} error={refreshError} {webView} retry={refresh} />
   {#if inQueue.length || note}<p role="status"><strong>{inQueue.length ? queueLine : note}</strong> <a class="link" href="#/downloads">See downloads</a></p>{/if}
   {#if keeping}<p role="status"><strong>{keeping}</strong></p>{/if}
   {#if gaps.loose.length && !picking}
@@ -1147,6 +1152,7 @@
         <span>{title.trouble.error}</span>
         <span class="tools">
           <button class="btn" onclick={refresh}><Icon name="refresh" size={18} />Try again</button>
+          {#if title.trouble.kind === 'check'}<WayIn source={title.sourceId} where={null} />{/if}
           <a class="btn" href="#/search?q={encodeURIComponent(title.title)}&for={id}"><Icon name="arrow" size={18} />Move to another source</a>
         </span>
       </div>

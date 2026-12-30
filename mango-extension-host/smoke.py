@@ -29,6 +29,10 @@ With MANGO_SMOKE_SOCKS_PORT set, the host must have been started with
 MANGO_HOST_PROXY_URL=socks5://127.0.0.1:<that port>, MANGO_HOST_PROXY_SITES=proxied.example,
 MANGO_HOST_PROXY_USERNAME=smoke and MANGO_HOST_PROXY_PASSWORD=smoke-secret: it stands in
 for that proxy, checks the host signs in to it, and that a refused sign-in is told.
+
+With MANGO_SMOKE_WEB_VIEW set, the host must have been started with MANGO_HOST_WEBVIEW=1
+and MANGO_SMOKE_SERVER_PKG be set, without a solver: a check is passed in a web view, in
+the browser itself, which is downloaded if it is not there yet.
 """
 import hashlib
 import http.server
@@ -241,6 +245,92 @@ if SERVER_PKG:
             if err.code != 502 or "429" not in said["message"] or said.get("retryAfter") != (90 if wait == "90" else None):
                 sys.exit(f"FAIL: a site that asks for fewer requests answered HTTP {err.code}: {said}")
     print("a site that asks for fewer requests is told as one, with how long it wants")
+
+    PNG = b"\x89PNG\r\n\x1a\n" + bytes(48)
+
+    class Guarded(http.server.BaseHTTPRequestHandler):
+        """A site behind Cloudflare: a check on one part of it, a ban on another, a refusal of its own on a third."""
+
+        def log_message(self, *args):
+            pass
+
+        def version_string(self):
+            return "cloudflare"
+
+        def do_GET(self):
+            passed = "cf_clearance=person" in self.headers.get("Cookie", "") and self.headers.get("User-Agent") == Guarded.agent
+            status, kind, body = 403, "text/html", b"<title>Members only</title>"
+            if self.path.startswith("/checked"):
+                body = b"""<title>Just a moment...</title><script>window._cf_chl_opt={}</script>
+                    <button style="position:fixed;inset:0" onclick="document.cookie='cf_clearance=person;path=/';location.reload()">I am a person</button>"""
+                if passed or "Chrome/" in self.headers.get("User-Agent", "") and "cf_clearance=person" in self.headers.get("Cookie", ""):
+                    status, kind, body = (200, "image/png", PNG) if self.path.endswith(".png") else (200, "text/html", b"<title>Welcome</title>")
+            elif self.path.startswith("/banned"):
+                body = b'<title>Attention Required! | Cloudflare</title><div id="cf-error-details">Sorry, you have been blocked</div>'
+            self.send_response(status)
+            if status == 403 and self.path.startswith("/checked"):
+                self.send_header("cf-mitigated", "challenge")
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    Guarded.agent = "Mozilla/5.0 (Smoke) Chrome/1"
+    guarded = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Guarded)
+    threading.Thread(target=guarded.serve_forever, daemon=True).start()
+    home = f"http://127.0.0.1:{guarded.server_port}"
+    call("PUT", f"/sources/{own}/preferences", {**change, "value": home})
+
+    def picture(path):
+        """A picture of the guarded site, or the code and words it was refused with."""
+        req = urllib.request.Request(base + f"/sources/{own}/image", data=json.dumps({"cover": home + path}).encode(), method="POST")
+        req.add_header("Authorization", "Bearer " + token)
+        try:
+            return urllib.request.urlopen(req, timeout=60).read()
+        except urllib.error.HTTPError as err:
+            said = json.loads(err.read())["error"]
+            return said["code"], said["message"]
+
+    if not solver:
+        for path, code in (("/checked.png", "site_check"), ("/banned.png", "site_refuses"), ("/own.png", "source_error")):
+            said = picture(path)
+            if said[0] != code or (code == "source_error") != ("403" in said[1]):
+                sys.exit(f"FAIL: {path} of a site behind Cloudflare answered {said}")
+        print("a check, a ban and a site's own refusal are told apart")
+        page, _ = call("GET", f"/sources/{own}/web-view")
+        if page["address"] != home + "/checked.png" or not page["checked"] or page["ownHost"] != "127.0.0.1":
+            sys.exit(f"FAIL: the web view would not open where the check was: {page}")
+        cookie = {"name": "cf_clearance", "value": "person", "domain": "127.0.0.1", "path": "/", "secure": False, "httpOnly": True}
+        call("POST", f"/sources/{own}/web-view", {"address": home, "agent": Guarded.agent, "cookies": [cookie]})
+        if picture("/checked.png") != PNG:
+            sys.exit("FAIL: a check passed in a web view did not hold for the source")
+        print("a check passed in a web view holds for the source, which then speaks as that browser")
+
+        if os.environ.get("MANGO_SMOKE_WEB_VIEW"):
+            Guarded.agent = None
+            start = time.time()
+            opened, _ = call("POST", "/web-views", {"address": home + "/checked", "checked": True, "ownHost": "127.0.0.1", "cookies": [], "width": 600, "height": 400})
+            at = seen = 0
+            pressed = False
+            pictures = 0
+            while True:
+                news, _ = call("GET", f"/web-views/{opened['id']}?after={at}&seen={seen}", raw=True)
+                size = int.from_bytes(news[:4], "big")
+                told = json.loads(news[4 : 4 + size])
+                at, seen = told["at"], told["seen"]
+                pictures += news[4 + size : 6 + size] == b"\xff\xd8"
+                if told["passed"]:
+                    break
+                if told["stage"] == "failed" or time.time() - start > 600:
+                    sys.exit(f"FAIL: the web view did not get through the check: {told}")
+                if told["check"] and pictures and not pressed:
+                    pressed = True
+                    call("POST", f"/web-views/{opened['id']}", {"events": [{"type": kind, "x": 300, "y": 200} for kind in ("move", "down", "up")]})
+            brought, _ = call("GET", f"/web-views/{opened['id']}/cookies")
+            call("DELETE", f"/web-views/{opened['id']}")
+            if "Chrome/" not in brought["agent"] or [c["value"] for c in brought["cookies"] if c["name"] == "cf_clearance"] != ["person"]:
+                sys.exit(f"FAIL: the web view brought back {brought}")
+            print(f"web view: a check was passed in the browser in {time.time() - start:.1f} s, {pictures} pictures")
 elif solver:
     sys.exit("Set MANGO_SMOKE_SERVER_PKG as well: the top of this file says what goes in it.")
 
@@ -254,6 +344,8 @@ if solver:
 
         def answer(self, status, kind, body):
             self.send_response(status)
+            if status == 403:
+                self.send_header("cf-mitigated", "challenge")
             self.send_header("Content-Type", kind)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()

@@ -4,6 +4,11 @@ What changed for people who read with Mango, in plain words. Changes to how Mang
 
 ## Unreleased
 
+### Added
+- **A web view for sites that check who is asking.** When Cloudflare stops a source, Mango now says so and shows an **Open web view** button right there: you pass the check yourself in a browser on your server, and the source reads the site from then on. It works for sites that want a sign-in too. You find it on every source's page, behind the globe button. It needs the `full` image, or Windows; an admin opens it, unless everyone may bring in extensions.
+- **When a site turns your server away for good, Mango says that instead**, since no check gets you past it. A proxy may.
+- **Several small Mangos can share one browser** (`mango web-view`), so a server with little memory has the web view as well.
+
 ### Fixed
 - **A site that asks for fewer requests is left alone for a while.** When a site answered "too many requests" (HTTP 429), every page of the open chapter asked it again, which could keep a source blocked for hours. Mango now waits, for as long as the site says or half a minute at first, and tells you how long is left. A chapter you opened before stays readable meanwhile, and downloads from that site wait without using up their tries. Reported by gildedseat in [#122](https://github.com/apixelsnet/mango/issues/122).
 - **More extensions work.** All 1,840 extensions of a public store were tried one by one. Sources that write translated text onto their pages, that turn or mirror parts of a page, or whose chapters are PDFs failed, or drew their pages wrong. They now show them as they should. In the image with the web view, sources that take a key or their page list from one no longer time out.

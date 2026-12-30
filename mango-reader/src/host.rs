@@ -18,7 +18,7 @@ use std::{
     path::{Path, PathBuf},
     process::Stdio,
     sync::{
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex as StdMutex,
     },
     time::{Duration, Instant},
@@ -47,6 +47,8 @@ const SETTLED: Duration = Duration::from_secs(10);
 const PATIENCE: Duration = Duration::from_secs(2);
 /// How long a host gets to exit after being asked, before it is killed.
 const EXIT_GRACE: Duration = Duration::from_secs(5);
+/// The host stops after this many quiet seconds, or sooner if set so, once a person's web view was closed.
+const BROWSER_LEFT_SECS: u64 = 60;
 /// How long a source whose site asks for fewer requests is not asked for page lists, by how
 /// often in a row it did. A site that says how long goes before these, up to `REST_MAX`.
 const RESTS: [Duration; 4] = [Duration::from_secs(30), Duration::from_secs(60), Duration::from_secs(120), Duration::from_secs(300)];
@@ -136,25 +138,30 @@ pub struct Host {
     solver: StdMutex<Solver>,
     /// What sites are reached through; see `set_proxy`.
     proxy: StdMutex<Proxy>,
-    /// Whether sources get a web view, and the program that lends Java a display for it.
-    web_view: (bool, Option<PathBuf>),
+    /// The program that lends Java a display for the web view, where it needs one; or why there is no web view here.
+    web_view: std::result::Result<Option<PathBuf>, &'static str>,
+    /// A person's web view was closed: the browser is not needed on, and goes at the next quiet moment.
+    browser_left: AtomicBool,
 }
 
 /// Whether sources can be given a web view here. Its browser hangs without a display,
 /// so on a Linux machine that has none it needs `xvfb-run` to lend one, and stays off
 /// without. The runtime has no web view for macOS.
-fn web_view(wanted: bool) -> (bool, Option<PathBuf>) {
-    if !wanted || cfg!(target_os = "macos") {
-        return (false, None);
+fn web_view(wanted: bool) -> std::result::Result<Option<PathBuf>, &'static str> {
+    if !wanted {
+        return Err("The web view is disabled on this server.");
+    }
+    if cfg!(target_os = "macos") {
+        return Err("The web view is not available on macOS.");
     }
     if !cfg!(target_os = "linux") || std::env::var_os("DISPLAY").is_some_and(|display| !display.is_empty()) {
-        return (true, None);
+        return Ok(None);
     }
     let lender = std::env::var_os("PATH").and_then(|path| std::env::split_paths(&path).map(|dir| dir.join("xvfb-run")).find(|file| file.is_file()));
     if lender.is_none() {
         tracing::info!("no display and no xvfb-run here: sources that open a web view will not work");
     }
-    (lender.is_some(), lender)
+    lender.map(Some).ok_or("The web view is not installed: use the “full” image, or install xvfb-run and the libraries Chromium needs.")
 }
 
 /// A FlareSolverr, or anything that answers like one: a browser the sources hand a
@@ -312,6 +319,7 @@ impl Host {
             solver: StdMutex::default(),
             proxy: StdMutex::default(),
             web_view: web_view(cfg.webview),
+            browser_left: AtomicBool::new(false),
             cfg,
         }))
     }
@@ -345,6 +353,41 @@ impl Host {
         }
     }
 
+    /// The proxy the sources go through right now. Switched off, one set before stays saved but goes unused.
+    pub fn proxy_in_use(&self) -> Proxy {
+        if self.cfg.proxy_setting == ProxySetting::Off {
+            return Proxy::default();
+        }
+        self.proxy()
+    }
+
+    /// Why this Mango cannot show a person a source's site in a web view. None: it can.
+    pub fn no_web_view(&self) -> Option<&'static str> {
+        if self.cfg.webview_url.is_some() {
+            return None;
+        }
+        self.web_view.as_ref().err().copied()
+    }
+
+    /// A person's web view was closed. The browser holds some hundred megabytes until the host
+    /// stops, so that is not put off as long as usual.
+    pub fn leave_browser(&self) {
+        self.browser_left.store(true, Ordering::SeqCst);
+    }
+
+    /// Says of a source's failure whether a web view may help, or why there is none to help.
+    fn with_way_out(&self, source: Option<i64>, mut e: AppError) -> AppError {
+        if source.is_none() || !problems::web_view_helps(&e) {
+            return e;
+        }
+        match self.no_web_view() {
+            None => e.web_view = source,
+            Some(why) if e.code == "site_check" => e.message = format!("This site requires verification (Cloudflare). {why}"),
+            Some(_) => {}
+        }
+        e
+    }
+
     /// Counts host starts. Changes each time a fresh host comes up.
     pub fn subscribe(&self) -> watch::Receiver<u64> {
         self.starts.subscribe()
@@ -371,14 +414,24 @@ impl Host {
                 Err(_) => {}
             }
         }
-        let response = answer?;
+        let response = answer.map_err(|e| self.with_way_out(opts.source, e))?;
         response.json().await.map_err(|e| AppError::new(502, "host_error", format!("Unreadable answer from the extension host: {e}")))
     }
 
     /// Like `call`, for the endpoint that answers with an image.
     pub async fn bytes(&self, path: &str, body: &Value, opts: Call) -> Result<Vec<u8>> {
         let _held = self.enter(opts.source).await?;
-        let mut response = self.exchange(Method::POST, path, Some(body), opts.timeout).await?;
+        let answer = self.exchange(Method::POST, path, Some(body), opts.timeout).await;
+        Self::read(answer.map_err(|e| self.with_way_out(opts.source, e))?).await
+    }
+
+    /// Like `call`, for an answer passed on as it is.
+    pub async fn raw(&self, method: Method, path: &str, body: Option<&Value>, timeout: Duration) -> Result<Vec<u8>> {
+        let _held = self.enter(None).await?;
+        Self::read(self.exchange(method, path, body, Some(timeout)).await?).await
+    }
+
+    async fn read(mut response: reqwest::Response) -> Result<Vec<u8>> {
         let mut bytes = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(|e| AppError::new(502, "source_error", format!("The image broke off: {e}")))? {
             if bytes.len() + chunk.len() > MAX_IMAGE {
@@ -471,8 +524,12 @@ impl Host {
                     slot.failures = 0;
                 }
                 let idle = self.last_used.lock().unwrap_or_else(|e| e.into_inner()).elapsed();
-                let limit = Duration::from_secs(self.cfg.idle_secs);
-                if self.cfg.idle_secs > 0 && idle >= limit && self.in_flight.load(Ordering::SeqCst) == 0 {
+                let limit = match self.cfg.idle_secs {
+                    secs if !self.browser_left.load(Ordering::SeqCst) => secs,
+                    0 => BROWSER_LEFT_SECS,
+                    secs => secs.min(BROWSER_LEFT_SECS),
+                };
+                if limit > 0 && idle >= Duration::from_secs(limit) && self.in_flight.load(Ordering::SeqCst) == 0 {
                     if let Some(running) = slot.running.take() {
                         shut(running).await;
                     }
@@ -603,10 +660,10 @@ impl Host {
 
         let started = Instant::now();
         let solver = self.solver();
-        // Switched off, one set before stays saved but goes unused.
-        let proxy = if self.cfg.proxy_setting == ProxySetting::Off { Proxy::default() } else { self.proxy() };
-        let (web_view, lender) = &self.web_view;
-        let mut command = match lender {
+        let proxy = self.proxy_in_use();
+        let web_view = self.web_view.is_ok();
+        self.browser_left.store(false, Ordering::SeqCst);
+        let mut command = match self.web_view.as_ref().ok().and_then(Option::as_ref) {
             Some(lender) => {
                 let mut command = Command::new(lender);
                 command.arg("-a").arg(&self.cfg.java);
@@ -634,7 +691,7 @@ impl Host {
             .arg("-Xlog:cds=off")
             .arg("-Xlog:cds+dynamic=off")
             // Without the web view Java needs no display at all.
-            .args((!*web_view).then_some("-Djava.awt.headless=true"))
+            .args((!web_view).then_some("-Djava.awt.headless=true"))
             .arg(format!("-Duser.home={}", self.data.display()))
             .arg("-cp")
             .arg(class_path)
@@ -645,7 +702,9 @@ impl Host {
             .env("MANGO_HOST_IDLE_SECONDS", ORPHAN_SECS.to_string())
             .env("MANGO_HOST_CALL_TIMEOUT_SECONDS", self.cfg.source_timeout_secs.to_string())
             .env("MANGO_HOST_WATCH_STDIN", "1")
-            .env("MANGO_HOST_WEBVIEW", if *web_view { "1" } else { "0" })
+            .env("MANGO_HOST_WEBVIEW", if web_view { "1" } else { "0" })
+            .env("MANGO_HOST_WEBVIEW_SESSIONS", self.cfg.webview_sessions.unwrap_or(1).to_string())
+            .env("MANGO_HOST_WEBVIEW_SHARED", if self.cfg.webview_shared { "1" } else { "0" })
             // The browser looks for a desktop's message bus, and says so at length when there is none.
             .env("DBUS_SESSION_BUS_ADDRESS", std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap_or_else(|_| "disabled:".into()))
             .env("MANGO_HOST_SOLVER_URL", &solver.url)

@@ -1,9 +1,10 @@
 <script lang="ts">
   import { session } from '../lib/session.svelte';
-  import { get, message, send, type Card, type Listing, type Source, type Title } from '../lib/api';
+  import { get, message, send, wayIn, type Card, type Listing, type Source, type Title } from '../lib/api';
   import { onDestroy } from 'svelte';
   import Icon from '../lib/Icon.svelte';
   import { keep, recall } from '../lib/keep';
+  import { letIn } from '../lib/letIn';
   import Notice from '../lib/Notice.svelte';
   import { browseLangs } from '../lib/prefs.svelte';
   import { go, route } from '../lib/router.svelte';
@@ -16,7 +17,7 @@
   const AT_ONCE = 5;
   const PATIENCE_MS = 30_000;
 
-  type Row = { source: Source; state: 'waiting' | 'searching' | 'done' | 'failed'; items: Card[]; error: string };
+  type Row = { source: Source; state: 'waiting' | 'searching' | 'done' | 'failed'; items: Card[]; error: string; webView?: string | null };
 
   // With `from`, the search picks the title that one moves to: a card leads to the
   // comparison of the two, and the title itself is left out of what is found.
@@ -73,6 +74,7 @@
     } catch (e) {
       if (leaving.signal.aborted) return;
       row.error = stop.signal.aborted ? 'No answer after 30 seconds.' : message(e);
+      row.webView = wayIn(e);
       row.state = 'failed';
     } finally {
       clearTimeout(timer);
@@ -98,6 +100,7 @@
         return;
       }
     }
+    for (const row of rows) if (row.state === 'failed' && letIn(row.source.id)) row.state = 'waiting';
     // A search left before every source had answered asks the rest now.
     const due = rows.filter((row) => row.state === 'waiting' || row.state === 'searching');
     let next = 0;
@@ -195,7 +198,7 @@
         <span class="tag">{langName(row.source.lang)}</span>
       </div>
       {#if row.state === 'failed'}
-        <Notice error={row.error} retry={() => ask(row)} />
+        <Notice error={row.error} webView={row.webView} retry={() => ask(row)} />
       {:else if row.state === 'done' && row.items.length === 0}
         <p class="muted quiet">Nothing found.</p>
       {:else if row.state === 'done'}
