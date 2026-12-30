@@ -2,7 +2,7 @@
 
 What changed for people who read with Mango, in plain words. Changes to how Mango is built and tested are left out; the release pages list every pull request. Versions follow `MAJOR.MINOR.PATCH`. Notes for versions before 1.5.2 are on the [releases page](https://github.com/apixelsnet/mango/releases).
 
-## Unreleased
+## 1.9.3 — 2026-12-31
 
 ### Added
 - **A web view for sites that check who is asking.** When Cloudflare stops a source, Mango now says so and shows an **Open web view** button right there: you pass the check yourself in a browser on your server, and the source reads the site until it asks again, often after half an hour. It works for sites that want a sign-in too. You find it on every source's page, behind the globe button. It needs the `full` image, or Windows; an admin opens it, unless everyone may bring in extensions.
