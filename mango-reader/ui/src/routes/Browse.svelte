@@ -198,6 +198,17 @@
         </section>
       {/if}
 
+      {#each folders as folder (folder.name)}
+        {#if folder.sources.length}
+          <section>
+            <div class="section-head"><h2 class="display">{folder.name}</h2></div>
+            <ul class="rows">
+              {#each folder.sources as source (source.id)}{@render row(source)}{/each}
+            </ul>
+          </section>
+        {/if}
+      {/each}
+
       <section>
         <div class="section-head">
           <h2 class="display caps">Sources</h2>
@@ -214,17 +225,6 @@
           <Notice>No source matches the languages picked.</Notice>
         {/if}
       </section>
-
-      {#each folders as folder (folder.name)}
-        {#if folder.sources.length}
-          <section>
-            <div class="section-head"><h2 class="display">{folder.name}</h2></div>
-            <ul class="rows">
-              {#each folder.sources as source (source.id)}{@render row(source)}{/each}
-            </ul>
-          </section>
-        {/if}
-      {/each}
     {/if}
   {/if}
 </div>

@@ -75,6 +75,12 @@ const SOURCES = [
   { id: '6', name: 'Plain', lang: 'en', pinned: false, hidden: false, folder: null },
 ].map((s) => ({ pkg: s.id, baseUrl: null, supportsLatest: true, ...s }));
 
+test('folders stand between the pinned sources and the others', async ({ page }) => {
+  await page.route('**/api/sources', (route) => route.fulfill({ json: { sources: SOURCES } }));
+  await page.goto('/#/browse');
+  await expect(page.getByRole('heading', { level: 2 })).toHaveText(['Pinned', 'Weekend & more', 'Sources']);
+});
+
 test.describe('what a search asks', () => {
   // The answers are made up here, which a service worker would pass by.
   test.use({ serviceWorkers: 'block' });
@@ -89,15 +95,18 @@ test.describe('what a search asks', () => {
     });
   });
 
-  test('is the pinned sources, a folder or all of them, picked on Browse', async ({ page }) => {
+  test('is all sources, the pinned ones or a folder, picked on Browse', async ({ page }) => {
     await page.goto('/#/browse');
     const pick = page.getByRole('group', { name: 'Sources to search' });
-    // A folder with nothing to show in the languages picked is not offered.
-    await expect(pick.getByRole('button')).toHaveText(['Pinned', 'Weekend & more', 'All']);
-    await expect(pick.getByRole('button', { name: 'Pinned' })).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByRole('searchbox', { name: 'Search pinned sources' })).toBeVisible();
+    const list = page.getByRole('dialog', { name: 'Search in folder' });
+    await expect(pick.getByRole('button')).toHaveText(['All', 'Pinned', 'Folder']);
+    await expect(pick.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('searchbox', { name: 'Search all sources' })).toBeVisible();
 
-    await pick.getByRole('button', { name: 'Weekend & more' }).click();
+    await pick.getByRole('button', { name: 'Choose a folder' }).click();
+    // A folder with nothing to show in the languages picked is not offered.
+    await expect(list.getByRole('listitem')).toHaveCount(1);
+    await list.getByRole('button', { name: 'Weekend & more 2 sources' }).click();
     await page.getByRole('searchbox', { name: 'Search in Weekend & more' }).fill('naruto');
     await page.keyboard.press('Enter');
     await expect(page.getByText('“naruto” in Weekend & more')).toBeVisible();
@@ -109,34 +118,34 @@ test.describe('what a search asks', () => {
     await expect.poll(() => asked.splice(2).sort()).toEqual(['1', '2', '3', '6']);
     // Words typed and not asked yet go along.
     await page.getByRole('searchbox').fill('bleach');
-    await pick.getByRole('button', { name: 'Weekend & more' }).click();
-    await expect(page.getByText('“bleach” in Weekend & more')).toBeVisible();
+    await pick.getByRole('button', { name: 'Pinned' }).click();
+    await expect(page.getByText('“bleach” in your pinned sources')).toBeVisible();
     await page.getByRole('searchbox').fill('one piece');
     await page.keyboard.press('Enter');
-    await expect(page.getByText('“one piece” in Weekend & more')).toBeVisible();
+    await expect(page.getByText('“one piece” in your pinned sources')).toBeVisible();
 
     // Browse still has what was picked there.
     await page.getByRole('link', { name: 'Browse' }).first().click();
-    await expect(pick.getByRole('button', { name: 'Weekend & more' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(pick.getByRole('button', { name: 'Folder: Weekend & more' })).toHaveAttribute('aria-pressed', 'true');
   });
 
-  test('is the same choice for a title that moves, and the pinned sources when a folder is gone', async ({ page }) => {
+  test('is the same choice for a title that moves, and all sources when a folder is gone', async ({ page }) => {
     await page.goto('/#/search?q=naruto&for=1&in=folder%3AGone');
-    await expect(page.getByText('“naruto” in your pinned sources')).toBeVisible();
-    await expect.poll(() => asked.sort()).toEqual(['1', '2']);
-    await page.getByRole('group', { name: 'Sources to search' }).getByRole('button', { name: 'Weekend & more' }).click();
+    await expect(page.getByText('“naruto” in all sources in your languages')).toBeVisible();
+    await expect.poll(() => asked.sort()).toEqual(['1', '2', '3', '6']);
+    await page.getByRole('group', { name: 'Sources to search' }).getByRole('button', { name: 'Pinned' }).click();
     await expect(page.getByRole('heading', { name: 'Move' })).toBeVisible();
-    await expect(page.getByText('“naruto” in Weekend & more')).toBeVisible();
+    await expect(page.getByText('“naruto” in your pinned sources')).toBeVisible();
     expect(new URLSearchParams(page.url().split('?')[1]).get('for')).toBe('1');
   });
 
-  test('is picked from a list when there are many folders, which stay one button', async ({ page }) => {
+  test('is found in the list by its name when there are many folders', async ({ page }) => {
     const many = Array.from({ length: 14 }, (_, i) => ({ ...SOURCES[5], id: `${i + 10}`, name: `Source ${i + 1}`, folder: `Folder ${i + 1}` }));
     many.push({ ...SOURCES[5], id: '40', name: 'Source 15', folder: 'Series to read when there is nothing new anywhere' });
     await page.route('**/api/sources', (route) => route.fulfill({ json: { sources: [SOURCES[0], ...many] } }));
     await page.goto('/#/browse');
     const pick = page.getByRole('group', { name: 'Sources to search' });
-    await expect(pick.getByRole('button')).toHaveText(['Pinned', 'Folder', 'All']);
+    await expect(pick.getByRole('button')).toHaveText(['All', 'Pinned', 'Folder']);
     const line = (await pick.boundingBox())!;
     expect(line.height).toBeLessThan(60);
 
@@ -158,12 +167,16 @@ test.describe('what a search asks', () => {
     await page.keyboard.press('Enter');
     await expect(page.getByText('“naruto” in Folder 12')).toBeVisible();
     await expect.poll(() => asked).toEqual(['21']);
-    await expect(pick.getByRole('button')).toHaveText(['Pinned', 'Folder 12', 'All']);
+    await expect(pick.getByRole('button')).toHaveText(['All', 'Pinned', 'Folder 12']);
     // A long name does not take a second line.
     await pick.getByRole('button', { name: 'Folder: Folder 12' }).click();
     await list.getByRole('button', { name: /^Series to read/ }).click();
     await expect(page.getByText(/^“naruto” in Series to read/)).toBeVisible();
     expect((await pick.boundingBox())!.height).toBeLessThan(60);
+    // Nor in Classic, whose buttons have frames.
+    await page.evaluate(() => (document.documentElement.dataset.design = 'classic'));
+    expect((await pick.boundingBox())!.height).toBeLessThan(60);
+    await page.evaluate(() => (document.documentElement.dataset.design = 'obi'));
     // Moving a source has the same list.
     await page.goto('/#/browse');
     await page.getByRole('button', { name: 'Move Source 3 to a folder' }).click();

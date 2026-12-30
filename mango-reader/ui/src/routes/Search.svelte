@@ -23,7 +23,7 @@
   // With `from`, the search picks the title that one moves to: a card leads to the
   // comparison of the two, and the title itself is left out of what is found.
   // With `merge`, it picks a title to read as another source of that one.
-  // `within` is the set of sources to search: pinned, a folder or all (lib/scope.ts).
+  // `within` is the set of sources to search: all, pinned or a folder (lib/scope.ts).
   let {
     q,
     from = null,

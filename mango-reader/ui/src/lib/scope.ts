@@ -1,4 +1,4 @@
-// Which sources a search asks: the pinned ones, those in a folder, or all of them.
+// Which sources a search asks: all of them, the pinned ones, or those in a folder.
 import type { Source } from './api';
 import type { IconName } from './Icon.svelte';
 import { browseLangs } from './prefs.svelte';
@@ -16,7 +16,7 @@ export type Scope = {
   count: number;
 };
 
-/** Every set of sources there is to choose from. The last one is always all of them. */
+/** Every set of sources there is to choose from. The first one is always all of them. */
 export function scopes(sources: Source[]): (Scope & { sources: Source[] })[] {
   const open = sources.filter((s) => !s.hidden);
   const langs = browseLangs(open);
@@ -27,14 +27,14 @@ export function scopes(sources: Source[]): (Scope & { sources: Source[] })[] {
   for (const s of open) if (s.folder && (s.pinned || s.id === '0' || spoken(s))) filed.set(s.folder, [...(filed.get(s.folder) ?? []), s]);
   const all = open.filter(spoken);
   return [
+    { id: 'all', label: 'All', icon: 'globe', field: 'Search all sources', named: langs.length ? 'all sources in your languages' : 'all your sources', count: all.length, sources: all },
     ...(pinned.length ? [{ id: 'pinned', label: 'Pinned', icon: 'pin' as const, field: 'Search pinned sources', named: 'your pinned sources', count: pinned.length, sources: pinned }] : []),
     ...[...filed]
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([name, sources]) => ({ id: `folder:${name}`, label: name, icon: 'folder' as const, field: `Search in ${name}`, named: name, count: sources.length, sources })),
-    { id: 'all', label: 'All', icon: 'globe', field: 'Search all sources', named: langs.length ? 'all sources in your languages' : 'all your sources', count: all.length, sources: all },
   ];
 }
 
-/** The one asked for. When it is not there, or none was: the pinned sources if there are any, else all of them. */
+/** The one asked for, or all of them when it is not there or none was. */
 export const chosen = <T extends Scope>(from: T[], id: string | null | undefined): T =>
-  from.find((s) => s.id === id) ?? from.find((s) => s.id === 'pinned') ?? from[from.length - 1];
+  from.find((s) => s.id === id) ?? from[0];
