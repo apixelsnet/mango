@@ -55,6 +55,7 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import org.bouncycastle.jce.provider.BouncyCastleProvider
 import org.cef.network.CefCookie
 import org.cef.network.CefCookieManager
@@ -105,8 +106,12 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.locks.ReentrantLock
+import java.util.concurrent.locks.ReentrantReadWriteLock
 import java.util.zip.ZipFile
+import kotlin.concurrent.read
 import kotlin.concurrent.thread
+import kotlin.concurrent.withLock
 import kotlin.io.path.absolutePathString
 import kotlin.system.exitProcess
 
@@ -114,6 +119,9 @@ private const val PROTOCOL = 8
 
 /** The largest picture passed on, in bytes. The core reads no more than this either. */
 private const val MAX_IMAGE = 64 shl 20
+
+/** How long a page that needs the memory for itself waits for the others to finish. */
+private const val ALONE_WAIT_SECONDS = 15L
 private const val HOST_VERSION = "0.10.0"
 private val PKG_NAME = Regex("[A-Za-z0-9_.]+")
 
@@ -171,6 +179,8 @@ private class ApiError(
     message: String,
     /** Seconds the site asked to be left alone for, when it said. */
     val retryAfter: Long? = null,
+    /** The host ran out of memory over it. */
+    val outOfMemory: Boolean = false,
 ) : Exception(message)
 
 private data class Installed(
@@ -805,7 +815,39 @@ private fun <T> call(
         throw ApiError(501, "needs_optional_module", "This source needs a module that is not installed: ${e.message}")
     } catch (e: Throwable) {
         log(e)
-        throw ApiError(502, "source_error", told(e), if (status(e) in setOf(429, 503)) askedToWait(src, started) else null)
+        val wait = if (status(e) in setOf(429, 503)) askedToWait(src, started) else null
+        throw ApiError(502, "source_error", told(e), wait, outOfMemory = causes(e).any { it is OutOfMemoryError })
+    }
+}
+
+/** Pages are fetched side by side; one that needs the memory for itself holds the write side. */
+private val pagesTogether = ReentrantReadWriteLock(true)
+
+/** Sources with a page that did not fit in memory beside others. Theirs go one after another. */
+private val largePages = ConcurrentHashMap.newKeySet<Long>()
+private val largePage = ReentrantLock(true)
+
+/**
+ * Fetches a page of [src]. A source that draws on its pages, or puts their parts in order,
+ * holds each of them unpacked, a few times over: a long strip takes 100 MB and more, and four
+ * at once do not fit. A page that failed for that is fetched again when the others are done.
+ */
+private fun <T> readPage(
+    src: Source,
+    fetch: () -> T,
+): T {
+    try {
+        return if (src.id in largePages) largePage.withLock { pagesTogether.read(fetch) } else pagesTogether.read(fetch)
+    } catch (e: ApiError) {
+        if (!e.outOfMemory) throw e
+    }
+    largePages += src.id
+    // A page that hangs must not keep this one, and all behind it, waiting for long.
+    val alone = pagesTogether.writeLock().tryLock(ALONE_WAIT_SECONDS, TimeUnit.SECONDS)
+    try {
+        return fetch()
+    } finally {
+        if (alone) pagesTogether.writeLock().unlock()
     }
 }
 
@@ -855,6 +897,7 @@ private fun told(e: Throwable): String {
     if (chain.any { it.javaClass.simpleName == "CloudflareBypassException" }) {
         return "The site's Cloudflare check stopped this request, but the solver was not shown one, so it could not help."
     }
+    if (chain.any { it is OutOfMemoryError }) return "This needs more memory than the extension host has."
     val http = chain.firstOrNull { it.javaClass.simpleName == "HttpException" }
         ?: return e.message ?: e.javaClass.simpleName
     if (http.stackTrace.any { it.className.endsWith(".CFClearance") }) {
@@ -1222,7 +1265,12 @@ private fun routeSource(
 
         "image" -> {
             val cover = body.str("cover")
-            val response =
+
+            // Read whole before anything is answered: a source that breaks off half way is an
+            // error then. Passed on as it comes, it would end as a complete, shorter picture.
+            fun read(response: Response): Pair<String?, ByteArray> =
+                response.use { r -> r.header("Content-Type") to call(src, "a picture") { r.body.byteStream().readNBytes(MAX_IMAGE + 1) } }
+            val (type, bytes) =
                 if (cover != null) {
                     // A cover is not a page: sources that build page requests their own
                     // way cannot make one from it. It is fetched the plain way, with
@@ -1233,32 +1281,33 @@ private fun routeSource(
                     // each redirect too (`PublicSockets`).
                     val ownHost = runCatching { URI(src.baseUrl).host }.getOrNull()
                     val client = src.client.newBuilder().socketFactory(PublicSockets(ownHost)).build()
-                    call(src, "a cover") {
-                        val answer = client.newCall(Request.Builder().url(address).headers(src.headers).build()).execute()
-                        if (!answer.isSuccessful) {
-                            answer.close()
-                            val wait = answer.header("Retry-After").takeIf { answer.code == 429 || answer.code == 503 }
-                            throw ApiError(502, "source_error", "HTTP ${answer.code} for the cover", retryAfter(wait, Instant.now()))
-                        }
-                        answer
-                    }
+                    read(
+                        call(src, "a cover") {
+                            val answer = client.newCall(Request.Builder().url(address).headers(src.headers).build()).execute()
+                            if (!answer.isSuccessful) {
+                                answer.close()
+                                val wait = answer.header("Retry-After").takeIf { answer.code == 429 || answer.code == 503 }
+                                throw ApiError(502, "source_error", "HTTP ${answer.code} for the cover", retryAfter(wait, Instant.now()))
+                            }
+                            answer
+                        },
+                    )
                 } else {
                     val target = pageFrom(body.obj("page") ?: bad("page or cover"))
-                    call(src, "page ${target.index + 1}") {
-                        if (target.imageUrl.isNullOrEmpty()) target.imageUrl = src.getImageUrl(target)
-                        src.getImage(target)
+                    readPage(src) {
+                        read(
+                            call(src, "page ${target.index + 1}") {
+                                if (target.imageUrl.isNullOrEmpty()) target.imageUrl = src.getImageUrl(target)
+                                src.getImage(target)
+                            },
+                        )
                     }
                 }
-            response.use { r ->
-                // Read whole before anything is answered: a source that breaks off half way is an
-                // error then. Passed on as it comes, it would end as a complete, shorter picture.
-                val bytes = call(src, "a picture") { r.body.byteStream().readNBytes(MAX_IMAGE + 1) }
-                if (bytes.isEmpty()) throw ApiError(502, "source_error", "The source sent an empty picture")
-                if (bytes.size > MAX_IMAGE) throw ApiError(502, "source_error", "The picture is larger than Mango reads")
-                ex.responseHeaders.add("Content-Type", r.header("Content-Type") ?: "application/octet-stream")
-                ex.sendResponseHeaders(200, bytes.size.toLong())
-                ex.responseBody.use { it.write(bytes) }
-            }
+            if (bytes.isEmpty()) throw ApiError(502, "source_error", "The source sent an empty picture")
+            if (bytes.size > MAX_IMAGE) throw ApiError(502, "source_error", "The picture is larger than Mango reads")
+            ex.responseHeaders.add("Content-Type", type ?: "application/octet-stream")
+            ex.sendResponseHeaders(200, bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
         }
 
         else -> {

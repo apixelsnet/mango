@@ -302,3 +302,15 @@ Some of the runtime's Android classes only throw, or lack methods. All 1,840 ext
 Fixed by it: sources that draw text on their pages, that turn or mirror the tiles of a scrambled page, whose chapters are PDFs, and that take a key or a page list from a web view. JPEG 2000 and JBIG2 pictures inside a PDF stay blank.
 
 Not covered: what needs a real screen (dialogs, a view drawn to a picture), video frames, and Cronet, the browser's network library, which a few extensions load as a file of their own.
+
+All 1,840 were then tried again through Mango itself, in the finished image, as a reader would: store, install with its signature check, search, title, chapter, page, cover, remove. Every one installs.
+
+## Pages that need much memory (2026-12-30, host 0.10.0)
+
+A source that draws on its pages, or puts their parts in order, holds each one unpacked a few times over. A long strip takes 100 MB and more that way, and the host's heap is 256 MB, so with four to six pages asked for at once some failed with "Java heap space".
+
+- A page that failed for lack of memory is fetched again when the others are done, with new ones held back meanwhile. From then on that source's pages go one after another, until the host starts again. Other sources are not slowed.
+- It waits 15 seconds at most for the others, so a page that hangs does not hold up the rest.
+- A page too large even alone says so: "This needs more memory than the extension host has."
+
+Checked against seven such sources with six pages at once and an empty page cache: 71 of 71 came, five of them on the second try. Before, with four at once, half the pages of two of them failed.
