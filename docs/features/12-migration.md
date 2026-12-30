@@ -32,7 +32,7 @@ No change to the host protocol, and no new table.
 ## Notes
 
 - The old title's source is never asked, so a title whose extension is not installed can be moved.
-- The search is the one behind "Search all sources": pinned sources, or those in the languages picked on Browse.
+- The search is the one on Browse: the sources in the languages picked there. The pinned ones or a folder can be picked instead.
 - The title being moved is left out of the results. Another title of the same source can be picked.
 
 ## Result (2026-10-10) — built

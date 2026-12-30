@@ -1,14 +1,26 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import WayIn from './WayIn.svelte';
 
   // One place for the three things a screen says instead of its content:
   // still loading, it failed, there is nothing here.
   let {
     loading = false,
     error = null,
+    webView = null,
+    where = 'elsewhere',
     retry,
     children,
-  }: { loading?: boolean; error?: string | null; retry?: () => void; children?: Snippet } = $props();
+  }: {
+    loading?: boolean;
+    error?: string | null;
+    /** The source whose web view may help with the error. */
+    webView?: string | null;
+    /** Where this stands: on the source's own page the web view's button is in sight. */
+    where?: 'elsewhere' | 'here';
+    retry?: () => void;
+    children?: Snippet;
+  } = $props();
 </script>
 
 {#if error}
@@ -16,6 +28,7 @@
     <strong>That did not work.</strong>
     <span>{error}</span>
     {#if retry}<button class="btn" onclick={retry}>Try again</button>{/if}
+    {#if webView}<WayIn source={webView} {where} />{/if}
   </div>
 {:else if loading}
   <div class="notice" role="status"><span class="dots" aria-hidden="true"></span>Loading</div>

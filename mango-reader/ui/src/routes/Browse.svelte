@@ -1,13 +1,17 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { session } from '../lib/session.svelte';
   import { get, message, send, type Installed, type Source } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
   import { keep, recall } from '../lib/keep';
+  import MoveToFolder from '../lib/MoveToFolder.svelte';
   import Notice from '../lib/Notice.svelte';
   import { browseLangs, setPref } from '../lib/prefs.svelte';
   import { go } from '../lib/router.svelte';
+  import { chosen as chosenOf, scopes } from '../lib/scope';
+  import SearchIn from '../lib/SearchIn.svelte';
   import { fail } from '../lib/undoing.svelte';
-  import { langName, takesFocus } from '../lib/util';
+  import { langName } from '../lib/util';
 
   // What was here last time shows at once; the sources are then asked for again.
   let sources = $state<Source[]>(recall('sources') ?? []);
@@ -16,6 +20,8 @@
   let showHidden = $state(false);
   let picking = $state(false);
   let words = $state('');
+  // What the field searches, as picked last while Mango was open.
+  let within = $state(recall<string>('searchIn') ?? null);
 
   const langs = $derived([...new Set(sources.filter((s) => s.id !== '0').map((s) => s.lang))].sort());
   const chosen = $derived(browseLangs(sources));
@@ -31,9 +37,10 @@
       .sort((a, b) => a.localeCompare(b))
       .map((name) => ({ name, sources: shown.filter((s) => !s.pinned && s.folder === name) })),
   );
-  // The source whose folder is being picked, and the name typed for it.
-  let filing = $state<string | null>(null);
-  let folderName = $state('');
+  // The source whose folder is being picked.
+  let filing = $state<Source | null>(null);
+  const choices = $derived(scopes(sources));
+  const scope = $derived(chosenOf(choices, within));
   const hiddenCount = $derived(sources.filter((s) => s.hidden).length);
 
   async function load() {
@@ -62,10 +69,12 @@
   }
   load().then(countUpdates);
 
-  function file(event: SubmitEvent, source: Source) {
-    event.preventDefault();
+  /** The row may stand under another heading by now, with a button of its own: the focus goes along. */
+  async function filed() {
+    const id = filing?.id;
     filing = null;
-    change(source, { folder: folderName.trim() || null });
+    await tick();
+    document.getElementById(`folder-of-${id}`)?.focus({ preventScroll: true });
   }
 
   /** Shows a source pinned, hidden or put away at once, and as it was again when Mango refuses. */
@@ -81,11 +90,11 @@
     }
   }
 
-  /** Every source at once: the pinned ones, or those in the languages picked here. */
+  /** Several sources at once: the pinned ones, those in a folder, or those in the languages picked here. */
   function search(event: SubmitEvent) {
     event.preventDefault();
     const text = words.trim();
-    if (text) go('/search?q=' + encodeURIComponent(text));
+    if (text) go(`/search?q=${encodeURIComponent(text)}&in=${encodeURIComponent(scope.id)}`);
   }
 
   const pickLangs = (langs: string[]) => setPref('browse.langs', langs).catch(fail);
@@ -98,29 +107,22 @@
       <strong>{source.name}</strong>
       <span>{source.id === '0' ? 'Files in your local folder' : langName(source.lang)}{source.hidden ? ' · hidden' : ''}{source.folder ? ` · in ${source.folder}` : ''}</span>
     </a>
-    {#if filing === source.id}
-      <form class="filing" onsubmit={(e) => file(e, source)}>
-        <label class="field">
-          <span class="sr">Folder for {source.name}</span>
-          <input bind:value={folderName} list="folders" maxlength="60" placeholder="Folder, or empty for none" use:takesFocus />
-        </label>
-        <button class="btn ink">Put</button>
-        <button class="btn" type="button" onclick={() => (filing = null)}>Cancel</button>
-      </form>
-    {/if}
     <span class="tools">
       <button
         class="btn icon"
-        aria-label="Put {source.name} in a folder"
-        title="Folder"
-        onclick={() => ((filing = filing === source.id ? null : source.id), (folderName = source.folder ?? ''))}
+        id="folder-of-{source.id}"
+        aria-label="Move {source.name} to a folder"
+        aria-haspopup="dialog"
+        title={source.folder ? `Folder: ${source.folder}` : 'Move to folder'}
+        onclick={() => (filing = source)}
       >
-        <Icon name="list" />
+        <Icon name="folder" fill={!!source.folder} />
       </button>
       <button
         class="btn icon spot-on"
         aria-pressed={source.pinned}
         aria-label={source.pinned ? `Unpin ${source.name}` : `Pin ${source.name}`}
+        title={source.pinned ? 'Unpin' : 'Pin to the top'}
         onclick={() => change(source, { pinned: !source.pinned })}
       >
         <Icon name="pin" fill={source.pinned} />
@@ -129,6 +131,7 @@
         class="btn icon"
         aria-pressed={source.hidden}
         aria-label={source.hidden ? `Show ${source.name}` : `Hide ${source.name}`}
+        title={source.hidden ? 'Show in this list' : 'Hide from this list'}
         onclick={() => change(source, { hidden: !source.hidden })}
       >
         <Icon name={source.hidden ? 'eyeoff' : 'eye'} />
@@ -155,10 +158,13 @@
     </div>
   </div>
 
-  <form class="field" role="search" onsubmit={search}>
-    <Icon name="search" size={18} stroke={3} />
-    <input type="search" bind:value={words} placeholder="Search all sources" aria-label="Search all sources" enterkeyhint="search" />
-  </form>
+  <div class="pick">
+    <form class="field" role="search" onsubmit={search}>
+      <Icon name="search" size={18} stroke={3} />
+      <input type="search" bind:value={words} placeholder={scope.field} aria-label={scope.field} enterkeyhint="search" />
+    </form>
+    <SearchIn {choices} current={scope.id} onpick={(id) => ((within = id), keep('searchIn', id))} />
+  </div>
 
   <Notice {loading} {error} retry={load} />
 
@@ -192,6 +198,17 @@
         </section>
       {/if}
 
+      {#each folders as folder (folder.name)}
+        {#if folder.sources.length}
+          <section>
+            <div class="section-head"><h2 class="display">{folder.name}</h2></div>
+            <ul class="rows">
+              {#each folder.sources as source (source.id)}{@render row(source)}{/each}
+            </ul>
+          </section>
+        {/if}
+      {/each}
+
       <section>
         <div class="section-head">
           <h2 class="display caps">Sources</h2>
@@ -208,26 +225,30 @@
           <Notice>No source matches the languages picked.</Notice>
         {/if}
       </section>
-
-      {#each folders as folder (folder.name)}
-        {#if folder.sources.length}
-          <section>
-            <div class="section-head"><h2 class="display">{folder.name}</h2></div>
-            <ul class="rows">
-              {#each folder.sources as source (source.id)}{@render row(source)}{/each}
-            </ul>
-          </section>
-        {/if}
-      {/each}
-      <datalist id="folders">
-        {#each folders as folder (folder.name)}<option value={folder.name}></option>{/each}
-      </datalist>
     {/if}
   {/if}
 </div>
 
+{#if filing}
+  {@const source = filing}
+  <MoveToFolder
+    {source}
+    folders={folders.map(({ name }) => ({ name, count: sources.filter((s) => s.folder === name).length }))}
+    onmove={(folder) => change(source, { folder })}
+    onclose={filed}
+  />
+{/if}
+
 <style>
+  .pick {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px 20px;
+  }
+
   form {
+    flex: 1 1 260px;
     max-width: 560px;
   }
 
@@ -240,15 +261,5 @@
     position: absolute;
     top: -10px;
     right: -10px;
-  }
-
-  .filing {
-    display: flex;
-    flex: 1 1 260px;
-    gap: 8px;
-  }
-
-  .filing .field {
-    flex: 1;
   }
 </style>

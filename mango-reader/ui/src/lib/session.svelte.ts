@@ -5,7 +5,7 @@ import { forgetAll, noteWho } from './offline';
 import { dropAll } from './unsent';
 import { turnOff } from './push';
 
-type Status = { login: boolean; setup: boolean; setupCode: boolean; signup: boolean; signedIn: boolean; named: boolean; name: string | null; id?: number; admin: boolean; limited?: boolean; account?: string; password?: boolean; passkeys?: boolean; provider?: string };
+type Status = { login: boolean; setup: boolean; setupCode: boolean; signup: boolean; signedIn: boolean; named: boolean; name: string | null; id?: number; admin: boolean; limited?: boolean; webView?: boolean; account?: string; password?: boolean; passkeys?: boolean; provider?: string };
 
 export const session = $state({
   /** False until Mango has said who we are. */
@@ -36,6 +36,8 @@ export const session = $state({
   provider: null as string | null,
   /** An admin set limits on this account, and looks after its extensions. */
   limited: false,
+  /** Whether this account may open a source's site in a web view, and this Mango has one. */
+  webView: false,
   /** Where this reader's account is kept, when whoever runs this Mango keeps one: their plan, billing and the like. */
   account: null as string | null,
 });

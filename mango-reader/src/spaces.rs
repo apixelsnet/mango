@@ -27,6 +27,7 @@ use crate::{
     trackers::Trackers,
     updates::Updates,
     version::Releases,
+    web_view::WebViews,
 };
 use std::{
     collections::HashMap,
@@ -42,6 +43,7 @@ pub struct Shared {
     pub db: Db,
     pub releases: Arc<Releases>,
     pub host: Arc<Host>,
+    pub web_views: Arc<WebViews>,
     pub local: Local,
     pub data_dir: PathBuf,
     /// The page cache cap, shared by every account.
@@ -153,6 +155,7 @@ impl Spaces {
             auth: self.auth.clone(),
             releases: shared.releases.clone(),
             host: shared.host.clone(),
+            web_views: shared.web_views.clone(),
             stores,
             titles,
             images,

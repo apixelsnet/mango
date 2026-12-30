@@ -14,11 +14,26 @@ Suwayomi-Server
   names as SUWAYOMI_VERSION; the same file lists what was removed. The jar carries
   further libraries, each under its own license.
 
+  Twelve of its classes are in `mango-host.jar` as well, with methods of Mango's
+  added or put in place of theirs: Canvas, Paint, Bitmap, Typeface and Rect of
+  android.graphics, android.text.TextLine, Preference and MultiSelectListPreference
+  of androidx.preference, KcefWebViewProvider with its LoadHandler and
+  CefWebResourceRequest of xyz.nulldev.androidcompat.webkit, and
+  app.cash.quickjs.QuickJs. The additions are in
+  `mango-extension-host/android/patch` of Mango's source, and are under the
+  Mozilla Public License 2.0 as well.
+
 Bouncy Castle
   The extension host's `bcprov.jar`, beside `runtime.jar`, is the Legion of the
   Bouncy Castle's signed provider jar, unchanged, at the version Mango's
   `Dockerfile` names as BCPROV_VERSION. It is under the MIT license; the text is
   inside the jar at META-INF/LICENSE.md.
+
+Apache PDFBox
+  The extension host's `pdfbox.jar` is Apache PDFBox with its FontBox and IO parts,
+  three jars made into one and otherwise unchanged, at the version Mango's
+  `Dockerfile` names as PDFBOX_VERSION. It is under the Apache License 2.0; its own
+  notice is inside the jar at META-INF/NOTICE.
 
 The programs and the web UI
   `mango` and `mango-desktop` are built from Rust crates, and the web UI inside

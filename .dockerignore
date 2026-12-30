@@ -4,6 +4,7 @@
 !NOTICE
 !mango-reader
 !mango-desktop
+!mango-extension-host/android
 !mango-extension-host/src
 **/target
 **/node_modules

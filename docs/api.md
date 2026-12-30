@@ -6,7 +6,7 @@ Every screen of Mango talks to the server through `/api`, and scripts can use th
 
 **Versions.** `GET /api/version` says which version of the API this is, as `api`; it is `1`. Within a version, routes and fields are only added: ignore a field you do not know. Taking one away, renaming it or changing what it means makes the number higher, and the changelog says so.
 
-**Shape.** Bodies are JSON unless a route says otherwise. Changes are `POST`, `PUT` or `DELETE`. A failure answers `{"error": {"code", "message"}}` with an HTTP status that fits. Ids are numbers, except source ids, which are 64-bit and travel as strings. Times are seconds since 1970 unless a field says otherwise. Field names are camelCase.
+**Shape.** Bodies are JSON unless a route says otherwise. Changes are `POST`, `PUT` or `DELETE`. A failure answers `{"error": {"code", "message"}}` with an HTTP status that fits; `webView` beside them names a source whose web view may help, because its site checks who asks or wants a sign-in. Ids are numbers, except source ids, which are 64-bit and travel as strings. Times are seconds since 1970 unless a field says otherwise. Field names are camelCase.
 
 **Admins.** Accounts, invitations and the solver need an admin. Who may set the proxy depends on `MANGO_PROXY_SETTING`. Bringing in an extension that no account has yet needs an admin unless `MANGO_ANYONE_INSTALLS` is on. Feature doc 09 has the details.
 
@@ -88,6 +88,10 @@ A test in `api.rs` checks that every route the server answers is listed here.
 | `PUT /api/sources/{id}` | Pins, hides or files a source: `{pinned, hidden, folder}` |
 | `GET /api/sources/{id}/preferences` | What a source lets its user set |
 | `PUT /api/sources/{id}/preferences` | Changes one: `{position, key, value}` (admin where only admins bring in extensions) |
+| `POST /api/sources/{id}/web-view` | Opens the source's site in a browser on the server: `{width, height, scale}`, answers `{id}`. For whoever may change the source's preferences, without limits; an account has one open at a time |
+| `GET /api/web-views/{view}` | What is new on the page since `?after=` and `?seen=`, waiting up to 20 seconds for it: a length in four bytes, that much JSON, and the changed part of the picture as a JPEG |
+| `POST /api/web-views/{view}` | What the reader did: `{events: [{type, x, y, …}]}`; the types are in the host's `openapi.yaml` |
+| `DELETE /api/web-views/{view}` | Closes it; the source keeps the site's cookies |
 | `GET /api/sources/{id}/filters` | What a source's search can be narrowed by |
 | `GET /api/sources/{id}/{kind}` | `popular`, `latest` or `search`; `?page=`, `?q=`, `?filters=` |
 
@@ -117,7 +121,7 @@ A test in `api.rs` checks that every route the server answers is listed here.
 | `GET /api/manga/{id}/migrate/{to}` | The title beside the one it would move to |
 | `POST /api/manga/{id}/migrate/{to}` | Moves or copies the title's place, progress and links |
 | `GET /api/chapters/{id}` | What the reader needs to open a chapter |
-| `GET /api/chapters/{id}/pages` | How many pages it has |
+| `GET /api/chapters/{id}/pages` | How many pages it has. This route and the two below answer 429 `source_busy`, with how long to wait in the message, while the source's site asks for fewer requests |
 | `POST /api/chapters/{id}/pages/reload` | Fetches the page list again from the source |
 | `GET /api/chapters/{id}/pages/{index}` | One page image; `?light=1` for a smaller JPEG |
 | `PUT /api/chapters/{id}/progress` | Saves where the reader is: `{page, read}` |

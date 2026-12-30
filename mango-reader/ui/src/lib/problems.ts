@@ -2,6 +2,7 @@ import type { Problem, ProblemKind } from './api';
 
 const SAYS: Partial<Record<ProblemKind, string>> = {
   down: 'The site cannot be reached, or answers with an error',
+  check: 'The site requires verification',
   blocked: 'The site turns this server away',
   busy: 'The site asks for fewer requests',
   slow: 'No answer in time',

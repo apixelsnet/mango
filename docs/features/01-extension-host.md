@@ -29,20 +29,20 @@ Extensions are compiled Kotlin. They call OkHttp, Jsoup, kotlinx.serialization a
 
 ## How the runtime is taken
 
-Not by copying source. The build downloads that server's release jar (named in the `Dockerfile` and `NOTICE`) at a pinned version and sha256, deletes the parts the host never touches, and ships the rest as `runtime.jar`. Our own code is one small jar beside it.
+Not by copying source. The build downloads that server's release jar (named in the `Dockerfile` and `NOTICE`) at a pinned version and sha256, deletes the parts the host never touches, and ships the rest as `runtime.jar`. Our own code is one small jar beside it, with the Android classes the runtime leaves unfinished (see the last section). Apache PDFBox is a fourth jar, for sources whose chapters are PDFs.
 
 - Removed: embedded browser (JCEF), web server, GraphQL, databases, web UI, tray, Android framework resources. 183 MB becomes 135 MB. Until host 0.7.1 the JS engine (GraalVM) went too, and it was 99 MB. Bouncy Castle goes too, for its signed jar beside it (see below).
 - Kept and used: Android compatibility layer, source API, network stack, extension loaders, config.
 - Our code (`mango-extension-host/src/`) starts only that runtime and serves the protocol. It never starts that server.
-- Upgrading the runtime is a version and hash bump in the `Dockerfile` (at the repository root since step 9; `--target host` builds the host alone, `--target jars` its two jars), followed by the smoke test.
+- Upgrading the runtime is a version and hash bump in the `Dockerfile` (at the repository root since step 9; `--target host` builds the host alone, `--target jars` its jars), followed by the smoke test.
 - Cost: our code calls the runtime's internals (`PackageTools`, `AndroidManifestParser`, `createAppModule`, `ServerConfig`). A new release of it can rename them; the smoke test catches that.
 - The strip list is by trial: removing a package that something still references fails at start-up or on first use. Extend it only with the smoke test passing.
 
-License: the runtime jar is MPL-2.0, some parts Apache-2.0. We ship it unmodified apart from deleted entries and point to its source tag.
+License: the runtime jar is MPL-2.0, some parts Apache-2.0. We ship it unmodified apart from deleted entries and point to its source tag. Twelve of its classes are in our own jar with methods added or replaced; `NOTICE` says which and where the additions are.
 
-## Protocol (version 7, frozen)
+## Protocol (version 8, frozen)
 
-The protocol is at version 7 (2026-11-15); each version after 3 has a section of its own below: 4 under "Install says what was asked for", 5 under "Filters", 6 under "A title's own address", 7 under "Install takes the checked file". A change to it is a new version, made on both sides at once.
+The protocol is at version 8 (2026-12-30); each version after 3 has a section of its own below: 4 under "Install says what was asked for", 5 under "Filters", 6 under "A title's own address", 7 under "Install takes the checked file", 8 under "A site that asks for fewer requests". A change to it is a new version, made on both sides at once.
 
 Version 3 (2026-10-11, host 0.5.0) changed one thing: preferences answer and take a change, where they were reserved; see below.
 
@@ -155,6 +155,8 @@ Not checked: a real FlareSolverr against a real Cloudflare check.
 
 **When the solver is turned down (2026-10-29).** A site whose Cloudflare bans the solver's address made the solver answer 500, and the runtime kept only that status: the reader saw "HTTP error 500" under a Java class name. The host now finds that case in the failure's chain and says the site's Cloudflare check stopped the request and may be blocking the server. Any other error status a site answers reads "The site answered HTTP <n>". The protocol did not change.
 
+**When the solver is shown no check (2026-12-30).** Some sites check the source and let the solver's browser in, which then has no cookie to hand on. The reader saw the name of a Java class; now it says what happened. A cover may only come from a public address or the source's own server, so the smoke test's stand-ins are the server of a second extension, `MANGO_SMOKE_SERVER_PKG`.
+
 The core sends every 502 and 504 out as 503, same JSON body. A proxy in front (Cloudflare's, for one) replaced a 502's body with its own page, so a hosted reader saw only "Mango answered 502". The host still answers the core 502 and 504, as the protocol says.
 
 Checked on Linux: the host's `smoke.py` has a third stand-in step where the solver turns a check down and the message is read back; the core's tests and `smoke.py` pass with the new status. Not checked: the answer through Cloudflare's proxy itself, until a hosted instance runs it.
@@ -173,7 +175,7 @@ Some sites turn away the address a server goes out from, a cloud host's for one,
 - A SOCKS5 proxy that turns the name and password down reads "The proxy at host:port turned its name and password down"; one that wants them when none are set, "The proxy at host:port wants a name and password".
 - The HTTP contract did not change.
 
-Not covered: the solver keeps its own way out (the runtime sends it no proxy), so a site behind both a ban and a check still fails; the web view's browser does not use it either.
+Not covered: the solver keeps its own way out (the runtime sends it no proxy), so a site behind both a ban and a check still fails there. The web view's browser goes through the proxy since host 0.10.0 (feature 16).
 
 Checked on Linux. Core tests check the tidying and what is refused; the core's `smoke.py` sets it, reads it back, has a bad one refused and a reader turned away. The host's `smoke.py` stands in for a proxy: a named site went through it, another went straight out. End to end, on a core with a real store and a real extension whose site turns the hosted instances away, behind a logging CONNECT proxy: popular, a cover, a title with its chapters, a chapter's pages and a page all came through, and every request went through the proxy (the site's API and its image host); a dead proxy answered 503 with the sentence above; a proxy for other sites left the source going out directly; taking it away worked. In a browser: the card loads the setting, shows why a value is refused, saves a tidied one that is still there after a reload, saves on Enter, and fits a phone; the source's page showed the proxy's sentence and, with the proxy taken away, its titles.
 
@@ -189,6 +191,7 @@ About 40 extensions open a web view. The runtime has one, built on a Chromium (J
 - The host, the browser and a lent display share a process group, so a host that has to be killed takes them along.
 - `java -cp mango-host.jar:runtime.jar mango.host.MainKt check-webview` opens a page in a web view, runs a script in it and prints `MANGO_WEBVIEW_OK` or `MANGO_WEBVIEW_FAILED`. It serves nothing and needs no token.
 - The HTTP contract did not change: still protocol 2.
+- A person can open a source's site in it since host 0.10.0: feature 16.
 
 Checked with `check-webview`: on Linux in a throwaway container with the libraries and a virtual display, inside the `full` image with its trimmed Java, and on Windows with Java 24. Each downloaded the browser (529 MB on Linux, 572 MB on Windows), loaded a page and got the script's answer back. A second start took 1.2 s on Linux. With the browser up, everything in the container together held about 920 MB, shared memory counted more than once. The whole smoke test of the core passes against the `full` image, where the host runs under `xvfb-run`.
 
@@ -268,3 +271,47 @@ A cover's address comes from the source's site and was fetched as given, with th
 - **A host that dies soon after it started counts as failed wherever that is noticed**, so the wait before the next start grows as it was meant to. Its child processes go with it.
 
 Checked on Linux: `smoke.py` of the host and of the core; a picture cut off half way asked of eight sources, an error from each; and a list cut in half, after which the extension still answered.
+
+## A site that asks for fewer requests (2026-12-30, host 0.10.0, protocol 8)
+
+A site that answers 429 is left alone for a while. A reader reported a source that answered 429 for hours: Mango had not remembered the refused page list, so every picture of an open chapter asked for it again, 42 times in 21 seconds, which keeps a site's limit from ever running out.
+
+- The host answers `retryAfter`, the seconds of the site's `Retry-After` header, as a number or a date. A source never sees that header: the runtime closes a failed answer and keeps only its status. The host listens in the runtime's own client, from which every source builds its own.
+- The core (`host.rs`, `Rest`) leaves the source alone for that long, up to an hour; without the header for 30 seconds, then 1, 2 and 5 minutes when it is refused again. The wait is the site's, so all accounts share it. Calls made meanwhile are answered at once, with how long is left, and never reach the site. A success ends it, and 15 quiet minutes start the count again.
+- Only page lists wait. A search, a list or a title someone asks for by hand still goes to the site.
+- The last page list of a chapter is kept beside its pages (`list.json`), and used while the source cannot give a new one: the pictures are mostly on another server than the list.
+- Downloads of a source at rest are held, and use up none of a chapter's tries.
+- The log names the source and what was asked of it: `a source failed: <name> (<language>, <id>), page list of <chapter>: ...`, with every cause of the failure and without the frames that are the same each time.
+
+Checked with a stand-in source that always answers 429, a chapter opened before and one never opened, and with the reported extension itself against its site.
+
+## Android classes the runtime leaves unfinished (2026-12-30, host 0.10.0)
+
+Some of the runtime's Android classes only throw, or lack methods. All 1,840 extensions of a public store were tried to find which ones matter: installed, then filters, settings, popular, latest, search, a title, its pages, one page and a cover, each in a shut-in container. Every extension's calls were also compared with what the runtime has, which finds the gaps no site can show.
+
+- `mango-extension-host/android/add` holds whole classes: `RectF`, `Path`, `Matrix`, `Point`, color filters, `SpannableString` and its spans, `PdfRenderer`, `LocaleList`, and the text sorting and searching of `android.icu`, which the runtime carries under another name.
+- `mango-extension-host/android/patch` holds methods merged into the runtime's own `Canvas`, `Paint`, `Bitmap`, `Typeface`, `Rect`, `TextLine` and two settings classes by `Merge.java` during the build. Nothing of the runtime's source is copied. Both kinds go into `mango-host.jar`, which comes first on the class path.
+- Wrong before, not only missing: `Canvas.rotate` took degrees for radians, outlined text used another layout than the filled text, and font measures had the wrong sign.
+- The web view, with the same kind of patch on the runtime's `KcefWebViewProvider` and two classes inside it:
+  - A script given to a page got the word `return` before it, so one made of statements never ran, and one without a value never answered; the extension waited until its time was up. The browser's own `Runtime.evaluate` runs it now, and the answer is JSON, or `null`, as on a phone.
+  - A page's start and end were told for every frame inside it too, and with no address when the browser had let go of the frame by then, which stopped the extension's own code. Only the page itself counts now, and its address is kept.
+  - Every script and picture of a page was marked as a request for the page itself (`isForMainFrame`). Only the page's document is now.
+- A script a source runs itself gets a thread with a 16 MB stack (`DeepScript`). The host's own threads have 512 KB, to spare memory, and some sites' scripts overflowed that.
+- `Check.java` draws with them and compares pixels, and runs a few scripts; the build stops when one is wrong.
+- After a runtime upgrade the build stops if a method a patch stands on is gone. A patch the runtime has made unnecessary can be deleted.
+
+Fixed by it: sources that draw text on their pages, that turn or mirror the tiles of a scrambled page, whose chapters are PDFs, and that take a key or a page list from a web view. JPEG 2000 and JBIG2 pictures inside a PDF stay blank.
+
+Not covered: what needs a real screen (dialogs, a view drawn to a picture), video frames, and Cronet, the browser's network library, which a few extensions load as a file of their own.
+
+All 1,840 were then tried again through Mango itself, in the finished image, as a reader would: store, install with its signature check, search, title, chapter, page, cover, remove. Every one installs.
+
+## Pages that need much memory (2026-12-30, host 0.10.0)
+
+A source that draws on its pages, or puts their parts in order, holds each one unpacked a few times over. A long strip takes 100 MB and more that way, and the host's heap is 256 MB, so with four to six pages asked for at once some failed with "Java heap space".
+
+- A page that failed for lack of memory is fetched again when the others are done, with new ones held back meanwhile. From then on that source's pages go one after another, until the host starts again. Other sources are not slowed.
+- It waits 15 seconds at most for the others, so a page that hangs does not hold up the rest.
+- A page too large even alone says so: "This needs more memory than the extension host has."
+
+Checked against seven such sources with six pages at once and an empty page cache: 71 of 71 came, five of them on the second try. Before, with four at once, half the pages of two of them failed.

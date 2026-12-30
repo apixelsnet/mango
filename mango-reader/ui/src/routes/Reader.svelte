@@ -8,7 +8,7 @@
   import { aheadFor, marginFor, stopwatch, timing } from '../lib/pace.svelte';
   import { name } from '../lib/named.svelte';
   import { flushSync, tick, untrack } from 'svelte';
-  import { get, message, send, type PageMark, type ReaderInfo } from '../lib/api';
+  import { get, message, NO_VIEW, send, wayIn, type PageMark, type ReaderInfo } from '../lib/api';
   import Sure from '../lib/Sure.svelte';
   import { hold, sent, worthHolding } from '../lib/unsent';
   import { session } from '../lib/session.svelte';
@@ -40,6 +40,7 @@
   import { pref, prefs, setPref } from '../lib/prefs.svelte';
   import { chapterRange, takesFocus } from '../lib/util';
   import { go, rename, route, up } from '../lib/router.svelte';
+  import WayIn from '../lib/WayIn.svelte';
   import Zones from '../lib/Zones.svelte';
   import Focus from '../lib/obi/Focus.svelte';
   import { away, enters } from '../lib/obi/moving';
@@ -82,6 +83,7 @@
   // Where taps turn the page, drawn over it: by itself the first time an account reads, and when asked.
   let zones = $state(false);
   let error = $state<string | null>(null);
+  let webView = $state<string | null>(null);
   let note = $state('');
   let flash = $state('');
   /** What flashes is the name of the chapter that begins: in Obi it comes on the band. */
@@ -97,6 +99,8 @@
   let again = $state<Record<number, number>>({});
   let waiting = $state<Record<number, boolean>>({});
   let why = $state<Record<number, string>>({});
+  /** The source whose web view may help a page that did not load. */
+  let doors = $state<Record<number, string>>({});
   // The list of keys, over the page.
   let help = $state(false);
   // The page under the slider while it is being dragged.
@@ -325,6 +329,7 @@
       open((await counting).count);
       counted = true;
     } catch (e) {
+      webView = wayIn(e);
       if (!ready) error = message(e);
       // Open on the count kept from before: the next chapter can still be added after it.
       else counted = true;
@@ -828,7 +833,11 @@
     fetch(src(i))
       .then(async (response) => {
         if (response.ok) why[i] = 'The picture came but could not be shown.';
-        else why[i] = (await response.json().catch(() => null))?.error?.message ?? `Mango answered ${response.status}.`;
+        else {
+          const said = (await response.json().catch(() => null))?.error;
+          why[i] = said?.message ?? `Mango answered ${response.status}.`;
+          doors[i] = said?.webView ?? (said?.code === 'site_check' ? NO_VIEW : '');
+        }
       })
       .catch(() => (why[i] = 'Mango did not answer.'));
   }
@@ -839,6 +848,7 @@
     loaded[i] = false;
     slow[i] = false;
     why[i] = '';
+    doors[i] = '';
   }
 
   /** Every page that failed or is stuck, loaded again: R, or coming back online. */
@@ -1444,6 +1454,7 @@
     <div class="tools">
       <button class="btn ink" onclick={() => retry(i)}><Icon name="refresh" size={16} />Try again</button>
       {#if failures > 1}<button class="btn" onclick={retryAll}>Try all {failures} again</button>{/if}
+      {#if doors[i]}<WayIn source={doors[i]} />{/if}
     </div>
   </div>
 {/snippet}
@@ -1462,6 +1473,7 @@
         <span>{error}</span>
         <div class="tools">
           <button class="btn" onclick={() => ((error = null), load())}>Try again</button>
+          {#if webView}<WayIn source={webView} />{/if}
           <a class="btn" href={info ? `#/title/${info.mangaId}` : '#/'}>Back</a>
         </div>
       </div>

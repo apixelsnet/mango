@@ -11,12 +11,13 @@ use crate::{
     error::{AppError, Result},
     host::{Call, Host},
     local::{self, Local},
+    problems,
     titles::{fnv, wire_chapter, WirePage, CUSTOM_COVER},
 };
 use axum::body::Bytes;
 use reqwest::Method;
 use rusqlite::{params, OptionalExtension};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
@@ -141,6 +142,14 @@ struct PageList {
     fetched: Instant,
     source: i64,
     pages: Arc<Vec<WirePage>>,
+}
+
+/// A chapter's page list as it is kept beside its pages, for when its source cannot be asked.
+#[derive(Serialize, Deserialize)]
+struct OldList<'a> {
+    /// The source's own key for the chapter, so a list is never taken for another chapter's.
+    chapter: Cow<'a, str>,
+    pages: Cow<'a, [WirePage]>,
 }
 
 /// One lock per key, so two requests for the same file fetch it once.
@@ -585,8 +594,9 @@ impl Images {
                     self.stash(file, image.bytes.clone()).await;
                     return Ok(image);
                 }
-                // The addresses in an old list may have run out; ask for new ones once.
-                Err(_) if !fresh && !retry => retry = true,
+                // The addresses in an old list may have run out; ask for new ones once. Not when
+                // the site asks for fewer requests: new addresses would not change that.
+                Err(e) if !fresh && !retry && problems::kind(&e) != problems::BUSY => retry = true,
                 Err(e) => return Err(e),
             }
         }
@@ -729,6 +739,16 @@ impl Images {
         })
     }
 
+    /// The sources left alone because their site asked for fewer requests, and for how much longer.
+    pub fn at_rest(&self) -> Vec<(i64, Duration)> {
+        self.host.at_rest()
+    }
+
+    /// Where the last page list of a chapter is kept, with its pages and for as long as they are.
+    fn old_list(&self, chapter: i64) -> PathBuf {
+        self.cache.join("pages").join(chapter.to_string()).join("list.json")
+    }
+
     /// The pages of a chapter, with the source to ask for them. The flag tells whether the list was fetched just now.
     async fn page_list(&self, chapter: i64, renew: bool) -> Result<(i64, Arc<Vec<WirePage>>, bool)> {
         let usable = |list: &PageList| list.fetched.elapsed() < if renew { LIST_RETRY_AGE } else { LIST_TTL };
@@ -749,8 +769,17 @@ impl Images {
             pages: Vec<WirePage>,
         }
         let (source, wire) = self.db.call(move |conn| wire_chapter(conn, chapter)).await?;
-        let opts = Call { source: Some(source), ..Call::default() };
-        let got: Pages = self.host.call(Method::POST, &format!("/sources/{source}/pages"), Some(&json!({ "chapter": wire })), opts).await?;
+        let opts = Call { source: Some(source), rests: true, ..Call::default() };
+        let got: Pages = match self.host.call(Method::POST, &format!("/sources/{source}/pages"), Some(&json!({ "chapter": wire })), opts).await {
+            // The pictures are mostly somewhere else than the list, and the addresses in the
+            // last one often still work: a chapter opened before can then be read on.
+            Err(e) if !renew && problems::kind(&e) == problems::BUSY => {
+                let old = read(self.old_list(chapter)).await.and_then(|bytes| serde_json::from_slice::<OldList>(&bytes).ok());
+                let Some(old) = old.filter(|old| old.chapter == wire.url) else { return Err(e) };
+                return Ok((source, Arc::new(old.pages.into_owned()), false));
+            }
+            got => got?,
+        };
         if got.pages.is_empty() {
             return Err(AppError::new(502, "source_error", "The source lists no pages for this chapter"));
         }
@@ -761,6 +790,9 @@ impl Images {
                 Ok(())
             })
             .await?;
+        if let Ok(kept) = serde_json::to_vec(&OldList { chapter: wire.url.as_str().into(), pages: got.pages.as_slice().into() }) {
+            self.stash(self.old_list(chapter), kept.into()).await;
+        }
         let pages = Arc::new(got.pages);
         let mut lists = self.lists.lock().unwrap_or_else(|e| e.into_inner());
         lists.retain(|_, list| list.fetched.elapsed() < LIST_TTL);
@@ -1398,6 +1430,40 @@ mod tests {
         assert_eq!(images.saved(1).await.unwrap(), Some(saved));
         assert_eq!(images.saved(2).await.unwrap(), None, "nothing beside the folder");
         assert_eq!(images.saved(3).await.unwrap(), None, "nothing elsewhere on the disk");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_chapter_opened_before_is_read_on_while_its_source_rests() {
+        let dir = std::env::temp_dir().join(format!("mango-rest-{:08x}", fnv(&format!("{:?}", Instant::now()))));
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        db.now(|conn| {
+            conn.execute_batch(
+                "INSERT INTO manga (id, source_id, url, title, in_library) VALUES (1, 7, '/a', 'Alpha', 1);
+                 INSERT INTO chapters (id, manga_id, url, name, source_order, fetched_at) VALUES (1, 1, '/a/1', 'One', 1, 0), (2, 1, '/a/2', 'Two', 2, 0)",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let host = Host::new(crate::config::HostConfig::default(), dir.clone(), &dir).unwrap();
+        let images = Images::new(db, host.clone(), Local::new(dir.join("local")), &dir, CacheBudget::new(1));
+        let page: WirePage = serde_json::from_value(json!({ "index": 0, "url": "", "imageUrl": "https://example.org/1.jpg" })).unwrap();
+        for chapter in [1, 2] {
+            // The second one's list is another chapter's: the number was given to a new chapter since.
+            let kept = serde_json::to_vec(&OldList { chapter: "/a/1".into(), pages: vec![page.clone()].into() }).unwrap();
+            fs::create_dir_all(images.old_list(chapter).parent().unwrap()).unwrap();
+            fs::write(images.old_list(chapter), kept).unwrap();
+        }
+        host.rest(7, Some(60));
+        assert_eq!(images.at_rest().iter().map(|(source, _)| *source).collect::<Vec<_>>(), [7]);
+
+        let (source, pages, fresh) = images.page_list(1, false).await.unwrap();
+        assert_eq!((source, pages.len(), fresh), (7, 1, false), "the list kept from last time");
+        assert_eq!(serde_json::to_value(&pages[0]).unwrap()["imageUrl"], "https://example.org/1.jpg");
+        for refused in [images.page_list(1, true).await, images.page_list(2, false).await] {
+            let refused = refused.err().unwrap();
+            assert_eq!(problems::kind(&refused), problems::BUSY, "asked for anew, or never opened: told to wait");
+        }
         fs::remove_dir_all(&dir).unwrap();
     }
 

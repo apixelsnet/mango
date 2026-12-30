@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { lacks } from '../lib/plan.svelte';
   import { session } from '../lib/session.svelte';
   import { get, message, send, type Problem, type Queued, type UpdateItem, type Updates } from '../lib/api';
   import Cover from '../lib/Cover.svelte';
@@ -12,6 +13,7 @@
   import NewBand from '../lib/obi/NewBand.svelte';
   import Save from '../lib/obi/Save.svelte';
   import { dayOf, wrong } from '../lib/problems';
+  import WayIn from '../lib/WayIn.svelte';
   import { left, moving, queueOf, waiting, WHY, type Waits } from '../lib/queue';
   import { banded } from '../lib/theme.svelte';
   import { fail } from '../lib/undoing.svelte';
@@ -248,6 +250,7 @@
                 <a class="btn" href="#/extensions{problem.sourceName ? `?q=${encodeURIComponent(problem.sourceName)}` : ''}"><Icon name="puzzle" size={18} />Find the extension</a>
               {:else}
                 <button class="btn" disabled={running} aria-label="Try {name} again" onclick={() => again(problem)}><Icon name="refresh" size={18} />Try again</button>
+                {#if problem.kind === 'check' && (session.webView || lacks('webView'))}<WayIn source={problem.sourceId} where={null} />{/if}
                 {#if problem.updateAvailable && !session.limited}
                   <a class="btn" href="#/extensions"><Icon name="puzzle" size={18} />Update the extension</a>
                 {/if}

@@ -139,6 +139,16 @@ pub struct HostConfig {
     /// Let sources open a web view: a Chromium the host downloads once and runs without a
     /// window. On Linux it needs a display and the libraries Chromium links. `MANGO_WEBVIEW`
     pub webview: bool,
+    /// Another Mango, started with `mango web-view`, whose browser shows people a source's
+    /// site in place of this one's own. `MANGO_WEBVIEW_URL`
+    pub webview_url: Option<String>,
+    /// What that one asks for; for `mango web-view` itself, what it is to ask for. `MANGO_WEBVIEW_TOKEN`
+    pub webview_token: Option<String>,
+    /// How many web views people have open at once. `MANGO_WEBVIEW_SESSIONS`
+    pub webview_sessions: Option<usize>,
+    /// The browser is for other Mangos: set by `mango web-view` alone.
+    #[serde(skip)]
+    pub webview_shared: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -200,6 +210,10 @@ impl Default for HostConfig {
             per_source: 4,
             proxy_setting: ProxySetting::Admin,
             webview: true,
+            webview_url: None,
+            webview_token: None,
+            webview_sessions: None,
+            webview_shared: false,
         }
     }
 }
@@ -299,7 +313,22 @@ impl Config {
         if let Some(v) = switch("MANGO_OIDC_SIGNUP")? {
             self.oidc.signup = v;
         }
+        if let Some(v) = number("MANGO_WEBVIEW_SESSIONS")? {
+            self.host.webview_sessions = Some(v.clamp(1, 20) as usize);
+        }
         let text = |name: &str| var(name).map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
+        if let Some(v) = text("MANGO_WEBVIEW_URL") {
+            self.host.webview_url = Some(v);
+        }
+        if let Some(v) = text("MANGO_WEBVIEW_TOKEN") {
+            self.host.webview_token = Some(v);
+        }
+        if self.host.webview_url.as_deref().is_some_and(|url| !["https://", "http://"].iter().any(|scheme| url.starts_with(scheme))) {
+            return Err("webview_url must start with http:// or https://".into());
+        }
+        if self.host.webview_token.as_deref().is_some_and(|token| token.len() < 16) {
+            return Err("webview_token must have 16 characters or more".into());
+        }
         if let Some(v) = text("MANGO_OIDC_ISSUER") {
             self.oidc.issuer = v;
         }
@@ -428,6 +457,17 @@ mod tests {
         assert!(cfg.host.webview, "the web view is on unless switched off");
         cfg.apply_env(|name| (name == "MANGO_WEBVIEW").then(|| "off".into())).unwrap();
         assert!(!cfg.host.webview);
+        let far = |name: &str| match name {
+            "MANGO_WEBVIEW_URL" => Some("http://web-view.example:8787".to_owned()),
+            "MANGO_WEBVIEW_TOKEN" => Some("0123456789abcdef".to_owned()),
+            _ => None,
+        };
+        cfg.apply_env(far).unwrap();
+        assert_eq!(cfg.host.webview_url.as_deref(), Some("http://web-view.example:8787"));
+        assert!(cfg.apply_env(|name| (name == "MANGO_WEBVIEW_TOKEN").then(|| "short".into())).is_err());
+        cfg.host.webview_token = None;
+        assert!(cfg.apply_env(|name| (name == "MANGO_WEBVIEW_URL").then(|| "web-view.example".into())).is_err());
+        cfg.host.webview_url = None;
         assert!(cfg.apply_env(|name| (name == "MANGO_LOGIN").then(|| "maybe".into())).is_err());
         assert!(!cfg.proxied && !cfg.signup && !cfg.stores.local && !cfg.stores.anyone_installs, "what widens Mango is off unless switched on");
         cfg.apply_env(|name| matches!(name, "MANGO_PROXIED" | "MANGO_SIGNUP" | "MANGO_STORES_LOCAL" | "MANGO_ANYONE_INSTALLS").then(|| "on".into())).unwrap();

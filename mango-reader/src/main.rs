@@ -38,6 +38,7 @@ mod trackers;
 mod ui;
 mod updates;
 mod version;
+mod web_view;
 
 use std::{
     io::{IsTerminal, Read, Write},
@@ -50,6 +51,7 @@ const USAGE: &str = "\
 Usage: mango [command]
 
   (none)           Run the server.
+  web-view         Lend this machine's browser to other Mangos, and nothing else. See the docs.
   health           Ask the running server whether it answers. For container health checks.
   address          Print the address a browser on this machine opens.
   reset-password   Remove the first account's password and sign it out. Restart Mango afterwards.
@@ -86,6 +88,7 @@ async fn main() -> ExitCode {
     return_big_blocks();
     let outcome = match std::env::args().nth(1).as_deref() {
         None | Some("serve") => run().await,
+        Some("web-view") => web_view().await,
         Some("health") => health(),
         Some("address") => here().map(|(addr, _)| println!("http://{addr}")),
         Some("reset-password") => reset_password(),
@@ -109,10 +112,29 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn run() -> Result<(), String> {
+/// Settings, and the log as they want it.
+fn begin() -> Result<config::Config, String> {
     let cfg = config::Config::load()?;
     let level = cfg.log.parse::<tracing::Level>().map_err(|_| format!("unknown log level {:?}", cfg.log))?;
     tracing_subscriber::fmt().with_max_level(level).with_ansi(std::io::stdout().is_terminal()).init();
+    Ok(cfg)
+}
+
+async fn web_view() -> Result<(), String> {
+    let cfg = begin()?;
+    std::fs::create_dir_all(&cfg.data_dir).map_err(|e| format!("cannot create {}: {e}", cfg.data_dir.display()))?;
+    // The mark `mango health` looks for, as a whole Mango leaves it.
+    let mut instance = [0u8; 16];
+    getrandom::fill(&mut instance).map_err(|e| format!("no random bytes: {e}"))?;
+    let (instance, mark) = (hex::encode(instance), cfg.data_dir.join(INSTANCE));
+    db::write_private(&mark, &instance).map_err(|e| format!("cannot write {}: {e}", mark.display()))?;
+    let served = web_view::serve(cfg, instance, shutdown()).await;
+    let _ = std::fs::remove_file(mark);
+    served
+}
+
+async fn run() -> Result<(), String> {
+    let cfg = begin()?;
 
     std::fs::create_dir_all(&cfg.data_dir).map_err(|e| format!("cannot create {}: {e}", cfg.data_dir.display()))?;
     let db = db::Db::open(&cfg.data_dir.join("mango.db")).map_err(|e| e.to_string())?;
@@ -165,6 +187,7 @@ async fn run() -> Result<(), String> {
         db,
         releases,
         host: host.clone(),
+        web_views: web_view::WebViews::new(host.clone(), &cfg)?,
         local,
         data_dir: cfg.data_dir.clone(),
         cache: images::CacheBudget::new(cfg.cache_mb),

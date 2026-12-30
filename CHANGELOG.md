@@ -2,6 +2,25 @@
 
 What changed for people who read with Mango, in plain words. Changes to how Mango is built and tested are left out; the release pages list every pull request. Versions follow `MAJOR.MINOR.PATCH`. Notes for versions before 1.5.2 are on the [releases page](https://github.com/apixelsnet/mango/releases).
 
+## 1.9.3 — 2026-12-31
+
+### Added
+- **A web view for sites that check who is asking.** When Cloudflare stops a source, Mango now says so and shows an **Open web view** button right there: you pass the check yourself in a browser on your server, and the source reads the site until it asks again, often after half an hour. It works for sites that want a sign-in too. You find it on every source's page, behind the globe button. It needs the `full` image, or Windows; an admin opens it, unless everyone may bring in extensions.
+- **When a site turns your server away for good, Mango says that instead**, since no check gets you past it. A proxy may.
+- **Several small Mangos can share one browser** (`mango web-view`), so a server with little memory has the web view as well.
+- **Search in a folder.** Under the search field on Browse you pick what is searched: all sources, your pinned ones, or one of your folders. The search page has the same buttons, also when you move a title or add a source to it.
+
+### Changed
+- **A search asks all sources unless you pick otherwise**, also when you have pinned some. Before, it asked only the pinned ones then.
+- **Folders stand above the other sources on Browse**, right after the pinned ones.
+- **Moving a source to a folder has a window of its own.** It lists your folders, so one press moves the source, and has a field for a new one. The button that opens it shows a folder, filled when the source is in one; before, it looked like a handle to drag the source by.
+
+### Fixed
+- **A site that asks for fewer requests is left alone for a while.** When a site answered "too many requests" (HTTP 429), every page of the open chapter asked it again, which could keep a source blocked for hours. Mango now waits, for as long as the site says or half a minute at first, and tells you how long is left. A chapter you opened before stays readable meanwhile, and downloads from that site wait without using up their tries. Reported by gildedseat in [#122](https://github.com/apixelsnet/mango/issues/122).
+- **More extensions work.** All 1,840 extensions of a public store were tried one by one. Sources that write translated text onto their pages, that turn or mirror parts of a page, or whose chapters are PDFs failed, or drew their pages wrong. They now show them as they should. In the image with the web view, sources that take a key or their page list from one no longer time out.
+- **Long pages no longer fail when several load at once.** Some sources put their pages together from parts, which takes a lot of memory. Pages that did not fit beside others showed an error. They are now fetched again one at a time.
+- **The server's log says which source failed and what it was asked for**, with the cause, so a problem with an extension can be reported in one line.
+
 ## 1.9.2 — 2026-12-29
 
 ### Added

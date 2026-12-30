@@ -5,13 +5,15 @@ export class ApiError extends Error {
     public status: number,
     public code: string,
     message: string,
+    /** The source whose web view may help: its site checks who asks, or wants a sign-in. */
+    public webView: string | null = null,
   ) {
     super(message);
   }
 }
 
 /** `file` goes up as it is, not as JSON. */
-type Options = { method?: string; json?: unknown; file?: Blob; signal?: AbortSignal };
+type Options = { method?: string; json?: unknown; file?: Blob; signal?: AbortSignal; /** The answer is wanted as it came, not read as JSON. */ raw?: boolean };
 
 /**
  * Told when Mango answers that nobody is signed in, and when what stands in front of a hosted
@@ -51,6 +53,7 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
     if (limit?.aborted && !options.signal?.aborted) throw new ApiError(0, 'timeout', 'Mango took too long to answer. Try again.');
     throw new ApiError(0, 'offline', 'Mango did not answer. Is it still running?');
   }
+  if (options.raw && response.ok) return (await response.arrayBuffer()) as T;
   let data: any = null;
   try {
     data = await response.json();
@@ -61,7 +64,7 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
     const code = data?.error?.code;
     if (response.status === 401 && (code === 'signed_out' || code === 'setup_required')) gate.lost(code);
     if (code === 'storage_full' || code === 'not_in_plan') gate.plan(code);
-    throw new ApiError(response.status, data?.error?.code ?? 'error', data?.error?.message ?? `Mango answered ${response.status}`);
+    throw new ApiError(response.status, data?.error?.code ?? 'error', data?.error?.message ?? `Mango answered ${response.status}`, data?.error?.webView ?? null);
   }
   return data as T;
 }
@@ -72,6 +75,14 @@ export const send = <T = unknown>(method: string, path: string, json?: unknown) 
 /** A sentence for the screen, whatever was thrown. */
 export function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** In place of a source: its site asks for a check, and this Mango has no web view to pass it in. */
+export const NO_VIEW = 'none';
+
+/** The source whose web view may help with what was thrown, if any; or `NO_VIEW`. */
+export function wayIn(error: unknown): string | null {
+  return error instanceof ApiError ? (error.webView ?? (error.code === 'site_check' ? NO_VIEW : null)) : null;
 }
 
 export type Release = {
@@ -265,7 +276,7 @@ export type HistoryEntry = {
 };
 
 /** What sort of failure it was: see problems.rs. */
-export type ProblemKind = 'down' | 'blocked' | 'busy' | 'slow' | 'gone' | 'empty' | 'extension' | 'unchecked' | 'disk' | 'error';
+export type ProblemKind = 'down' | 'check' | 'blocked' | 'busy' | 'slow' | 'gone' | 'empty' | 'extension' | 'unchecked' | 'disk' | 'error';
 
 /** A source that keeps library titles from being checked. */
 export type Problem = {

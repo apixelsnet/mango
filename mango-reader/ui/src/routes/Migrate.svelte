@@ -1,7 +1,7 @@
 <script lang="ts">
   import Switch from '../lib/Switch.svelte';
   import { fail } from '../lib/undoing.svelte';
-  import { get, message, send, type Comparison, type MigrateSide } from '../lib/api';
+  import { get, message, send, wayIn, type Comparison, type MigrateSide } from '../lib/api';
   import Cover from '../lib/Cover.svelte';
   import Icon from '../lib/Icon.svelte';
   import Notice from '../lib/Notice.svelte';
@@ -18,6 +18,7 @@
   let loading = $state(true);
   let busy = $state(false);
   let error = $state<string | null>(null);
+  let webView = $state<string | null>(null);
   // What goes along. `keep` leaves the old title in the library: a copy, not a move.
   let options = $state<Record<Choice, boolean>>({ chapters: true, categories: true, tracks: true, keep: false });
 
@@ -32,6 +33,7 @@
       seen = await get<Comparison>(`/manga/${from}/migrate/${to}`);
     } catch (e) {
       error = message(e);
+      webView = wayIn(e);
     }
     loading = false;
   }
@@ -90,7 +92,7 @@
     </div>
   </div>
 
-  <Notice {loading} {error} retry={load} />
+  <Notice {loading} {error} {webView} retry={load} />
 
   {#if seen}
     <div class="pair">

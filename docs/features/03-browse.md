@@ -22,7 +22,7 @@ Find titles on installed sources and open their title page.
 Code: `mango-reader/src/titles.rs`, `images.rs`; UI in `mango-reader/ui/src/routes/` (`Browse`, `Search`, `Source`, `Title`, `Extensions`).
 
 - Every title a source shows is stored, in the library or not, so it has an id, a cached cover and a place for chapters. A title page opens from the database; details and chapters are fetched the first time and on request.
-- Global search asks each source on its own, five at a time, with a 30 s limit each. It covers pinned sources if there are any, else the sources in the languages picked on Browse. Until 2026-11-12 it stopped at 20 sources; see "Global search: pinned or all" below. It starts from the field at the top of Browse, and its results carry the field for another try. Until 2026-10-13 the field was in the header of every screen, where it stood beside the library's own and was taken for it.
+- Global search asks each source on its own, five at a time, with a 30 s limit each. It covers the sources in the languages picked on Browse, the pinned ones or a folder. Until 2026-11-12 it stopped at 20 sources; see "Global search: all, pinned or a folder" below. It starts from the field at the top of Browse, and its results carry the field for another try. Until 2026-10-13 the field was in the header of every screen, where it stood beside the library's own and was taken for it.
 - The source list keeps to English until other languages are picked, or to every language when no source is English. The language pills sit behind a small button in the page head; "All" lifts the limit.
 - Covers and pages go through the host and are kept on disk. Only what is recognizably an image is passed on to the browser.
 - A JPEG cover over 256 KB is decoded at a half, quarter or eighth of its size (no smaller than 600×900) and saved again before it is kept or sent, one at a time; some sources hand out 10 to 20 MB scans. Other formats, progressive JPEGs over 16 MP and covers with an EXIF turn are left as they came.
@@ -78,7 +78,7 @@ Implementation: `titles.rs` (`edit_details`, `merge`, `prefer`, `listed_chapters
 - **Volumes.** The chapter list can be grouped under volume headings. The volume is derived from chapter names such as "Vol.2 Ch. 10" (`ChapterView.volume`).
 - **Saved pages.** Pages saved from the reader, together with their notes, are listed below the tracker section. Each entry opens the reader at the saved page.
 - **Duplicate detection.** Before a title is added to the library, the server is queried for library titles with the same name (`GET /api/manga/{id}/namesakes`; names are compared by their letters and digits only). If a match exists, the user is informed and may either read the new title as an additional source of the existing one or add it anyway.
-- **Source folders.** On the Browse screen, a source can be assigned to a user-defined folder (`PUT /api/sources/{id}` with `folder`; an empty value removes the assignment). Folders are listed below the pinned sources.
+- **Source folders.** On the Browse screen, a source can be assigned to a user-defined folder (`PUT /api/sources/{id}` with `folder`; an empty value removes the assignment). The folder button of a source opens a dialog (`MoveToFolder.svelte`) with the existing folders, a field for a new one and, for a source in a folder, "Remove from folder". Folders stand between the pinned sources and those in no folder.
 
 Verification: unit tests cover locked fields across refreshes, merging and member order, preferred-upload selection, volume parsing and saved pages; `smoke.py` passed all 204 checks on Linux. In Chromium against a Linux build, at 1280×860 and 390×844, the following were confirmed: the edit form; a merge showing both sources and the merged title redirecting to its parent; "one upload per chapter" reducing five rows to four, with the library reporting four chapters; and volume headings. No screen scrolled horizontally and no console errors were logged.
 
@@ -104,11 +104,14 @@ Not verified: a library grid in a browser, and a real source's progressive JPEG.
 
 Checked on Linux and Windows: the file is a CBZ named after title and chapter, and saves from the menu in a browser.
 
-## Global search: pinned or all (2026-11-12)
+## Global search: all, pinned or a folder (2026-11-12, folders since 2026-12-31)
 
-Code: `routes/Search.svelte`; the address is read in `App.svelte`.
+Code: `lib/scope.ts` (which sets there are and what is in them), `lib/SearchIn.svelte` (the buttons), `routes/Browse.svelte`, `routes/Search.svelte`; the address is read in `App.svelte`.
 
-- With a source pinned, the search page has two buttons, Pinned and All. Pinned, the default, searches the pinned sources. All searches every source in the languages picked on Browse (every source when none are picked), and the address carries `&in=all`, so going back and another search keep the choice. Without a pinned source there is nothing to choose, and every source in those languages is searched.
+- Under the search field on Browse, and on the search page, are up to three buttons: All, Pinned (with a source pinned) and Folder (with a folder). The field says what it searches. With no source pinned and no folder there is nothing to choose, and no buttons.
+- All is the default, also with sources pinned (until 2026-12-31 the pinned ones were). It searches every source in the languages picked on Browse, or every source when none are picked.
+- Folder opens a list of the folders; with more than eight, the list has a field to find one (`lib/FolderWindow.svelte`, also behind "Move to folder"). A folder is searched for what it shows on Browse, and for the pinned sources in it.
+- The address carries the choice as `&in=all`, `&in=pinned` or `&in=folder:<name>`, so going back and another search keep it. A folder that is gone counts as none picked. Browse keeps the pick until Mango is loaded again.
 - The limit of 20 sources is gone. Five sources are still asked at a time with a 30 s limit each, so a long list takes longer but loads the host no harder.
 - The choice applies to moving a title and to adding a source as well, which use the same search.
 - Leaving the page stops the searches still out, and no more sources are asked; coming back asks the ones that had not answered. Until now they ran on unseen.

@@ -19,6 +19,8 @@ pub const TELL: &str = "notify.problems";
 
 /// The site cannot be reached or answers with an error of its own.
 pub const DOWN: &str = "down";
+/// The site checks that a person is asking: passed in the source's web view.
+pub const CHECK: &str = "check";
 /// The site turns this server away.
 pub const BLOCKED: &str = "blocked";
 /// The site asks for fewer requests.
@@ -53,11 +55,14 @@ pub fn kind(e: &AppError) -> &'static str {
         "unknown_source" | "needs_optional_module" | "not_implemented" | "bad_extension" => return EXTENSION,
         "timeout" | "host_timeout" => return SLOW,
         "no_chapters" => return EMPTY,
+        "source_busy" => return BUSY,
+        "site_check" => return CHECK,
+        "site_refuses" => return BLOCKED,
         _ => {}
     }
     let text = e.message.to_ascii_lowercase();
     if text.contains("cloudflare") {
-        return BLOCKED;
+        return CHECK;
     }
     match status(&text) {
         Some(401 | 403 | 451) => return BLOCKED,
@@ -87,7 +92,7 @@ fn status(text: &str) -> Option<u16> {
 
 /// Whether a failure is the whole site's rather than one page's.
 pub fn outage(kind: &str) -> bool {
-    matches!(kind, DOWN | BLOCKED | BUSY | SLOW)
+    matches!(kind, DOWN | CHECK | BLOCKED | BUSY | SLOW)
 }
 
 /// Notes that a title could not be checked, and when it is asked again.
@@ -119,6 +124,25 @@ pub fn unchecked(conn: &Connection, manga: i64, why: &str, at: i64) -> Result<()
         params![manga, why, at, AGAIN[0], AGAIN[1]],
     )?;
     Ok(())
+}
+
+/// Has the titles of a source that turned this server away asked again soon: something was done about it.
+pub fn again(conn: &Connection, source: i64) -> Result<()> {
+    conn.execute(
+        &format!("UPDATE update_errors SET retry_at = ?1 WHERE kind IN ('{CHECK}', '{BLOCKED}', '{UNCHECKED}') AND manga_id IN (SELECT id FROM manga WHERE source_id = ?2)"),
+        params![now(), source],
+    )?;
+    Ok(())
+}
+
+/// Whether opening the source's site in a web view may help: it checks who asks, or wants a
+/// sign-in. A site that turns this server's address away does so there too, and a source that
+/// opens a web view of its own needs that one.
+pub fn web_view_helps(e: &AppError) -> bool {
+    let text = e.message.to_ascii_lowercase();
+    e.code != "site_refuses"
+        && !text.contains("needs the web view, which is")
+        && (matches!(kind(e), CHECK | BLOCKED) || text.contains("webview") || text.contains("web view"))
 }
 
 /// The titles whose time to be asked again has come.
@@ -343,13 +367,30 @@ mod tests {
     }
 
     #[test]
+    fn a_web_view_is_offered_where_it_helps() {
+        for (code, message, helps) in [
+            ("site_check", "The site checks that a person is asking", true),
+            ("source_error", "The site answered HTTP 403", true),
+            ("source_error", "Open in WebView and sign in", true),
+            ("site_refuses", "The site turns this server away (Cloudflare). A web view does not change that", false),
+            ("source_error", "This source needs the web view, which is switched off", false),
+            ("source_error", "The site answered HTTP 404", false),
+            ("source_error", "The site answered HTTP 503", false),
+        ] {
+            assert_eq!(web_view_helps(&error(code, message)), helps, "{message}");
+        }
+    }
+
+    #[test]
     fn failures_have_a_kind() {
         for (code, message, wanted) in [
             ("source_error", "The site answered HTTP 503", DOWN),
             ("source_error", "The site answered HTTP 403", BLOCKED),
             ("source_error", "HTTP error 404", GONE),
             ("source_error", "The site answered HTTP 429", BUSY),
-            ("source_error", "The site's Cloudflare check stopped this request", BLOCKED),
+            ("source_error", "The site's Cloudflare check stopped this request", CHECK),
+            ("site_check", "The site checks that a person is asking", CHECK),
+            ("site_refuses", "The site turns this server away (Cloudflare)", BLOCKED),
             ("source_error", "Failed to connect to example.org/192.0.2.1:443", DOWN),
             ("source_error", "Unable to resolve host \"example.org\"", DOWN),
             ("source_error", "Read timed out", SLOW),

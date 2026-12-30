@@ -525,6 +525,16 @@ impl Stores {
         self.preference_call(id, Method::PUT, Some(change)).await
     }
 
+    /// An error unless the source is one of this account's, and has a site.
+    pub async fn on_the_web(&self, id: i64) -> Result<()> {
+        let pkg: Option<String> = self.db.call(move |conn| Ok(conn.query_row("SELECT pkg FROM sources WHERE id = ?1", [id], |r| r.get(0)).optional()?)).await?;
+        match pkg.as_deref() {
+            None => Err(AppError::new(404, "unknown_source", "No installed extension provides this source")),
+            Some(LOCAL_PKG) => Err(AppError::new(422, "no_site", "This source has no site to open")),
+            Some(_) => Ok(()),
+        }
+    }
+
     async fn preference_call(&self, id: i64, method: Method, body: Option<&Value>) -> Result<Value> {
         let pkg: Option<String> = self.db.call(move |conn| Ok(conn.query_row("SELECT pkg FROM sources WHERE id = ?1", [id], |r| r.get(0)).optional()?)).await?;
         match pkg.as_deref() {

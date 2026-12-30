@@ -354,6 +354,17 @@ if switch:
     err, _ = call("PUT", f"/sources/{sid}/preferences", {**change, "key": "another", "value": True}, expect=400)
     check("a change meant for another entry is refused", err["error"]["code"] == "bad_request")
 check("the local source has nothing to set", call("GET", "/sources/0/preferences")[0]["preferences"] == [])
+if call("GET", "/auth")[0]["webView"]:
+    size = {"width": 400, "height": 300, "scale": 1}
+    view, ms = call("POST", f"/sources/{sid}/web-view", size)
+    second, _ = call("POST", f"/sources/{sid}/web-view", size)
+    print(f"  web view: opened in {ms} ms")
+    check("a second web view closes the first", second["id"] != view["id"] and call("GET", f"/web-views/{view['id']}", expect=404)[0]["error"]["code"] == "web_view_closed")
+    call("DELETE", f"/web-views/{second['id']}")
+    check("the local source has no site to open", call("POST", "/sources/0/web-view", size, expect=422)[0]["error"]["code"] == "no_site")
+else:
+    err, _ = call("POST", f"/sources/{sid}/web-view", {}, expect=501)
+    check("a Mango without a web view says so", err["error"]["code"] == "no_web_view")
 call("GET", "/sources/12345/preferences", expect=404)
 
 print("read")

@@ -216,8 +216,11 @@ test.describe('with no service worker, which would answer first', () => {
 
 test('a field that a button brings up has the cursor in it', async ({ page, isMobile }) => {
   await page.goto('/#/browse');
-  await page.getByRole('button', { name: /^Put .* in a folder$/ }).first().click();
-  await expect(page.getByPlaceholder('Folder, or empty for none')).toBeFocused();
+  const folder = page.getByRole('button', { name: /^Move .* to a folder$/ }).first();
+  // It showed three lines once, and was taken for a handle to drag the source by.
+  await expect(folder.locator('svg')).toHaveAttribute('data-icon', 'folder');
+  await folder.click();
+  await expect(page.getByLabel('New folder')).toBeFocused();
   if (!isMobile) return;
   await page.goto('/#/');
   await page.getByRole('button', { name: 'Search the library' }).click();

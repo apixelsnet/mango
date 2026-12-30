@@ -1,12 +1,14 @@
 <script lang="ts">
   import { session } from '../lib/session.svelte';
-  import { get, message, send, type Card, type Listing, type Source, type Title } from '../lib/api';
+  import { get, message, send, wayIn, type Card, type Listing, type Source, type Title } from '../lib/api';
   import { onDestroy } from 'svelte';
   import Icon from '../lib/Icon.svelte';
   import { keep, recall } from '../lib/keep';
+  import { letIn } from '../lib/letIn';
   import Notice from '../lib/Notice.svelte';
-  import { browseLangs } from '../lib/prefs.svelte';
   import { go, route } from '../lib/router.svelte';
+  import { chosen, scopes, type Scope } from '../lib/scope';
+  import SearchIn from '../lib/SearchIn.svelte';
   import TitleCard from '../lib/TitleCard.svelte';
   import { fail } from '../lib/undoing.svelte';
   import { langName } from '../lib/util';
@@ -16,22 +18,22 @@
   const AT_ONCE = 5;
   const PATIENCE_MS = 30_000;
 
-  type Row = { source: Source; state: 'waiting' | 'searching' | 'done' | 'failed'; items: Card[]; error: string };
+  type Row = { source: Source; state: 'waiting' | 'searching' | 'done' | 'failed'; items: Card[]; error: string; webView?: string | null };
 
   // With `from`, the search picks the title that one moves to: a card leads to the
   // comparison of the two, and the title itself is left out of what is found.
   // With `merge`, it picks a title to read as another source of that one.
-  // With `everywhere`, every source is searched even when some are pinned.
+  // `within` is the set of sources to search: all, pinned or a folder (lib/scope.ts).
   let {
     q,
     from = null,
     merge = null,
-    everywhere = false,
-  }: { q: string; from?: number | null; merge?: number | null; everywhere?: boolean } = $props();
+    within = null,
+  }: { q: string; from?: number | null; merge?: number | null; within?: string | null } = $props();
   const away = $derived(from ?? merge);
-  const key = $derived(`${q}|${from}|${merge}|${everywhere}`);
+  const key = $derived(`${q}|${from}|${merge}|${within}`);
 
-  type Kept = { key: string; rows: Row[]; scope: string; pinned: number };
+  type Kept = { key: string; rows: Row[]; scope: Scope | null; choices: Scope[] };
 
   /** Come back to, a search shows what it found, instead of asking every source again. */
   function before(): Kept | null {
@@ -41,14 +43,13 @@
   const kept = before();
 
   let rows = $state<Row[]>(kept?.rows ?? []);
-  let scope = $state(kept?.scope ?? '');
+  let scope = $state<Scope | null>(kept?.scope ?? null);
+  let choices = $state<Scope[]>(kept?.choices ?? []);
   let error = $state<string | null>(null);
-  // How many sources are pinned: with none, there is nothing to choose between.
-  let pinnedCount = $state(kept?.pinned ?? 0);
 
-  /** The address of this search, for other words or the other set of sources. */
-  function link(text: string, all: boolean): string {
-    return `/search?q=${encodeURIComponent(text)}${from ? `&for=${from}` : ''}${merge ? `&merge=${merge}` : ''}${all ? '&in=all' : ''}`;
+  /** The address of this search, for other words or another set of sources. */
+  function link(text: string, within: string | null): string {
+    return `/search?q=${encodeURIComponent(text)}${from ? `&for=${from}` : ''}${merge ? `&merge=${merge}` : ''}${within ? `&in=${encodeURIComponent(within)}` : ''}`;
   }
 
   // Left out of what is found: the title being moved or added to, and, when adding, what it is read from already.
@@ -73,6 +74,7 @@
     } catch (e) {
       if (leaving.signal.aborted) return;
       row.error = stop.signal.aborted ? 'No answer after 30 seconds.' : message(e);
+      row.webView = wayIn(e);
       row.state = 'failed';
     } finally {
       clearTimeout(timer);
@@ -84,20 +86,17 @@
     if (!q) return;
     if (!kept) {
       try {
-        const all = (await get<{ sources: Source[] }>('/sources')).sources.filter((s) => !s.hidden);
-        const langs = browseLangs(all);
-        const pinned = all.filter((s) => s.pinned);
-        pinnedCount = pinned.length;
-        // Pinned sources if there are any, unless all were asked for; otherwise those in the languages picked on Browse.
-        const onlyPinned = pinned.length > 0 && !everywhere;
-        const pool = onlyPinned ? pinned : all.filter((s) => langs.length === 0 || langs.includes(s.lang));
-        scope = onlyPinned ? 'your pinned sources' : langs.length ? 'all sources in your languages' : 'all your sources';
-        rows = pool.map((source) => ({ source, state: 'waiting', items: [], error: '' }));
+        const all = scopes((await get<{ sources: Source[] }>('/sources')).sources);
+        const { sources, ...picked } = chosen(all, within);
+        scope = picked;
+        choices = all.map(({ sources: _, ...choice }) => choice);
+        rows = sources.map((source) => ({ source, state: 'waiting', items: [], error: '' }));
       } catch (e) {
         error = message(e);
         return;
       }
     }
+    for (const row of rows) if (row.state === 'failed' && letIn(row.source.id)) row.state = 'waiting';
     // A search left before every source had answered asks the rest now.
     const due = rows.filter((row) => row.state === 'waiting' || row.state === 'searching');
     let next = 0;
@@ -108,7 +107,7 @@
   }
   run();
   onDestroy(() => {
-    keep('search', $state.snapshot({ key, rows, scope, pinned: pinnedCount }));
+    keep('search', $state.snapshot({ key, rows, scope, choices }));
     leaving.abort();
   });
 
@@ -138,10 +137,11 @@
   }
 
   /** Sources often know a title under another name. */
+  let form = $state<HTMLFormElement>();
+  const typed = () => String(form ? (new FormData(form).get('q') ?? '') : '').trim();
   function again(event: SubmitEvent) {
     event.preventDefault();
-    const text = String(new FormData(event.currentTarget as HTMLFormElement).get('q') ?? '').trim();
-    if (text) go(link(text, everywhere));
+    if (typed()) go(link(typed(), within));
   }
 </script>
 
@@ -151,33 +151,24 @@
       <a class="crumb" href={away ? `#/title/${away}` : '#/browse'}><Icon name="back" size={16} stroke={3} />{away ? 'The title' : 'Browse'}</a>
       <h1 class="display caps">{from ? 'Move' : merge ? 'Add a source' : 'Search'}</h1>
     </div>
-    <strong>“{q}” in {scope || '…'}</strong>
+    <strong>“{q}” in {scope?.named ?? '…'}</strong>
   </div>
 
   <div class="pick">
     {#if from}<strong>Pick the title to move to. Nothing changes until you confirm.</strong>{/if}
     {#if merge}<strong>{merging ? 'Adding it…' : 'Pick the same title on another source. Its chapters then show with this one’s.'}</strong>{/if}
-    <form class="field" role="search" onsubmit={again}>
+    <form class="field" role="search" bind:this={form} onsubmit={again}>
       <Icon name="search" size={18} stroke={3} />
       <input
         type="search"
         name="q"
         value={q}
-        placeholder={away ? 'Try another name' : 'Search all sources'}
-        aria-label={away ? 'Search for another name' : 'Search all sources'}
+        placeholder={away ? 'Try another name' : (scope?.field ?? 'Search')}
+        aria-label={away ? 'Search for another name' : (scope?.field ?? 'Search')}
         enterkeyhint="search"
       />
     </form>
-    {#if pinnedCount > 0}
-      <div class="tools" role="group" aria-label="Sources to search">
-        <button class="btn pill" aria-pressed={!everywhere} onclick={() => everywhere && go(link(q, false), true)}>
-          <Icon name="pin" size={16} />Pinned
-        </button>
-        <button class="btn pill" aria-pressed={everywhere} onclick={() => !everywhere && go(link(q, true), true)}>
-          <Icon name="globe" size={16} />All
-        </button>
-      </div>
-    {/if}
+    <SearchIn {choices} current={scope?.id ?? ''} onpick={(id) => go(link(typed() || q, id), true)} />
   </div>
 
   <Notice {error} />
@@ -195,7 +186,7 @@
         <span class="tag">{langName(row.source.lang)}</span>
       </div>
       {#if row.state === 'failed'}
-        <Notice error={row.error} retry={() => ask(row)} />
+        <Notice error={row.error} webView={row.webView} retry={() => ask(row)} />
       {:else if row.state === 'done' && row.items.length === 0}
         <p class="muted quiet">Nothing found.</p>
       {:else if row.state === 'done'}

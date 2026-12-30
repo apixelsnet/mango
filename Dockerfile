@@ -4,15 +4,17 @@
 #   docker build -t mango .                        the image
 #   docker build --target full -t mango:full .     the image with what a web view needs
 #   docker buildx build --target dist -o out .     the binary and the host's jars, to run without a container
-#   docker buildx build --target jars -o out .     the host's two jars alone
+#   docker buildx build --target jars -o out .     the host's jars alone
 #   docker build --target host -t mango-host .     the extension host on its own
 #   docker buildx build --target shell -o out .    the desktop shell for Linux
 #   docker buildx build --target notices -o out .  the licenses of what Mango is built from
 #
-# The host is three jars:
-#   mango-host.jar    our code (mango-extension-host/src)
+# The host is four jars:
+#   mango-host.jar    our code (mango-extension-host/src), and the Android classes the runtime
+#                     leaves unfinished (mango-extension-host/android)
 #   runtime.jar       Suwayomi-Server's release jar with the server parts removed
 #   bcprov.jar        Bouncy Castle's signed provider jar, loaded by mango-host.jar's Class-Path
+#   pdfbox.jar        Apache PDFBox, for the sources whose chapters are PDFs; loaded the same way
 # The Suwayomi jar is MPL-2.0; its source is at
 # https://github.com/Suwayomi/Suwayomi-Server at the tag named below.
 
@@ -22,6 +24,10 @@ ARG SUWAYOMI_SHA256=dd05d523cc785b7acf90c9feac0bc84c53d5fb3af5ab2a33653646e2076e
 # after a runtime upgrade that brings another.
 ARG BCPROV_VERSION=1.85.2
 ARG BCPROV_SHA256=986b0fb92ec10e0c66b43e036ce0077e6150cfaecd1db9fb92b56672e157afe5
+ARG PDFBOX_VERSION=3.0.8
+ARG PDFBOX_SHA256=97647cfbde61ebcfc06b4cf8c9b0ffcaaee073396eceb4a7f6836a9b9128903c
+ARG PDFBOX_IO_SHA256=36a0e04001010b4c764857817412b96339930b19755e728959805cc0352061b2
+ARG FONTBOX_SHA256=a1915c24e3edbe0ecec93896dfbf6d41427810b663ade97bd4e8bae86ec3fdab
 ARG KOTLIN_VERSION=2.4.21
 ARG KOTLIN_SHA256=7cc140e76daf416a0424a5557f99afd7ca89ebd463ea1101261e3e01c33e75cd
 ARG CARGO_ABOUT_VERSION=0.9.2
@@ -57,11 +63,35 @@ RUN curl -fsSL -o bcprov.jar \
  && { test -s bcprov-bc.txt && cmp -s runtime-bc.txt bcprov-bc.txt \
       || { echo "runtime.jar's Bouncy Castle is not ${BCPROV_VERSION}: change BCPROV_VERSION and BCPROV_SHA256" >&2; exit 1; }; }
 
+# The three jars of PDFBox as one. What it logs through is in runtime.jar.
+ARG PDFBOX_VERSION
+ARG PDFBOX_SHA256
+ARG PDFBOX_IO_SHA256
+ARG FONTBOX_SHA256
+RUN mkdir pdfbox \
+ && for part in "pdfbox:${PDFBOX_SHA256}" "pdfbox-io:${PDFBOX_IO_SHA256}" "fontbox:${FONTBOX_SHA256}"; do \
+      curl -fsSL -o part.jar "https://repo1.maven.org/maven2/org/apache/pdfbox/${part%%:*}/${PDFBOX_VERSION}/${part%%:*}-${PDFBOX_VERSION}.jar" \
+      && echo "${part#*:}  part.jar" | sha256sum -c - \
+      && unzip -qo part.jar -d pdfbox || exit 1; \
+    done \
+ && rm part.jar pdfbox/META-INF/MANIFEST.MF && jar --create --file pdfbox.jar -C pdfbox .
+
+# The runtime's Android classes are not all finished: some calls only throw. The
+# ones in android/add are whole, those in android/patch are merged into the
+# runtime's. Both go into the host's jar, which comes first on the class path.
+COPY mango-extension-host/android android
+RUN mkdir -p classes/check classes/patch classes/add \
+ && javac -nowarn -cp pdfbox.jar:suwayomi.jar -d classes/add $(find android/add -name '*.java') \
+ && javac -nowarn -cp classes/add:suwayomi.jar -d classes/patch android/Merge.java $(find android/patch -name '*.java') \
+ && java -cp classes/patch:suwayomi.jar Merge suwayomi.jar classes/patch classes/add \
+ && javac -nowarn -cp classes/add:pdfbox.jar:suwayomi.jar -d classes/check android/Check.java \
+ && java -Djava.awt.headless=true -cp classes/check:classes/add:pdfbox.jar:suwayomi.jar Check
+
 COPY mango-extension-host/src src
 RUN mkdir out && kotlinc/bin/kotlinc src -cp suwayomi.jar -d out/mango-host.jar -jvm-target 21 -nowarn \
- && printf 'Class-Path: bcprov.jar\n' > class-path.mf \
- && jar --update --file out/mango-host.jar --manifest class-path.mf \
- && cp bcprov.jar out/bcprov.jar
+ && printf 'Class-Path: bcprov.jar pdfbox.jar\n' > class-path.mf \
+ && jar --update --file out/mango-host.jar --manifest class-path.mf -C classes/add . \
+ && cp bcprov.jar pdfbox.jar out/
 
 # Remove what the host never touches: web server, GraphQL, databases, web UI,
 # tray, Android framework resources, and the unsigned copy of Bouncy Castle.
