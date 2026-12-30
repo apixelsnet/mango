@@ -101,9 +101,15 @@ private const val QUALITY = 0.72f
 /** How many changed areas are remembered: one who looked before them gets the whole picture. */
 private const val AREAS = 48
 
-/** What the page is, asked of the page itself: a check, a site that turns us away, or a page. */
+/**
+ * What the page is, asked of the page itself: a check, a site that turns us away, or a page.
+ * Some sites have a check of their own behind Cloudflare's: a page with its widget and hardly a
+ * word beside it. The same widget on a page with something to read guards a form there.
+ */
 private const val WHAT_IT_IS =
-    """JSON.stringify({agent: navigator.userAgent, check: !!window._cf_chl_opt,
+    """JSON.stringify({agent: navigator.userAgent, check: !!window._cf_chl_opt ||
+    !!document.querySelector('script[src*="challenges.cloudflare.com/turnstile"], .cf-turnstile, [name="cf-turnstile-response"]')
+        && (document.body?.innerText ?? '').trim().length < 400 && document.images.length < 3,
     banned: !!document.querySelector('#cf-error-details, .cf-error-details') || /^Attention Required! \| Cloudflare/.test(document.title)})"""
 
 internal object WebViews {

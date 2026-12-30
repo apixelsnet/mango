@@ -343,7 +343,7 @@
     {#if head?.passed}
       <div class="panel word rises">
         <strong>Verification complete</strong>
-        <span>This source can now access the site. If an account is required, sign in before you leave.</span>
+        <span>Return to the source to continue. If the site requires an account, sign in first.</span>
         <button class="btn spot" onclick={() => back(`/source/${id}`)}><Icon name="check" size={18} stroke={3} />Go back</button>
       </div>
     {:else if head?.banned}

@@ -265,7 +265,10 @@ if SERVER_PKG:
                     <button style="position:fixed;inset:0" onclick="document.cookie='cf_clearance=person;path=/';location.reload()">I am a person</button>"""
                 if passed or "Chrome/" in self.headers.get("User-Agent", "") and "cf_clearance=person" in self.headers.get("Cookie", ""):
                     status, kind, body = (200, "image/png", PNG) if self.path.endswith(".png") else (200, "text/html", b"<title>Welcome</title>")
-            elif self.path.startswith("/banned"):
+                    if kind == "text/html" and "second=passed" not in self.headers.get("Cookie", ""):
+                        body = b"""<title>Verifying browser</title>Verifying browser session...<div class="cf-turnstile"></div>
+                            <button style="position:fixed;inset:0" onclick="document.cookie='second=passed;path=/';location.reload()">Again</button>"""
+            elif self.path.startswith("/banned") or self.path.startswith("/refused"):
                 body = b'<title>Attention Required! | Cloudflare</title><div id="cf-error-details">Sorry, you have been blocked</div>'
             self.send_response(status)
             if status == 403 and self.path.startswith("/checked"):
@@ -305,13 +308,17 @@ if SERVER_PKG:
         if picture("/checked.png") != PNG:
             sys.exit("FAIL: a check passed in a web view did not hold for the source")
         print("a check passed in a web view holds for the source, which then speaks as that browser")
+        said = picture("/refused.png")
+        if said[0] != "site_refuses" or "even after verification" not in said[1]:
+            sys.exit(f"FAIL: a request refused with a passed check was told as {said}")
+        print("a site that refuses the source's requests after a passed check is told of as such")
 
         if os.environ.get("MANGO_SMOKE_WEB_VIEW"):
             Guarded.agent = None
             start = time.time()
             opened, _ = call("POST", "/web-views", {"address": home + "/checked", "checked": True, "ownHost": "127.0.0.1", "cookies": [], "width": 600, "height": 400})
             at = seen = 0
-            pressed = False
+            pressed, last = set(), 0
             pictures = 0
             while True:
                 news, _ = call("GET", f"/web-views/{opened['id']}?after={at}&seen={seen}", raw=True)
@@ -323,14 +330,19 @@ if SERVER_PKG:
                     break
                 if told["stage"] == "failed" or time.time() - start > 600:
                     sys.exit(f"FAIL: the web view did not get through the check: {told}")
-                if told["check"] and pictures and not pressed:
-                    pressed = True
+                # The site has a check of its own behind the first, and is not passed before both are.
+                # A press made before the page is drawn is lost, so it is made again.
+                if told["check"] and pictures and time.time() - last > 1:
+                    pressed.add(told["title"])
+                    last = time.time()
                     call("POST", f"/web-views/{opened['id']}", {"events": [{"type": kind, "x": 300, "y": 200} for kind in ("move", "down", "up")]})
             brought, _ = call("GET", f"/web-views/{opened['id']}/cookies")
             call("DELETE", f"/web-views/{opened['id']}")
             if "Chrome/" not in brought["agent"] or [c["value"] for c in brought["cookies"] if c["name"] == "cf_clearance"] != ["person"]:
                 sys.exit(f"FAIL: the web view brought back {brought}")
-            print(f"web view: a check was passed in the browser in {time.time() - start:.1f} s, {pictures} pictures")
+            if len(pressed) != 2:
+                sys.exit(f"FAIL: the web view took the site for passed after {pressed}")
+            print(f"web view: two checks were passed in the browser in {time.time() - start:.1f} s, {pictures} pictures")
 elif solver:
     sys.exit("Set MANGO_SMOKE_SERVER_PKG as well: the top of this file says what goes in it.")
 

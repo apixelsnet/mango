@@ -36,7 +36,7 @@ internal enum class Barrier {
     /** A check a person can pass in a browser. */
     CHECK,
 
-    /** This server's address is turned away; there is nothing to pass. */
+    /** This server, or what the source asks, is turned away; there is nothing to pass. */
     BANNED,
 }
 
@@ -47,12 +47,15 @@ private const val CHECKED_FOR_MS = 6 * 3_600_000L
 internal const val CLEARANCE = "cf_clearance"
 
 private const val CHECK_SAYS = "This site requires verification (Cloudflare). Open the web view to complete it."
-private const val BANNED_SAYS = "This site has blocked this server’s address (Cloudflare). The web view cannot resolve this; a proxy may restore access."
+private const val BANNED_SAYS = "This site blocks requests from this server (Cloudflare). The web view cannot resolve this; a proxy may restore access."
+private const val STILL_BANNED_SAYS = "This site blocks this source’s requests (Cloudflare), even after verification. The web view cannot resolve this."
 
 internal class BarrierException(
     val address: HttpUrl,
     val barrier: Barrier,
-) : IOException(if (barrier == Barrier.CHECK) CHECK_SAYS else BANNED_SAYS)
+    /** Whether the request that was refused carried a passed check. */
+    cleared: Boolean = false,
+) : IOException(if (barrier == Barrier.CHECK) CHECK_SAYS else if (cleared) STILL_BANNED_SAYS else BANNED_SAYS)
 
 /**
  * Reads the start of an answer Cloudflare gave with an error status. Null: it is the site's
@@ -67,6 +70,12 @@ internal fun barrier(
         "cf-error-details" in page || "Attention Required! | Cloudflare" in page || Regex("""error code: 1\d{3}""").containsMatchIn(page) -> Barrier.BANNED
         else -> null
     }
+
+/** What Cloudflare's page says of a refusal: its number where it has one, or else its headline. */
+internal fun refusal(page: String): String =
+    Regex("""(?:error code: |cf-error-code">)(1\d{3})""").find(page)?.let { "error ${it.groupValues[1]}" }
+        ?: Regex("<title>([^<]{1,80})").find(page)?.groupValues?.get(1)?.trim()
+        ?: "no reason given"
 
 /** The part of a host name that is one site: `example.org` of `api.example.org`. */
 internal fun site(host: String): String =
@@ -128,14 +137,19 @@ internal object Checks {
     fun notice(answer: Response): Response {
         if (answer.code != 403 && answer.code != 503) return answer
         if (answer.header("Server")?.startsWith("cloudflare", ignoreCase = true) != true) return answer
-        val barrier = barrier(answer.header("cf-mitigated"), runCatching { answer.peekBody(PEEK).string() }.getOrDefault(""))
+        val page = runCatching { answer.peekBody(PEEK).string() }.getOrDefault("")
+        val barrier = barrier(answer.header("cf-mitigated"), page)
         // Without the name the runtime no longer takes it for a check.
         if (barrier == null) return answer.newBuilder().removeHeader("Server").build()
         val address = answer.request.url
         if (barrier == Barrier.CHECK) stopped[site(address.host)] = Stopped(address, System.currentTimeMillis())
         if (barrier == Barrier.CHECK && solved) return answer
+        val cleared = answer.networkResponse?.request?.headers("Cookie").orEmpty().any { "$CLEARANCE=" in it }
+        if (barrier == Barrier.BANNED) {
+            System.err.println("Cloudflare refused a request to ${address.host}: ${refusal(page)}, ${if (cleared) "with" else "without"} a passed check")
+        }
         answer.close()
-        throw BarrierException(address, barrier)
+        throw BarrierException(address, barrier, cleared)
     }
 
     /** The clearance of a passed check is sent with the user agent of the browser it was passed in. */
