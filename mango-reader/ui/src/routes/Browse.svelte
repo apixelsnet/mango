@@ -1,13 +1,15 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { session } from '../lib/session.svelte';
   import { get, message, send, type Installed, type Source } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
   import { keep, recall } from '../lib/keep';
+  import MoveToFolder from '../lib/MoveToFolder.svelte';
   import Notice from '../lib/Notice.svelte';
   import { browseLangs, setPref } from '../lib/prefs.svelte';
   import { go } from '../lib/router.svelte';
   import { fail } from '../lib/undoing.svelte';
-  import { langName, takesFocus } from '../lib/util';
+  import { langName } from '../lib/util';
 
   // What was here last time shows at once; the sources are then asked for again.
   let sources = $state<Source[]>(recall('sources') ?? []);
@@ -31,9 +33,8 @@
       .sort((a, b) => a.localeCompare(b))
       .map((name) => ({ name, sources: shown.filter((s) => !s.pinned && s.folder === name) })),
   );
-  // The source whose folder is being picked, and the name typed for it.
-  let filing = $state<string | null>(null);
-  let folderName = $state('');
+  // The source whose folder is being picked.
+  let filing = $state<Source | null>(null);
   const hiddenCount = $derived(sources.filter((s) => s.hidden).length);
 
   async function load() {
@@ -62,10 +63,12 @@
   }
   load().then(countUpdates);
 
-  function file(event: SubmitEvent, source: Source) {
-    event.preventDefault();
+  /** The row may stand under another heading by now, with a button of its own: the focus goes along. */
+  async function filed() {
+    const id = filing?.id;
     filing = null;
-    change(source, { folder: folderName.trim() || null });
+    await tick();
+    document.getElementById(`folder-of-${id}`)?.focus({ preventScroll: true });
   }
 
   /** Shows a source pinned, hidden or put away at once, and as it was again when Mango refuses. */
@@ -98,22 +101,14 @@
       <strong>{source.name}</strong>
       <span>{source.id === '0' ? 'Files in your local folder' : langName(source.lang)}{source.hidden ? ' · hidden' : ''}{source.folder ? ` · in ${source.folder}` : ''}</span>
     </a>
-    {#if filing === source.id}
-      <form class="filing" onsubmit={(e) => file(e, source)}>
-        <label class="field">
-          <span class="sr">Folder for {source.name}</span>
-          <input bind:value={folderName} list="folders" maxlength="60" placeholder="Folder, or empty for none" use:takesFocus />
-        </label>
-        <button class="btn ink">Put</button>
-        <button class="btn" type="button" onclick={() => (filing = null)}>Cancel</button>
-      </form>
-    {/if}
     <span class="tools">
       <button
         class="btn icon"
-        aria-label="Put {source.name} in a folder"
-        title={source.folder ? `In the folder ${source.folder}` : 'Put in a folder'}
-        onclick={() => ((filing = filing === source.id ? null : source.id), (folderName = source.folder ?? ''))}
+        id="folder-of-{source.id}"
+        aria-label="Move {source.name} to a folder"
+        aria-haspopup="dialog"
+        title={source.folder ? `Folder: ${source.folder}` : 'Move to folder'}
+        onclick={() => (filing = source)}
       >
         <Icon name="folder" fill={!!source.folder} />
       </button>
@@ -221,12 +216,19 @@
           </section>
         {/if}
       {/each}
-      <datalist id="folders">
-        {#each folders as folder (folder.name)}<option value={folder.name}></option>{/each}
-      </datalist>
     {/if}
   {/if}
 </div>
+
+{#if filing}
+  {@const source = filing}
+  <MoveToFolder
+    {source}
+    folders={folders.map(({ name }) => ({ name, count: sources.filter((s) => s.folder === name).length }))}
+    onmove={(folder) => change(source, { folder })}
+    onclose={filed}
+  />
+{/if}
 
 <style>
   form {
@@ -242,15 +244,5 @@
     position: absolute;
     top: -10px;
     right: -10px;
-  }
-
-  .filing {
-    display: flex;
-    flex: 1 1 260px;
-    gap: 8px;
-  }
-
-  .filing .field {
-    flex: 1;
   }
 </style>

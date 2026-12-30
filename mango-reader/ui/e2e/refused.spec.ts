@@ -55,9 +55,9 @@ test.describe('without the service worker', () => {
     await pin.click();
     await expect(word(page)).toContainText('The disk said no.');
     await expect(pin).toHaveAttribute('aria-pressed', 'false');
-    await page.getByRole('button', { name: 'Put Beta Comics in a folder' }).click();
-    await page.getByPlaceholder('Folder, or empty for none').fill('Weekend');
-    await page.getByRole('button', { name: 'Put', exact: true }).click();
+    await page.getByRole('button', { name: 'Move Beta Comics to a folder' }).click();
+    await page.getByLabel('New folder').fill('Weekend');
+    await page.getByRole('button', { name: 'Create' }).click();
     await expect(page.getByText('in Weekend')).toHaveCount(0);
     await expect(page.getByRole('link', { name: 'Alpha Scans' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Beta Comics' })).toBeVisible();

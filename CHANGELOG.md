@@ -10,7 +10,7 @@ What changed for people who read with Mango, in plain words. Changes to how Mang
 - **Several small Mangos can share one browser** (`mango web-view`), so a server with little memory has the web view as well.
 
 ### Changed
-- **The button that puts a source in a folder shows a folder**, filled when the source is in one. It looked like a handle to drag the source by.
+- **Moving a source to a folder has a window of its own.** It lists your folders, so one press moves the source, and has a field for a new one. The button that opens it shows a folder, filled when the source is in one; before, it looked like a handle to drag the source by.
 
 ### Fixed
 - **A site that asks for fewer requests is left alone for a while.** When a site answered "too many requests" (HTTP 429), every page of the open chapter asked it again, which could keep a source blocked for hours. Mango now waits, for as long as the site says or half a minute at first, and tells you how long is left. A chapter you opened before stays readable meanwhile, and downloads from that site wait without using up their tries. Reported by gildedseat in [#122](https://github.com/apixelsnet/mango/issues/122).
