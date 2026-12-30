@@ -130,6 +130,47 @@ test.describe('what a search asks', () => {
     expect(new URLSearchParams(page.url().split('?')[1]).get('for')).toBe('1');
   });
 
+  test('is picked from a list when there are many folders, which stay one button', async ({ page }) => {
+    const many = Array.from({ length: 14 }, (_, i) => ({ ...SOURCES[5], id: `${i + 10}`, name: `Source ${i + 1}`, folder: `Folder ${i + 1}` }));
+    many.push({ ...SOURCES[5], id: '40', name: 'Source 15', folder: 'Series to read when there is nothing new anywhere' });
+    await page.route('**/api/sources', (route) => route.fulfill({ json: { sources: [SOURCES[0], ...many] } }));
+    await page.goto('/#/browse');
+    const pick = page.getByRole('group', { name: 'Sources to search' });
+    await expect(pick.getByRole('button')).toHaveText(['Pinned', 'Folder', 'All']);
+    const line = (await pick.boundingBox())!;
+    expect(line.height).toBeLessThan(60);
+
+    await pick.getByRole('button', { name: 'Choose a folder' }).click();
+    const list = page.getByRole('dialog', { name: 'Search in folder' });
+    await expect(list.getByRole('listitem')).toHaveCount(15);
+    // The window keeps its size while a name is typed.
+    const tall = (await list.boundingBox())!.height;
+    await list.getByRole('searchbox', { name: 'Find a folder' }).fill('nowhere');
+    await expect(list).toContainText('No folder with that name.');
+    expect(Math.abs((await list.boundingBox())!.height - tall)).toBeLessThan(2);
+    await list.getByRole('searchbox').fill('folder 12');
+    await expect(list.getByRole('listitem')).toHaveCount(1);
+    await page.keyboard.press('Enter');
+    await expect(list).toHaveCount(0);
+
+    await expect(pick.getByRole('button', { name: 'Folder: Folder 12' })).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('searchbox', { name: 'Search in Folder 12' }).fill('naruto');
+    await page.keyboard.press('Enter');
+    await expect(page.getByText('“naruto” in Folder 12')).toBeVisible();
+    await expect.poll(() => asked).toEqual(['21']);
+    await expect(pick.getByRole('button')).toHaveText(['Pinned', 'Folder 12', 'All']);
+    // A long name does not take a second line.
+    await pick.getByRole('button', { name: 'Folder: Folder 12' }).click();
+    await list.getByRole('button', { name: /^Series to read/ }).click();
+    await expect(page.getByText(/^“naruto” in Series to read/)).toBeVisible();
+    expect((await pick.boundingBox())!.height).toBeLessThan(60);
+    // Moving a source has the same list.
+    await page.goto('/#/browse');
+    await page.getByRole('button', { name: 'Move Source 3 to a folder' }).click();
+    await expect(page.getByRole('dialog', { name: 'Move to folder' }).getByRole('button', { name: 'Folder 3 1 source' })).toBeInViewport();
+    await expect(page.getByRole('dialog').getByRole('button', { name: 'Remove from folder' })).toBeInViewport();
+  });
+
   test('is not asked about when there is nothing to choose from', async ({ page }) => {
     await page.route('**/api/sources', (route) => route.fulfill({ json: { sources: [SOURCES[5]] } }));
     await page.goto('/#/browse');

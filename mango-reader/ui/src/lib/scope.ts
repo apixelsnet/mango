@@ -12,6 +12,8 @@ export type Scope = {
   field: string;
   /** What the results say was searched. */
   named: string;
+  /** How many sources it asks. */
+  count: number;
 };
 
 /** Every set of sources there is to choose from. The last one is always all of them. */
@@ -23,12 +25,13 @@ export function scopes(sources: Source[]): (Scope & { sources: Source[] })[] {
   // A folder holds here what it shows on Browse, and the pinned sources in it, which stand above it there.
   const filed = new Map<string, Source[]>();
   for (const s of open) if (s.folder && (s.pinned || s.id === '0' || spoken(s))) filed.set(s.folder, [...(filed.get(s.folder) ?? []), s]);
+  const all = open.filter(spoken);
   return [
-    ...(pinned.length ? [{ id: 'pinned', label: 'Pinned', icon: 'pin' as const, field: 'Search pinned sources', named: 'your pinned sources', sources: pinned }] : []),
+    ...(pinned.length ? [{ id: 'pinned', label: 'Pinned', icon: 'pin' as const, field: 'Search pinned sources', named: 'your pinned sources', count: pinned.length, sources: pinned }] : []),
     ...[...filed]
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([name, sources]) => ({ id: `folder:${name}`, label: name, icon: 'folder' as const, field: `Search in ${name}`, named: name, sources })),
-    { id: 'all', label: 'All', icon: 'globe', field: 'Search all sources', named: langs.length ? 'all sources in your languages' : 'all your sources', sources: open.filter(spoken) },
+      .map(([name, sources]) => ({ id: `folder:${name}`, label: name, icon: 'folder' as const, field: `Search in ${name}`, named: name, count: sources.length, sources })),
+    { id: 'all', label: 'All', icon: 'globe', field: 'Search all sources', named: langs.length ? 'all sources in your languages' : 'all your sources', count: all.length, sources: all },
   ];
 }
 
