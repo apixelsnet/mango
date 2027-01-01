@@ -13,7 +13,7 @@ Extensions are compiled Kotlin. They call OkHttp, Jsoup, kotlinx.serialization a
   - Extension: name=1, packageName=2, resources=3, extensionLib=4, versionCode=5, versionName=6, contentWarning=7, sources=8.
   - Resources: apkUrl=1, iconUrl=2, jarUrl=501.
   - Source: id=1, name=2, language=3, homeUrl=4, mirrorUrls=5, message=7.
-- The store tested against publishes a ready JVM `.jar` for each extension beside the APK, with a sha256 in `release-assets.json`. Use the JAR. Keep dex2jar only as a fallback for APK-only stores.
+- The store tested against publishes a ready JVM `.jar` for each extension beside the APK, with a sha256 in `release-assets.json`. Mango uses the JAR. An extension published as an APK alone is not installed.
 - Extension API is `tachiyomix` 1.6, suspend-based: `getPopularManga`, `getLatestUpdates`, `getSearchManga`, `getMangaUpdate`, `getPageList`. Version 1.4 is still in use.
 - Manifest keys: `tachiyomi.extension.class`, `tachiyomix.extensionLib`, `tachiyomix.contentWarning`, `tachiyomix.name`.
 - Usage across 1,428 extensions (text search, approximate):
@@ -31,7 +31,7 @@ Extensions are compiled Kotlin. They call OkHttp, Jsoup, kotlinx.serialization a
 
 Not by copying source. The build downloads that server's release jar (named in the `Dockerfile` and `NOTICE`) at a pinned version and sha256, deletes the parts the host never touches, and ships the rest as `runtime.jar`. Our own code is one small jar beside it, with the Android classes the runtime leaves unfinished (see the last section). Apache PDFBox is a fourth jar, for sources whose chapters are PDFs.
 
-- Removed: embedded browser (JCEF), web server, GraphQL, databases, web UI, tray, Android framework resources. 183 MB becomes 135 MB. Until host 0.7.1 the JS engine (GraalVM) went too, and it was 99 MB. Bouncy Castle goes too, for its signed jar beside it (see below).
+- Removed: web server, GraphQL, databases, web UI, tray, Android framework resources. Of the embedded browser (JCEF) only the classes that drive it are in the jar. 183 MB becomes 135 MB. Until host 0.7.1 the JS engine (GraalVM) went too, and it was 99 MB. Bouncy Castle goes too, for its signed jar beside it (see below).
 - Kept and used: Android compatibility layer, source API, network stack, extension loaders, config.
 - Our code (`mango-extension-host/src/`) starts only that runtime and serves the protocol. It never starts that server.
 - Upgrading the runtime is a version and hash bump in the `Dockerfile` (at the repository root since step 9; `--target host` builds the host alone, `--target jars` its jars), followed by the smoke test.
@@ -52,15 +52,16 @@ The contract is `mango-extension-host/protocol/openapi.yaml`. Changing a field o
 
 Local HTTP, loopback only. The core passes a bearer token when it starts the host. JSON bodies; images are streamed raw. Source ids travel as strings.
 
-The host implements everything below. APK-only extensions answer 501.
+The host implements everything below.
 
-- `GET /health` — host version, protocol version, loaded sources
-- `POST /extensions/install` `{jar | url, sha256, pkg, versionCode}` · `DELETE /extensions/{pkg}`
-- `GET /sources` · `GET /sources/{id}/filters` · `GET | PUT /sources/{id}/preferences`
+- `GET /health` — host version, protocol version, how many extensions and sources are loaded, memory
+- `GET /extensions` · `POST /extensions/install` `{jar | url, sha256, pkg, versionCode}` · `DELETE /extensions/{pkg}`; a file that is an APK answers 501
+- `GET /sources/{id}/filters` · `GET | PUT /sources/{id}/preferences`
 - `POST /sources/{id}/popular | latest | search` `{page, query, filters}`
 - `POST /sources/{id}/manga` `{manga, chapters, fetchDetails, fetchChapters}`
 - `POST /sources/{id}/pages` `{chapter}`
-- `POST /sources/{id}/image` `{page}` — image bytes, fetched through the extension's own client
+- `POST /sources/{id}/image` `{page | cover}` — image bytes, fetched through the extension's own client
+- `GET | POST /sources/{id}/web-view` · `POST /web-views` · `GET | POST | DELETE /web-views/{view}` · `GET /web-views/{view}/cookies` — a source's site in a browser (feature 16)
 
 ## Rules
 
@@ -68,7 +69,7 @@ The host implements everything below. APK-only extensions answer 501.
 - The core supervises it: start on first call, health ping, restart with backoff, per-call timeout, per-source concurrency cap, stop after an idle timeout.
 - Verify sha256 and the store signing key before loading an extension.
 - A web view's browser is not in the host: it is downloaded on first use; see below. The JS engine is in the jar and runs interpreted.
-- JVM: trimmed runtime (jlink), class-data sharing, capped heap.
+- JVM: class-data sharing and a capped heap; in the images a trimmed runtime (jlink), elsewhere the Java the machine has.
 
 ## Spike (first build step)
 
@@ -121,16 +122,11 @@ What it does not settle:
 
 No errors in the host log on either system.
 
-Still open:
-- Docker image is 654 MB against a 400 MB target. The runtime jar is 99 MB; the rest is the stock Java base image. Fix in step 9: trimmed Java runtime (jlink), slim base, and more stripping (ICU 33 MB, fonts 36 MB).
-- Filters, per-source preferences, APK fallback: reserved in the protocol, not implemented.
-- WebView and JS-engine extensions fail with `needs_optional_module` until those modules exist.
-- Only one extension was read end to end. Nineteen more were loaded but not called.
-- macOS not run.
+What was open then has been done since, and is described below: filters, preferences, the web view, the JS engine, and a run through every extension of a public store. The image's size is in feature 09. Still open: macOS has not been run.
 
 ## Host 0.1.1 and the supervisor (2026-10-10)
 
-The core's side is `mango-reader/src/host.rs`. It starts the host with a fresh token on a free port and waits for the `MANGO_HOST_READY` line.
+The core's side is `mango-reader/src/host.rs`. It starts the host with a fresh token on a free port and waits for the line `MANGO_HOST_READY port=<n> protocol=<n> java=<version>`.
 
 - Stop is by closing the host's stdin, not by a kill. The core sets `MANGO_HOST_WATCH_STDIN=1` and holds a pipe; the host exits when the pipe closes. Found on Windows: `java` on the PATH can be a launcher that runs the JVM as its own child, so a kill ends the launcher and leaves the JVM holding the extension files open. The pipe also ends the host when the core dies. A kill follows if the host has not gone after 5 s.
 - Idle stop after 5 minutes by default. A ping every 15 s; two missed pings and the host is replaced.
@@ -315,3 +311,13 @@ A source that draws on its pages, or puts their parts in order, holds each one u
 - A page too large even alone says so: "This needs more memory than the extension host has."
 
 Checked against seven such sources with six pages at once and an empty page cache: 71 of 71 came, five of them on the second try. Before, with four at once, half the pages of two of them failed.
+
+## The Java it runs on (2027-01-01)
+
+The images carry a current Java. Everywhere else the host runs on the reader's own (`MANGO_JAVA`, or `java` on the `PATH`), 21 or newer, and nothing looked at how old that was. On 2026-11-17 Java fixed a hole that lets a prepared Base64 text write past its memory (CVE-2026-114938), on x86-64 processors with AVX-512 VBMI. Sources decode what sites send them, so this is for a site to use.
+
+- **Mango did not reach it as shipped.** The faulty code is made by Java's second compiler, which the default `jvm_args` leave off (`-XX:TieredStopAtLevel=1`). Someone's own `jvm_args` may turn it on. So every start now ends with `-XX:-UseBASE64Intrinsics`, after those, whatever Java it is: decoding then takes the plain way.
+- **An old Java is told of.** The host says its Java's version on the ready line, which is no part of the HTTP contract. The core (`outdated` in `host.rs`) compares it with the first release that has the fixes of that day: 21.0.13.1, 25.0.5.1 and 27.0.1.1. Java 22, 23, 24 and 26 get no fixes any more. What is wrong goes to the log once, to `GET /api/health` as `host.java` (`{version, outdated}`), and to an admin under Settings, About. Nothing is refused: the old Java goes on working.
+- The same day's other fixes, in TLS for one, have no switch. Only the newer Java has them.
+
+Checked by unit tests (versions of every line; a stand-in for Java that writes down what it was started with, after flags that ask for the faulty code) and `e2e/releases.spec.ts`. Both smoke tests pass on Linux, in the image and on Windows; Windows had Java 24, which was told of once in the log while extensions went on working. The real Java process had the flag last on its command line on both. The hole itself was not tried out.

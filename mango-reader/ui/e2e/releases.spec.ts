@@ -125,6 +125,27 @@ test('About shows the changes, folded after the first, and links to the rest', a
   await expect(card.getByRole('link', { name: 'All releases' })).toHaveAttribute('href', URL);
 });
 
+const OLD_JAVA = { version: '24.0.1', outdated: 'Java 24.0.1 no longer gets security fixes. Install Java 21 or 25 in its place.' };
+for (const { who, admin, java, told } of [
+  { who: 'an admin of an old Java', admin: true, java: OLD_JAVA, told: true },
+  { who: 'no one else of it', admin: false, java: OLD_JAVA, told: false },
+  { who: 'no one of a Java with the fixes', admin: true, java: { version: '21.0.13.1', outdated: null }, told: false },
+  { who: 'no one of a Java that has not run yet', admin: true, java: null, told: false },
+]) {
+  test(`About tells ${who}`, async ({ page }) => {
+    const info = { current: '1.6.0', commit: 'abc1234', platform: 'windows-x86_64', docker: false, canCheck: true, checkHours: 24 };
+    await page.route('**/api/version', (route) => route.fulfill({ json: { ...info, checkedAt: 1794700000, error: null, updateAvailable: false, latest: null, releases: [] } }));
+    await page.route('**/api/health', (route) => route.fulfill({ json: { version: '1.6.0', localDir: '/data/local', host: { state: 'asleep', java } } }));
+    await page.route('**/api/auth', (route) => route.fulfill({ json: { login: true, setup: false, setupCode: false, signup: false, signedIn: true, named: true, name: 'me', admin } }));
+    const asked = page.waitForResponse('**/api/health');
+    await page.goto('/#/settings/about');
+    await asked;
+    await expect(page.getByText('Mango 1.6.0')).toBeVisible();
+    await expect(page.getByText('Java needs an update.')).toHaveCount(told ? 1 : 0);
+    await expect(page.getByText(OLD_JAVA.outdated)).toHaveCount(told ? 1 : 0);
+  });
+}
+
 test('on the newest release, its notes stay folded', async ({ page }) => {
   const newest = release('1.6.0', NOTES);
   const info: VersionInfo = {

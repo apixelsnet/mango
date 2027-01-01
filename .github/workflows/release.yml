@@ -269,7 +269,7 @@ jobs:
           persist-credentials: false
           ref: ${{ needs.version.outputs.tag }}
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -374,7 +374,7 @@ jobs:
             echo "| \`$image:$VERSION\` | The Docker image, for a server. \`$VERSION-full\` can also open a source's own page, for sites that ask for a check. |"
             echo "| SHA256SUMS | Checksums of the files, to check a download (optional). |"
             echo
-            echo "Each archive has \`HOW-TO-START.txt\`. Extensions need Java 21 or newer, except in Docker."
+            echo "Each archive has \`HOW-TO-START.txt\`. Extensions need Java 21 or 25, up to date, except in Docker."
             echo
             echo "## Changes"
             echo
