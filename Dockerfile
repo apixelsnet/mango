@@ -30,7 +30,7 @@ ARG PDFBOX_IO_SHA256=36a0e04001010b4c764857817412b96339930b19755e728959805cc0352
 ARG FONTBOX_SHA256=a1915c24e3edbe0ecec93896dfbf6d41427810b663ade97bd4e8bae86ec3fdab
 ARG KOTLIN_VERSION=2.4.21
 ARG KOTLIN_SHA256=7cc140e76daf416a0424a5557f99afd7ca89ebd463ea1101261e3e01c33e75cd
-ARG CARGO_ABOUT_VERSION=0.9.2
+ARG CARGO_ABOUT_VERSION=0.9.3
 
 # ---------- the extension host's jars ----------
 # Java bytecode: built on the machine doing the build, whatever the image is for.

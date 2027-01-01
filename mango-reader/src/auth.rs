@@ -19,10 +19,7 @@ use crate::{
     limits,
     spaces::Spaces,
 };
-use argon2::{
-    password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
-    Argon2,
-};
+use argon2::{Argon2, PasswordHasher, PasswordVerifier};
 use axum::{
     extract::{ConnectInfo, Path, Query, Request, State},
     http::{header, HeaderMap, HeaderValue, Method},
@@ -363,8 +360,7 @@ fn clean_name(name: &str) -> Result<String> {
 }
 
 fn hash_password(password: &str) -> Result<String> {
-    let salt = SaltString::encode_b64(&random::<16>()?).map_err(|e| AppError::internal(format!("salt: {e}")))?;
-    let hash = Argon2::default().hash_password(password.as_bytes(), &salt);
+    let hash = Argon2::default().hash_password_with_salt(password.as_bytes(), &random::<16>()?);
     hash.map(|hash| hash.to_string()).map_err(|e| AppError::internal(format!("hashing: {e}")))
 }
 
@@ -1325,7 +1321,7 @@ impl Auth {
             self.db.call(move |conn| Ok(conn.query_row("SELECT password FROM users WHERE id = ?1", [user], |r| r.get::<_, Option<String>>(0)).optional()?)).await?;
         let _one = self.hashing.lock().await;
         tokio::task::spawn_blocking(move || match stored.flatten() {
-            Some(stored) => PasswordHash::new(&stored).is_ok_and(|hash| Argon2::default().verify_password(password.as_bytes(), &hash).is_ok()),
+            Some(stored) => Argon2::default().verify_password(password.as_bytes(), stored.as_str()).is_ok(),
             None => hash_password(&password).is_err(),
         })
         .await
@@ -1756,6 +1752,19 @@ async fn change(
 mod tests {
     use super::*;
     use std::path::Path;
+
+    /// The hash was made by an earlier Mango, with argon2 0.5.
+    #[tokio::test]
+    async fn a_password_kept_by_an_earlier_mango_still_opens() {
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let kept = "$argon2id$v=19$m=19456,t=2,p=1$ni19UmEVODC6gvJgbYH1ig$aE6My83t/xPZQUOlLISjN52EZEffMlRIZMZYWIfayjA";
+        let auth = Auth::open(db.clone(), true, 8787, Some("correct horse".into()), Front::default()).await.unwrap();
+        db.call(move |conn| Ok(conn.execute("UPDATE users SET password = ?1 WHERE id = ?2", params![kept, OWNER])?)).await.unwrap();
+        assert!(auth.verify(OWNER, "correct horse battery".into()).await.unwrap());
+        assert!(!auth.verify(OWNER, "correct horse".into()).await.unwrap());
+        // What is made now is of the same kind and strength.
+        assert!(hash_password("correct horse").unwrap().starts_with("$argon2id$v=19$m=19456,t=2,p=1$"));
+    }
 
     #[tokio::test]
     async fn the_first_password_from_another_machine_takes_the_code() {

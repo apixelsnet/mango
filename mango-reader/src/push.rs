@@ -17,7 +17,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
 use hkdf::Hkdf;
 use p256::{
     ecdsa::{signature::Signer, Signature, SigningKey},
-    elliptic_curve::sec1::ToEncodedPoint,
+    elliptic_curve::sec1::ToSec1Point,
     PublicKey, SecretKey,
 };
 use reqwest::{Client, StatusCode, Url};
@@ -217,7 +217,7 @@ fn random_salt() -> Result<[u8; 16]> {
 
 /// A key's public half, uncompressed, as push services and browsers write it.
 fn public(key: &SecretKey) -> Vec<u8> {
-    key.public_key().to_encoded_point(false).as_bytes().to_vec()
+    key.public_key().to_sec1_point(false).as_bytes().to_vec()
 }
 
 /// The signed token that says the message is the account's, for one push service, for 12 hours.

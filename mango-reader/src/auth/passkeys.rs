@@ -337,7 +337,7 @@ mod tests {
 
         fn made(&self, challenge: &str) -> Made {
             let data = [self.data(self.flags | HAS_CREDENTIAL), vec![0; 16], vec![0, 4], b"\x01\x02\x03\x04".to_vec()].concat();
-            let key = [&P256_PREFIX[..], self.key.verifying_key().to_encoded_point(false).as_bytes()].concat();
+            let key = [&P256_PREFIX[..], self.key.verifying_key().to_sec1_point(false).as_bytes()].concat();
             let client = self.client("webauthn.create", challenge);
             Made { name: "Phone".into(), client_data: B64.encode(client), authenticator_data: B64.encode(data), public_key: B64.encode(key), algorithm: ES256 }
         }
