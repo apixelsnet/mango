@@ -1,0 +1,2653 @@
+openapi: 3.1.0
+info:
+  title: Mango
+  version: "1"
+  license: { name: Apache-2.0, identifier: Apache-2.0 }
+  description: |
+    The HTTP API every screen of Mango uses, and scripts and other apps can use too.
+    `api.md` says the same in words; this file is for tools that read OpenAPI.
+
+    Rules that hold for every call:
+    - Bodies are JSON unless a route says otherwise. Field names are camelCase.
+    - Ids are numbers, except source ids in bodies, which are 64-bit and travel as strings.
+    - Times are seconds since 1970 unless a field says otherwise.
+    - Changes are `POST`, `PUT` or `DELETE`. One from another site is refused (403 `cross_site`).
+    - A failure answers `{"error": {"code", "message"}}` with an HTTP status that fits.
+    - A route that answers `{"ok": true}` has nothing else to say.
+
+    Signing in: a browser holds the session cookie that `POST /api/auth/login` sets. A
+    script sends an API token, made in Settings › Account as an app password "For
+    scripts (API)", as `Authorization: Bearer <token>`. Plain app passwords open only
+    `/opds` and `/opds/kosync`, which are not part of this file.
+
+    Each operation's `operationId` names the method a generated client gets for it, so it
+    stays as it is, like the route itself.
+
+    A test in `api.rs` checks that this file describes every route the server answers,
+    and no other.
+servers:
+  - url: /
+security:
+  - session: []
+  - token: []
+paths:
+  # ---------- account and sign-in ----------
+  /api/auth:
+    get:
+      operationId: status
+      summary: "Whether login is on, who is signed in, and whether a password is set yet"
+      security: [{}, { session: [] }, { token: [] }]
+      parameters:
+        - { name: challenge, in: query, schema: { type: string }, description: "32 hex characters. The answer then carries `proof`, which only this Mango can make: `mango health` uses it." }
+      responses:
+        "200": { $ref: "#/components/responses/AuthStatus" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/auth/setup:
+    post:
+      operationId: setup
+      summary: "Sets the first password, and signs in"
+      security: [{}]
+      requestBody: { $ref: "#/components/requestBodies/Password" }
+      responses:
+        "200": { $ref: "#/components/responses/SignedIn" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/auth/login:
+    post:
+      operationId: login
+      summary: "Signs in: {name, password, code}; sets the session cookie"
+      security: [{}]
+      requestBody: { $ref: "#/components/requestBodies/Password" }
+      responses:
+        "200": { $ref: "#/components/responses/SignedIn" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/auth/signup:
+    post:
+      operationId: signup
+      summary: "Makes an account from an invitation and signs it in"
+      security: [{}]
+      requestBody: { $ref: "#/components/requestBodies/Password" }
+      responses:
+        "200": { $ref: "#/components/responses/SignedIn" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/auth/logout:
+    post:
+      operationId: logout
+      summary: "Ends this session"
+      responses:
+        "200": { $ref: "#/components/responses/SignedIn" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/auth/password:
+    put:
+      operationId: change
+      summary: "Changes the password: {current, password}"
+      requestBody: { $ref: "#/components/requestBodies/Password" }
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/auth/two-step:
+    get:
+      operationId: twoStep
+      summary: "Whether two-step sign-in is on"
+      responses:
+        "200":
+          description: "Its state"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TwoStep" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: enrol
+      summary: "Starts turning it on: answers the secret to scan"
+      responses:
+        "200":
+          description: "The secret, as text and as a link"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Enrolment" }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      operationId: confirm
+      summary: "Confirms it with a code from the app"
+      requestBody: { $ref: "#/components/requestBodies/Typed" }
+      responses:
+        "200": { $ref: "#/components/responses/Codes" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: leaveTwoStep
+      summary: "Turns it off: {password}"
+      requestBody: { $ref: "#/components/requestBodies/Typed" }
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/auth/two-step/codes:
+    post:
+      operationId: newCodes
+      summary: "New one-time recovery codes: {password}"
+      requestBody: { $ref: "#/components/requestBodies/Typed" }
+      responses:
+        "200": { $ref: "#/components/responses/Codes" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/auth/apps:
+    get:
+      operationId: apps
+      summary: "App passwords and API tokens"
+      responses:
+        "200":
+          description: "Without the passwords themselves"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [apps]
+                properties:
+                  apps: { type: array, items: { $ref: "#/components/schemas/AppPassword" } }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: addApp
+      summary: "Makes one: {name, api}; the answer carries it, this once"
+      requestBody: { $ref: "#/components/requestBodies/Typed" }
+      responses:
+        "200":
+          description: "The new one, with `password`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AppPassword" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/auth/apps/{id}:
+    delete:
+      operationId: removeApp
+      summary: "Revokes one"
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/auth/devices:
+    get:
+      operationId: devices
+      summary: "Browsers signed in to this account"
+      responses:
+        "200":
+          description: "One for each session"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [devices]
+                properties:
+                  devices: { type: array, items: { $ref: "#/components/schemas/Device" } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/auth/devices/{id}:
+    delete:
+      operationId: dropDevice
+      summary: "Signs one of them out"
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string }, description: "A device's `id`" }
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/users:
+    get:
+      operationId: listUsers
+      summary: "Accounts (admin)"
+      responses:
+        "200":
+          description: "Every account"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [users]
+                properties:
+                  users: { type: array, items: { $ref: "#/components/schemas/Account" } }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: addUser
+      summary: "Adds an account: {name, password, admin} (admin)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, password]
+              properties:
+                name: { type: string }
+                password: { type: string }
+                admin: { type: boolean, default: false }
+      responses:
+        "200": { $ref: "#/components/responses/Account" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/users/{id}:
+    put:
+      operationId: editUser
+      summary: "Changes an account (admin)"
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AccountChange" }
+      responses:
+        "200": { $ref: "#/components/responses/Account" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: removeUser
+      summary: "Removes an account with its library (admin)"
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/invites:
+    get:
+      operationId: listInvites
+      summary: "Invitations (admin)"
+      responses:
+        "200":
+          description: "Without their codes"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [invites]
+                properties:
+                  invites: { type: array, items: { $ref: "#/components/schemas/Invite" } }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: addInvite
+      summary: "Makes an invitation; the answer carries its code, this once (admin)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: { type: string, default: "", description: "Who it is for. Only admins see it." }
+                days: { type: [integer, "null"], description: "How many days it holds. Left out, a week." }
+      responses:
+        "200":
+          description: "The new invitation, with `code`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Invite" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/invites/{id}:
+    delete:
+      operationId: removeInvite
+      summary: "Withdraws one (admin)"
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        default: { $ref: "#/components/responses/Error" }
+
+  # ---------- server ----------
+  /api/health:
+    get:
+      operationId: health
+      summary: "Answers when the server is up"
+      responses:
+        "200":
+          description: "This Mango and its extension host"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/metrics:
+    get:
+      operationId: metrics
+      summary: "The account's and the server's numbers in the Prometheus text format, for a monitoring tool; an API token works"
+      responses:
+        "200":
+          description: "Prometheus text"
+          content:
+            text/plain: { schema: { type: string } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/version:
+    get:
+      operationId: about
+      summary: "This Mango's version, and the newest release when one was found"
+      responses:
+        "200": { $ref: "#/components/responses/Version" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/version/check:
+    post:
+      operationId: checkVersion
+      summary: "Asks the release list now"
+      responses:
+        "200": { $ref: "#/components/responses/Version" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/settings:
+    get:
+      operationId: getSettings
+      summary: "The account's settings, as one object"
+      responses:
+        "200":
+          description: "Each key the account has set"
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      operationId: putSettings
+      summary: "Sets the keys given; null removes one; keys not named stay"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/solver:
+    get:
+      operationId: getSolver
+      summary: "The address Cloudflare checks are sent to (admin)"
+      responses:
+        "200": { $ref: "#/components/responses/Solver" }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      operationId: putSolver
+      summary: "Sets it (admin)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Solver" }
+      responses:
+        "200": { $ref: "#/components/responses/Solver" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/proxy:
+    get:
+      operationId: getProxy
+      summary: "The proxy sources reach sites through; the password is never sent back"
+      description: "Who may see and set it depends on `MANGO_PROXY_SETTING`: an admin, every account, or no one (403 `proxy_off`)."
+      responses:
+        "200": { $ref: "#/components/responses/Proxy" }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      operationId: putProxy
+      summary: "Sets it"
+      description: "A password left empty keeps the one already there, for the same name."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                url: { type: string, description: "`http://` or `socks5://` with a host and a port. Empty: there is none." }
+                sites: { type: array, items: { type: string }, description: "The sites sent through it, each with its subdomains. Empty: every site." }
+                username: { type: string, description: "A `socks5://` proxy only" }
+                password: { type: string }
+      responses:
+        "200": { $ref: "#/components/responses/Proxy" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/stats:
+    get:
+      operationId: stats
+      summary: "What the reading adds up to"
+      parameters:
+        - { name: tz, in: query, schema: { type: integer, default: 0 }, description: "Minutes the reader's clock is ahead of UTC" }
+      responses:
+        "200":
+          description: "Counts, with days as the reader's clock has them"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Stats" }
+        default: { $ref: "#/components/responses/Error" }
+
+  # ---------- stores, extensions and sources ----------
+  /api/stores:
+    get:
+      operationId: listStores
+      summary: "The account's stores"
+      responses:
+        "200": { $ref: "#/components/responses/Stores" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: addStore
+      summary: "Adds one: {url}"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url: { type: string }
+      responses:
+        "200": { $ref: "#/components/responses/Store" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/stores/refresh:
+    post:
+      operationId: refreshStores
+      summary: "Reads every store's list again"
+      responses:
+        "200": { $ref: "#/components/responses/Stores" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/stores/{id}:
+    delete:
+      operationId: removeStore
+      summary: "Removes a store"
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "200": { $ref: "#/components/responses/Removed" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/stores/{id}/refresh:
+    post:
+      operationId: refreshStore
+      summary: "Reads one store's list again"
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "200": { $ref: "#/components/responses/Store" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/stores/{id}/accept-key:
+    post:
+      operationId: acceptKey
+      summary: "Accepts a store's new signing key"
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "200": { $ref: "#/components/responses/Store" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/catalog:
+    get:
+      operationId: catalog
+      summary: "Extensions the stores offer"
+      parameters:
+        - { name: q, in: query, schema: { type: string }, description: "Text to find in extension and source names" }
+        - { name: lang, in: query, schema: { type: string }, description: "Languages, comma separated; any of them" }
+        - { name: content, in: query, schema: { type: string }, description: "Any of safe, mixed, nsfw, comma separated. Left out: safe and mixed." }
+        - { name: state, in: query, schema: { type: string, enum: [installed, available, updates] } }
+        - { name: store, in: query, schema: { type: integer, format: int64 } }
+        - { name: limit, in: query, schema: { type: integer, default: 60 } }
+        - { name: offset, in: query, schema: { type: integer, default: 0 } }
+      responses:
+        "200":
+          description: "One page of the catalog, and how many there are in all"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, total]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/CatalogItem" } }
+                  total: { type: integer }
+        default: { $ref: "#/components/responses/Error" }
+  /api/catalog/{store}/{pkg}:
+    get:
+      operationId: catalogItem
+      summary: "One extension in a store's list"
+      parameters:
+        - { name: store, in: path, required: true, schema: { type: integer, format: int64 } }
+        - { $ref: "#/components/parameters/pkg" }
+      responses:
+        "200":
+          description: "The extension, with its sources"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CatalogItem" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/extensions:
+    get:
+      operationId: installed
+      summary: "Installed extensions"
+      responses:
+        "200":
+          description: "With their sources"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [extensions]
+                properties:
+                  extensions: { type: array, items: { $ref: "#/components/schemas/Installed" } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/extensions/update-all:
+    post:
+      operationId: updateAll
+      summary: "Updates every extension with a newer version"
+      responses:
+        "200":
+          description: "How each one went"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results: { type: array, items: { $ref: "#/components/schemas/UpdateResult" } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/extensions/{pkg}/install:
+    post:
+      operationId: install
+      summary: "Installs, or updates to the store's version"
+      parameters:
+        - { $ref: "#/components/parameters/pkg" }
+        - { name: store, in: query, schema: { type: integer, format: int64 }, description: "The store to install from, when more than one lists the extension" }
+      responses:
+        "200":
+          description: "The extension as installed"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Installed" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/extensions/{pkg}:
+    delete:
+      operationId: removeExtension
+      summary: "Removes an extension"
+      parameters: [{ $ref: "#/components/parameters/pkg" }]
+      responses:
+        "200": { $ref: "#/components/responses/Removed" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/sources:
+    get:
+      operationId: sources
+      summary: "Installed sources"
+      responses:
+        "200":
+          description: "With the owner's choices for the source list"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sources]
+                properties:
+                  sources: { type: array, items: { $ref: "#/components/schemas/SourceInfo" } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/sources/{id}:
+    put:
+      operationId: changeSource
+      summary: "Pins, hides or files a source: {pinned, hidden, folder}"
+      parameters: [{ $ref: "#/components/parameters/sourceId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                pinned: { type: [boolean, "null"] }
+                hidden: { type: [boolean, "null"] }
+                folder: { type: [string, "null"], description: "The folder on Browse; empty takes the source out of its folder" }
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/sources/{id}/preferences:
+    get:
+      operationId: sourcePreferences
+      summary: "What a source lets its user set"
+      description: "Empty where only admins bring in extensions and the caller is not one."
+      parameters: [{ $ref: "#/components/parameters/sourceId" }]
+      responses:
+        "200": { $ref: "../mango-extension-host/protocol/openapi.yaml#/components/responses/Preferences" }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      operationId: setSourcePreference
+      summary: "Changes one: {position, key, value} (admin where only admins bring in extensions)"
+      parameters: [{ $ref: "#/components/parameters/sourceId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [position, value]
+              properties:
+                position: { type: integer, description: "The entry's place in the list, as read" }
+                key: { type: [string, "null"], description: "The entry's key, as read" }
+                value: { description: "A boolean for a switch, a string for a list or a text, an array of strings for a multi" }
+      responses:
+        "200": { $ref: "../mango-extension-host/protocol/openapi.yaml#/components/responses/Preferences" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/sources/{id}/filters:
+    get:
+      operationId: sourceFilters
+      summary: "What a source's search can be narrowed by"
+      parameters: [{ $ref: "#/components/parameters/sourceId" }]
+      responses:
+        "200":
+          description: "The source's filters, each named by its place in the list"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [filters]
+                properties:
+                  filters: { type: array, items: { $ref: "../mango-extension-host/protocol/openapi.yaml#/components/schemas/Filter" } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/sources/{id}/{kind}:
+    get:
+      operationId: browse
+      summary: "Titles from a source: popular, latest or search"
+      parameters:
+        - { $ref: "#/components/parameters/sourceId" }
+        - { name: kind, in: path, required: true, schema: { type: string, enum: [popular, latest, search] } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: q, in: query, schema: { type: string }, description: "The search text. Only `search` reads it." }
+        - { name: filters, in: query, schema: { type: string }, description: "The filters set to something else than the source starts them at: a JSON list of `{position, state}`. Only `search` reads it." }
+      responses:
+        "200":
+          description: "One page of titles"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Listing" }
+        default: { $ref: "#/components/responses/Error" }
+
+  # ---------- titles and chapters ----------
+  /api/manga/{id}:
+    get:
+      operationId: title
+      summary: "A title with its chapters"
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "200": { $ref: "#/components/responses/Title" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/manga/{id}/refresh:
+    post:
+      operationId: refreshTitle
+      summary: "Asks the source for the title and its chapters again"
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "200": { $ref: "#/components/responses/Title" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/manga/{id}/cover:
+    get:
+      operationId: cover
+      summary: "The cover image"
+      parameters:
+        - { $ref: "#/components/parameters/id" }
+        - { name: v, in: query, schema: { type: string }, description: "Any mark of the picture, as a title's `cover` carries one. With it the answer is kept for good." }
+        - { name: size, in: query, schema: { type: string, enum: [small] }, description: "The copy that grids and lists show" }
+      responses:
+        "200": { $ref: "#/components/responses/Image" }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      operationId: setCover
+      summary: "Sets a cover by hand; the body is the image itself"
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      requestBody:
+        required: true
+        content:
+          image/*: { schema: { type: string, format: binary } }
+      responses:
+        "200": { $ref: "#/components/responses/Title" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/manga/{id}/details:
+    put:
+      operationId: editDetails
+      summary: "Edits the details; edited fields stop following the source"
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Edit" }
+      responses:
+        "200": { $ref: "#/components/responses/Title" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: unlockDetails
+      summary: "Lets the details follow the source again"
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "200": { $ref: "#/components/responses/Title" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/manga/{id}/scanlators:
+    put:
+      operationId: setScanlators
+      summary: "Group order, duplicates, and following one group"
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                order: { type: array, items: { type: string }, description: "Scanlation groups in the order wanted" }
+                dedupe: { type: boolean, default: false, description: "Only the preferred upload of each chapter shows" }
+                groupOnly: { type: boolean, default: false, description: "Reading stays with one group, passing over the chapters it has not uploaded" }
+      responses:
+        "200": { $ref: "#/components/responses/Title" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/manga/{id}/merge/{other}:
+    post:
+      operationId: mergeTitle
+      summary: "Merges another title into this one"
+      parameters: [{ $ref: "#/components/parameters/id" }, { $ref: "#/components/parameters/other" }]
+      responses:
+        "200": { $ref: "#/components/responses/Title" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: unmergeTitle
+      summary: "Takes a merged title out again"
+      parameters: [{ $ref: "#/components/parameters/id" }, { $ref: "#/components/parameters/other" }]
+      responses:
+        "200": { $ref: "#/components/responses/Title" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/manga/{id}/namesakes:
+    get:
+      operationId: namesakes
+      summary: "Library titles by the same name"
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "200":
+          description: "From other sources"
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Namesake" } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/manga/{id}/marks:
+    get:
+      operationId: titleMarks
+      summary: "The title's page notes"
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "200":
+          description: "Pages kept with a note"
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/PageMark" } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/manga/{id}/library:
+    put:
+      operationId: setLibrary
+      summary: "Adds the title to the library or takes it out: {inLibrary}"
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [inLibrary]
+              properties:
+                inLibrary: { type: boolean }
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/manga/{id}/reader:
+    put:
+      operationId: setReader
+      summary: "The title's reading mode and fit"
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                mode: { type: [string, "null"] }
+                fit: { type: [string, "null"] }
+                prefs: { description: "Every other reader setting the title keeps for itself, as the web UI shapes them" }
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/manga/{id}/chapters:
+    put:
+      operationId: markChapters
+      summary: "Marks chapters read, unread or bookmarked"
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: "At least one of read and bookmark"
+              properties:
+                ids: { type: [array, "null"], items: { type: integer, format: int64 }, description: "Chapter ids. Left out: every chapter of the title." }
+                read: { type: [boolean, "null"] }
+                bookmark: { type: [boolean, "null"] }
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/manga/{id}/categories:
+    put:
+      operationId: setCategories
+      summary: "The title's categories: {ids}"
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      requestBody: { $ref: "#/components/requestBodies/Ids" }
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/manga/{id}/auto-download:
+    put:
+      operationId: setAutoDownload
+      summary: "Whether new chapters download by themselves: {on}"
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: ["on"]
+              properties:
+                "on": { type: boolean }
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/manga/{id}/migrate/{to}:
+    get:
+      operationId: compareTitles
+      summary: "The title beside the one it would move to"
+      parameters: [{ $ref: "#/components/parameters/id" }, { $ref: "#/components/parameters/to" }]
+      responses:
+        "200":
+          description: "Both titles, and what would come along"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Comparison" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: migrateTitle
+      summary: "Moves or copies the title's place, progress and links"
+      parameters: [{ $ref: "#/components/parameters/id" }, { $ref: "#/components/parameters/to" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MigrateOptions" }
+      responses:
+        "200":
+          description: "What came along"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Outcome" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/chapters/{id}:
+    get:
+      operationId: reader
+      summary: "What the reader needs to open a chapter"
+      parameters:
+        - { $ref: "#/components/parameters/id" }
+        - { name: group, in: query, schema: { type: string }, description: "The scanlation group reading followed from the chapter before" }
+      responses:
+        "200":
+          description: "The chapter, its neighbours and the title's reader settings"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReaderView" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/chapters/{id}/pages:
+    get:
+      operationId: pages
+      summary: "How many pages it has"
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "200": { $ref: "#/components/responses/PageCount" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/chapters/{id}/pages/reload:
+    post:
+      operationId: reloadPages
+      summary: "Fetches the page list again from the source"
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "200": { $ref: "#/components/responses/PageCount" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/chapters/{id}/pages/{index}:
+    get:
+      operationId: page
+      summary: "One page image"
+      description: "The web UI adds `?a=`, its account's number, so a browser keeps one account's pages apart from another's. The server does not read it."
+      parameters:
+        - { $ref: "#/components/parameters/id" }
+        - { name: index, in: path, required: true, schema: { type: integer, minimum: 0 }, description: "From 0" }
+        - { name: light, in: query, schema: { type: string, enum: ["1", "true"] }, description: "The page comes smaller, as a JPEG, for a reader saving data" }
+      responses:
+        "200": { $ref: "#/components/responses/Image" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/chapters/{id}/progress:
+    put:
+      operationId: progress
+      summary: "Saves where the reader is: {page, read}"
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [page]
+              properties:
+                page: { type: integer, description: "From 0" }
+                read: { type: [boolean, "null"], description: "Set to mark the chapter finished or not. Left out, it keeps its state." }
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/chapters/{id}/marks/{page}:
+    put:
+      operationId: markPage
+      summary: "Sets a note on a page: {note}"
+      parameters: [{ $ref: "#/components/parameters/id" }, { $ref: "#/components/parameters/page" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: { type: string, default: "" }
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: unmarkPage
+      summary: "Removes it"
+      parameters: [{ $ref: "#/components/parameters/id" }, { $ref: "#/components/parameters/page" }]
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/chapters/{id}/file:
+    get:
+      operationId: chapterFile
+      summary: "The chapter as a CBZ file"
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "200":
+          description: "A CBZ"
+          content:
+            application/vnd.comicbook+zip: { schema: { type: string, format: binary } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/chapters/{id}/download:
+    delete:
+      operationId: deleteDownload
+      summary: "Deletes a downloaded chapter's file"
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        default: { $ref: "#/components/responses/Error" }
+
+  # ---------- library, history and updates ----------
+  /api/library:
+    get:
+      operationId: library
+      summary: "Every library title with its counts, and the categories"
+      responses:
+        "200":
+          description: "The library, and where to go on reading"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LibraryView" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/library/bulk:
+    post:
+      operationId: bulk
+      summary: "One change to many titles at once: {action, ids}"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids, action]
+              properties:
+                ids: { type: array, items: { type: integer, format: int64 }, description: "Title ids" }
+                action: { type: string, enum: [read, unread, remove, categories, download], description: "download queues their unread chapters" }
+                categories: { type: array, items: { type: integer, format: int64 }, default: [] }
+                replace: { type: boolean, default: false, description: "With categories: take the titles out of every other category" }
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/categories:
+    get:
+      operationId: listCategories
+      summary: "The categories"
+      responses:
+        "200":
+          description: "In their order"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [categories]
+                properties:
+                  categories: { type: array, items: { $ref: "#/components/schemas/Category" } }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: addCategory
+      summary: "Adds one: {name, parent}"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                parent: { type: [integer, "null"], format: int64, description: "The category it goes inside" }
+      responses:
+        "200":
+          description: "The new category"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Category" }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      operationId: orderCategories
+      summary: "Puts them in a new order: {ids}"
+      requestBody: { $ref: "#/components/requestBodies/Ids" }
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/categories/{id}:
+    put:
+      operationId: renameCategory
+      summary: "Renames one, or moves it: {name, parent}"
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: [string, "null"] }
+                parent: { type: [integer, "null"], format: int64, description: "0 puts the category at the top" }
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: removeCategory
+      summary: "Removes one"
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/history:
+    get:
+      operationId: history
+      summary: "Chapters read, newest first"
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, default: 100 } }
+        - { name: offset, in: query, schema: { type: integer, default: 0 } }
+      responses:
+        "200":
+          description: "One entry for each chapter"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entries]
+                properties:
+                  entries: { type: array, items: { $ref: "#/components/schemas/HistoryEntry" } }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: clearHistory
+      summary: "Clears the history"
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/history/{chapter}:
+    delete:
+      operationId: forget
+      summary: "Forgets one entry"
+      parameters: [{ $ref: "#/components/parameters/chapter" }]
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/updates:
+    get:
+      operationId: updates
+      summary: "New chapters of library titles, and the last run's state"
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, default: 200 } }
+      responses:
+        "200":
+          description: "The newest first"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UpdatesView" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/updates/fresh:
+    get:
+      operationId: freshUpdates
+      summary: "Only the number of new chapters"
+      responses:
+        "200":
+          description: "Unread chapters found in the last week"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [fresh]
+                properties:
+                  fresh: { type: integer }
+        default: { $ref: "#/components/responses/Error" }
+  /api/updates/run:
+    post:
+      operationId: runUpdates
+      summary: "Starts a library update"
+      responses:
+        "200": { $ref: "#/components/responses/UpdatesStatus" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: stopUpdates
+      summary: "Stops the one going on"
+      responses:
+        "200": { $ref: "#/components/responses/UpdatesStatus" }
+        default: { $ref: "#/components/responses/Error" }
+
+  # ---------- downloads and storage ----------
+  /api/downloads:
+    get:
+      operationId: downloads
+      summary: "The queue"
+      responses:
+        "200":
+          description: "In its order"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/QueueView" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: queueDownloads
+      summary: "Queues chapters, or titles' unread chapters: {chapters, titles}"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                chapters: { type: array, items: { type: integer, format: int64 }, default: [], description: "Chapter ids" }
+                titles: { type: array, items: { type: integer, format: int64 }, default: [], description: "Title ids: their unread chapters are queued" }
+      responses:
+        "200":
+          description: "How many chapters were queued"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [queued]
+                properties:
+                  queued: { type: integer }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: clearDownloads
+      summary: "Empties the queue"
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/downloads/order:
+    put:
+      operationId: orderDownloads
+      summary: "Puts the queue in a new order: {ids}"
+      description: "Chapters left out keep their order, after the others."
+      requestBody: { $ref: "#/components/requestBodies/Ids" }
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/downloads/pause:
+    post:
+      operationId: pauseDownloads
+      summary: "Pauses the queue"
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/downloads/resume:
+    post:
+      operationId: resumeDownloads
+      summary: "Resumes it"
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/downloads/retry:
+    post:
+      operationId: retryDownloads
+      summary: "Tries again every chapter that gave up"
+      responses:
+        "200":
+          description: "How many were queued again"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [queued]
+                properties:
+                  queued: { type: integer }
+        default: { $ref: "#/components/responses/Error" }
+  /api/downloads/orphans:
+    get:
+      operationId: orphans
+      summary: "Titles outside the library with chapters saved"
+      responses:
+        "200":
+          description: "One for each title"
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Orphan" } }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: deleteOrphans
+      summary: "Deletes those files"
+      responses:
+        "200": { $ref: "#/components/responses/Deleted" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/downloads/read:
+    get:
+      operationId: readFiles
+      summary: "Saved chapters already read, and their size"
+      responses:
+        "200":
+          description: "How many, and what their files take"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReadFiles" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: deleteRead
+      summary: "Deletes those files"
+      responses:
+        "200": { $ref: "#/components/responses/Deleted" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/downloads/{chapter}:
+    delete:
+      operationId: cancelDownload
+      summary: "Takes one chapter out of the queue"
+      parameters: [{ $ref: "#/components/parameters/chapter" }]
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/downloads/{chapter}/retry:
+    post:
+      operationId: retryDownload
+      summary: "Tries one chapter again"
+      parameters: [{ $ref: "#/components/parameters/chapter" }]
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/cache:
+    get:
+      operationId: cacheSize
+      summary: "What the account's page cache takes"
+      responses:
+        "200":
+          description: "In bytes"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [bytes]
+                properties:
+                  bytes: { type: integer }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: clearCache
+      summary: "Empties it"
+      responses:
+        "200":
+          description: "How many bytes were freed"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [freed]
+                properties:
+                  freed: { type: integer }
+        default: { $ref: "#/components/responses/Error" }
+
+  # ---------- import, export and backups ----------
+  /api/import/preview:
+    post:
+      operationId: previewImport
+      summary: "What a backup holds; the body is the .tachibk file itself"
+      requestBody: { $ref: "#/components/requestBodies/Backup" }
+      responses:
+        "200":
+          description: "What an import would bring in"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImportPreview" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/import:
+    post:
+      operationId: startImport
+      summary: "Starts importing the body, or with no body the file just previewed"
+      requestBody:
+        required: false
+        content:
+          application/octet-stream: { schema: { type: string, format: binary } }
+      responses:
+        "200": { $ref: "#/components/responses/ImportStatus" }
+        default: { $ref: "#/components/responses/Error" }
+    get:
+      operationId: importStatus
+      summary: "How the import is going, and its report"
+      responses:
+        "200": { $ref: "#/components/responses/ImportStatus" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/export:
+    get:
+      operationId: exportLibrary
+      summary: "The library as a .tachibk"
+      responses:
+        "200": { $ref: "#/components/responses/File" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/export/files:
+    get:
+      operationId: exportFiles
+      summary: "Every downloaded chapter as one zip"
+      description: "Laid out as a local source reads it. 404 `nothing_downloaded` when there is nothing."
+      responses:
+        "200":
+          description: "A zip"
+          content:
+            application/zip: { schema: { type: string, format: binary } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/export/files/size:
+    get:
+      operationId: filesSize
+      summary: "How big that zip would be"
+      responses:
+        "200":
+          description: "What it would hold"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FilesSize" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/backups:
+    get:
+      operationId: listBackups
+      summary: "Backups kept on the server"
+      responses:
+        "200":
+          description: "The newest first"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [backups]
+                properties:
+                  backups: { type: array, items: { $ref: "#/components/schemas/Saved" } }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: makeBackup
+      summary: "Makes one now"
+      responses:
+        "200":
+          description: "The backup, or the newest one with `unchanged` when nothing changed since"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Saved" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/backups/remote:
+    get:
+      operationId: remoteBackups
+      summary: "Where backups are copied off the server, and how the last copy went"
+      responses:
+        "200": { $ref: "#/components/responses/RemoteBackups" }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      operationId: setRemoteBackups
+      summary: "Sets it, kept only once a test file could be written there; then the newest backup is sent"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Place" }
+      responses:
+        "200": { $ref: "#/components/responses/RemoteBackups" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: forgetRemoteBackups
+      summary: "Stops copying; what was sent stays there"
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/backups/{name}:
+    get:
+      operationId: backupFile
+      summary: "One backup file"
+      parameters: [{ $ref: "#/components/parameters/backup" }]
+      responses:
+        "200": { $ref: "#/components/responses/File" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: removeBackup
+      summary: "Deletes one"
+      parameters: [{ $ref: "#/components/parameters/backup" }]
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        default: { $ref: "#/components/responses/Error" }
+
+  # ---------- trackers and notifications ----------
+  /api/trackers:
+    get:
+      operationId: listTrackers
+      summary: "The trackers and whether the account is signed in"
+      responses:
+        "200":
+          description: "Every tracker Mango knows"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [trackers]
+                properties:
+                  trackers: { type: array, items: { $ref: "#/components/schemas/TrackerInfo" } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/trackers/{id}/authorize:
+    post:
+      operationId: authorizeTracker
+      summary: "Starts a sign-in through the tracker's own page"
+      parameters: [{ $ref: "#/components/parameters/tracker" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [clientId, redirect]
+              properties:
+                clientId: { type: string }
+                redirect: { type: string, description: "Where the tracker sends the browser back to: Mango's own address" }
+      responses:
+        "200":
+          description: "The page to send the browser to"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [url]
+                properties:
+                  url: { type: string }
+        default: { $ref: "#/components/responses/Error" }
+  /api/trackers/{id}/login:
+    post:
+      operationId: loginTracker
+      summary: "Signs in, or finishes a sign-in"
+      parameters: [{ $ref: "#/components/parameters/tracker" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Credentials" }
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: logoutTracker
+      summary: "Signs out"
+      parameters: [{ $ref: "#/components/parameters/tracker" }]
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/trackers/{id}/search:
+    get:
+      operationId: searchTracker
+      summary: "Searches the tracker"
+      parameters:
+        - { $ref: "#/components/parameters/tracker" }
+        - { name: q, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: "Titles as the tracker lists them"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results: { type: array, items: { $ref: "#/components/schemas/Found" } }
+        default: { $ref: "#/components/responses/Error" }
+  /api/manga/{id}/tracks:
+    get:
+      operationId: tracks
+      summary: "A title's tracker links"
+      description: "Asks no tracker."
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "200":
+          description: "The trackers, and the title's links to them"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TrackersView" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/manga/{id}/tracks/{tracker}:
+    post:
+      operationId: bindTrack
+      summary: "Links the title to an entry"
+      parameters: [{ $ref: "#/components/parameters/id" }, { $ref: "#/components/parameters/trackerOfTitle" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Pick" }
+      responses:
+        "200": { $ref: "#/components/responses/Track" }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      operationId: editTrack
+      summary: "Changes the entry's status, score or last chapter read"
+      parameters: [{ $ref: "#/components/parameters/id" }, { $ref: "#/components/parameters/trackerOfTitle" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TrackChange" }
+      responses:
+        "200": { $ref: "#/components/responses/Track" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: unbindTrack
+      summary: "Removes the link"
+      parameters: [{ $ref: "#/components/parameters/id" }, { $ref: "#/components/parameters/trackerOfTitle" }]
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/manga/{id}/tracks/{tracker}/refresh:
+    post:
+      operationId: refreshTrack
+      summary: "Reads the entry from the tracker again"
+      parameters: [{ $ref: "#/components/parameters/id" }, { $ref: "#/components/parameters/trackerOfTitle" }]
+      responses:
+        "200": { $ref: "#/components/responses/Track" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/notify/test:
+    post:
+      operationId: testNotify
+      summary: "Sends a message to the notification address"
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/notify/header:
+    get:
+      operationId: notifyHeader
+      summary: "Whether a header goes with notifications, and its name"
+      responses:
+        "200": { $ref: "#/components/responses/NotifyHeader" }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      operationId: setNotifyHeader
+      summary: "Sets it: {header: \"Name: value\"}; empty takes it away"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [header]
+              properties:
+                header: { type: string }
+      responses:
+        "200": { $ref: "#/components/responses/NotifyHeader" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/push:
+    get:
+      operationId: pushStatus
+      summary: "The key browsers subscribe with, and how many devices hear"
+      responses:
+        "200":
+          description: "The server's public key and the number of devices"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [key, devices]
+                properties:
+                  key: { type: string }
+                  devices: { type: integer }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      operationId: pushAdd
+      summary: "Adds a device's subscription"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PushSubscription" }
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: pushRemove
+      summary: "Removes it: {endpoint}"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [endpoint]
+              properties:
+                endpoint: { type: string }
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/push/test:
+    post:
+      operationId: pushTest
+      summary: "Sends a note to every device"
+      responses:
+        "200":
+          description: "How many devices it was sent to"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sent]
+                properties:
+                  sent: { type: integer }
+        default: { $ref: "#/components/responses/Error" }
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: mango_8787
+      description: "The session cookie `POST /api/auth/login` sets. Its name ends with the port Mango listens on."
+    token:
+      type: http
+      scheme: bearer
+      description: "An API token: an app password made \"For scripts (API)\". It can do whatever the account can."
+  parameters:
+    id:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, format: int64 }
+    sourceId:
+      name: id
+      in: path
+      required: true
+      description: "A source id, a 64-bit number"
+      schema: { type: integer, format: int64 }
+    pkg:
+      name: pkg
+      in: path
+      required: true
+      description: "An extension's package name"
+      schema: { type: string }
+    other:
+      name: other
+      in: path
+      required: true
+      description: "The other title's id"
+      schema: { type: integer, format: int64 }
+    to:
+      name: to
+      in: path
+      required: true
+      description: "The id of the title to move to"
+      schema: { type: integer, format: int64 }
+    chapter:
+      name: chapter
+      in: path
+      required: true
+      description: "A chapter id"
+      schema: { type: integer, format: int64 }
+    page:
+      name: page
+      in: path
+      required: true
+      description: "A page, from 0"
+      schema: { type: integer, minimum: 0 }
+    backup:
+      name: name
+      in: path
+      required: true
+      description: "A backup's `name`, as the list gives it"
+      schema: { type: string }
+    tracker:
+      name: id
+      in: path
+      required: true
+      description: "A tracker's `id`, as `GET /api/trackers` lists it"
+      schema: { type: integer }
+    trackerOfTitle:
+      name: tracker
+      in: path
+      required: true
+      description: "A tracker's `id`, as `GET /api/trackers` lists it"
+      schema: { type: integer }
+  requestBodies:
+    Password:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [password]
+            properties:
+              password: { type: string }
+              name: { type: string, default: "", description: "The account. Signing in reads it when there are several; making an account always does." }
+              current: { type: string, default: "", description: "The password in use now. Only a change asks for it." }
+              code: { type: string, default: "", description: "Signing in: a code from the authenticator app, or a recovery code. Setting the first password from another machine: the setup code. Making an account: the invitation's code." }
+    Typed:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              name: { type: string, default: "" }
+              api: { type: boolean, default: false, description: "For a new app password: an API token, which opens /api too" }
+              code: { type: string, default: "" }
+              password: { type: string, default: "" }
+    Ids:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [ids]
+            properties:
+              ids: { type: array, items: { type: integer, format: int64 } }
+    Backup:
+      required: true
+      content:
+        application/octet-stream:
+          schema: { type: string, format: binary, description: "A .tachibk file, as Mango, Mihon and others make them" }
+  responses:
+    Error:
+      description: "It failed: what and why"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Ok:
+      description: "Done"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Ok" }
+    SignedIn:
+      description: "Done. The answer sets the session cookie, or clears it on logout."
+      headers:
+        Set-Cookie: { schema: { type: string } }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Ok" }
+    AuthStatus:
+      description: "What the sign-in page needs to know"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/AuthStatus" }
+    Codes:
+      description: "One-time recovery codes. They are shown this once."
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [codes]
+            properties:
+              codes: { type: array, items: { type: string } }
+    Account:
+      description: "The account"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Account" }
+    Version:
+      description: "This Mango's version and what the release list said when it was last asked"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/VersionView" }
+    Solver:
+      description: "The solver"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Solver" }
+    Proxy:
+      description: "The proxy, without its password"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ProxyShown" }
+    Stores:
+      description: "The account's stores"
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [stores]
+            properties:
+              stores: { type: array, items: { $ref: "#/components/schemas/StoreInfo" } }
+    Store:
+      description: "The store"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/StoreInfo" }
+    Removed:
+      description: "Removed"
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [removed]
+            properties:
+              removed: { type: boolean, const: true }
+    Deleted:
+      description: "How many chapter files were deleted"
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [deleted]
+            properties:
+              deleted: { type: integer }
+    Title:
+      description: "The title with its chapters"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/TitleView" }
+    Image:
+      description: "The image, in its own type"
+      content:
+        image/*: { schema: { type: string, format: binary } }
+    PageCount:
+      description: "How many pages the chapter has"
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [count]
+            properties:
+              count: { type: integer }
+    UpdatesStatus:
+      description: "How the library update stands"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/UpdatesStatus" }
+    ImportStatus:
+      description: "How the import stands"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ImportStatus" }
+    File:
+      description: "The file, to save"
+      headers:
+        Content-Disposition: { schema: { type: string } }
+      content:
+        application/octet-stream: { schema: { type: string, format: binary } }
+    RemoteBackups:
+      description: "Where backups are copied, without its secret, and how the last copy went"
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [place, last]
+            properties:
+              place:
+                oneOf:
+                  - type: "null"
+                  - type: object
+                    required: [kind, url, bucket, region, prefix, user, secretSet]
+                    properties:
+                      kind: { type: string, enum: [webdav, s3] }
+                      url: { type: string }
+                      bucket: { type: string }
+                      region: { type: string }
+                      prefix: { type: string }
+                      user: { type: string }
+                      secretSet: { type: boolean }
+              last:
+                oneOf:
+                  - type: "null"
+                  - $ref: "#/components/schemas/Sent"
+    Track:
+      description: "The title's link to the tracker"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Track" }
+    NotifyHeader:
+      description: "The header's name, or null when none goes with notifications. Its value is never sent back."
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [name]
+            properties:
+              name: { type: [string, "null"] }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, description: "A short name for what went wrong, such as not_found or bad_request" }
+            message: { type: string, description: "What went wrong, in words for a person" }
+    Ok:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean, const: true }
+    AuthStatus:
+      type: object
+      required: [login, setup, setupCode, signup, signedIn, named, name, admin]
+      properties:
+        login: { type: boolean, description: "Whether this Mango asks for a password at all" }
+        setup: { type: boolean, description: "No password has been set yet: the next step is to set one" }
+        setupCode: { type: boolean, description: "Setting it takes the setup code as well: the caller is not on Mango's own machine" }
+        signup: { type: boolean, description: "Whoever holds an invitation can make an account here" }
+        signedIn: { type: boolean }
+        named: { type: boolean, description: "More than one account exists, so signing in takes a name" }
+        name: { type: [string, "null"] }
+        id: { type: integer, format: int64, description: "The signed-in account's number" }
+        admin: { type: boolean }
+        account: { type: string, description: "Where the signed-in reader's account is kept, when whoever runs this Mango keeps one" }
+        proof: { type: string, description: "The answer to `challenge`" }
+    TwoStep:
+      type: object
+      required: ["on", codesLeft]
+      properties:
+        "on": { type: boolean }
+        codesLeft: { type: integer }
+    Enrolment:
+      type: object
+      required: [secret, uri]
+      properties:
+        secret: { type: string }
+        uri: { type: string, description: "An otpauth:// link, for a QR code" }
+    AppPassword:
+      type: object
+      required: [id, name, api, createdAt, usedAt]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        api: { type: boolean, description: "An API token: it opens /api too, sent as `Authorization: Bearer`" }
+        createdAt: { type: integer }
+        usedAt: { type: [integer, "null"] }
+        password: { type: string, description: "Only in the answer that makes it" }
+    Device:
+      type: object
+      required: [id, agent, createdAt, seenAt, this]
+      properties:
+        id: { type: string, description: "Stands for the session without giving away what opens it" }
+        agent: { type: string, description: "The browser's name for itself" }
+        createdAt: { type: integer }
+        seenAt: { type: integer }
+        this: { type: boolean, description: "The browser asking" }
+    Account:
+      type: object
+      required: [id, name, admin, createdAt, hasPassword, twoStep]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        admin: { type: boolean }
+        createdAt: { type: integer }
+        hasPassword: { type: boolean, description: "False for the owner after `mango reset-password`, until a new one is set" }
+        twoStep: { type: boolean }
+    AccountChange:
+      type: object
+      description: "Whatever is left out stays."
+      properties:
+        name: { type: [string, "null"] }
+        password: { type: [string, "null"] }
+        admin: { type: [boolean, "null"] }
+        twoStep: { type: [boolean, "null"], description: "Only false: for a holder who lost both the authenticator and the recovery codes" }
+    Invite:
+      type: object
+      required: [id, note, createdAt, expiresAt, usedAt, usedBy]
+      properties:
+        id: { type: integer, format: int64 }
+        note: { type: string }
+        createdAt: { type: integer }
+        expiresAt: { type: integer }
+        usedAt: { type: [integer, "null"] }
+        usedBy: { type: [string, "null"], description: "The account made with it, while there is one" }
+        code: { type: string, description: "Only in the answer that makes the invitation" }
+    Health:
+      type: object
+      required: [version, host, localDir, anyoneInstalls, proxySetting]
+      properties:
+        version: { type: string }
+        host:
+          type: object
+          required: [state, starts]
+          description: "The extension host"
+          properties:
+            state: { type: string, enum: [starting, running, missing, backoff, asleep] }
+            starts: { type: integer }
+            upSeconds: { type: [integer, "null"] }
+            health: { description: "The host's own `/health` answer, when it gave one" }
+        localDir: { type: string, description: "The local source's folder" }
+        anyoneInstalls: { type: boolean }
+        proxySetting: { type: string, enum: [admin, anyone, "off"] }
+    VersionView:
+      type: object
+      required: [current, commit, platform, docker, canCheck, checkHours, checkedAt, error, updateAvailable, latest, releases]
+      properties:
+        current: { type: string }
+        commit: { type: string }
+        platform: { type: string }
+        docker: { type: boolean, description: "Running from the Docker image: an update is a new image, not a download" }
+        canCheck: { type: boolean, description: "Whether this Mango knows where its releases are listed" }
+        checkHours: { type: integer, description: "How often the list is asked. 0: only when the owner asks." }
+        checkedAt: { type: [integer, "null"] }
+        error: { type: [string, "null"] }
+        updateAvailable: { type: boolean }
+        latest:
+          oneOf:
+            - type: "null"
+            - $ref: "#/components/schemas/Release"
+        releases: { type: array, items: { $ref: "#/components/schemas/Release" }, description: "Newest first" }
+    Release:
+      type: object
+      required: [version, name, notes, url, publishedAt, prerelease, download]
+      properties:
+        version: { type: string }
+        name: { type: string }
+        notes: { type: string }
+        url: { type: string, description: "The release's page" }
+        publishedAt: { type: [string, "null"], description: "As the list gives it: 2026-01-31T12:00:00Z" }
+        prerelease: { type: boolean }
+        download:
+          description: "The file for the platform this Mango runs on, when the release has one"
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [name, url, size]
+              properties:
+                name: { type: string }
+                url: { type: string }
+                size: { type: integer }
+    Solver:
+      type: object
+      properties:
+        url: { type: string, description: "Its address, such as http://localhost:8191. Empty: there is none." }
+        timeoutSecs: { type: integer, description: "How long it gets for one check" }
+    ProxyShown:
+      type: object
+      required: [url, sites, username, hasPassword]
+      properties:
+        url: { type: string }
+        sites: { type: array, items: { type: string } }
+        username: { type: string }
+        hasPassword: { type: boolean }
+    Count:
+      type: object
+      required: [name, count]
+      properties:
+        name: { type: string }
+        count: { type: integer }
+    Stats:
+      type: object
+      required: [titles, started, finished, chapters, read, downloaded, bookmarks, pageMarks, days, streak, months, sources, genres, statuses]
+      properties:
+        titles: { type: integer, description: "Titles in the library" }
+        started: { type: integer }
+        finished: { type: integer }
+        chapters: { type: integer, description: "Chapters of library titles" }
+        read: { type: integer, description: "Chapters read, of any title" }
+        downloaded: { type: integer }
+        bookmarks: { type: integer }
+        pageMarks: { type: integer }
+        days: { type: integer, description: "Days on which something was read" }
+        streak: { type: integer, description: "How many of them in a row lead up to today" }
+        months: { type: array, items: { $ref: "#/components/schemas/Count" }, description: "Chapters read in each of the last twelve months, the oldest first, named as 2026-10" }
+        sources: { type: array, items: { $ref: "#/components/schemas/Count" } }
+        genres: { type: array, items: { $ref: "#/components/schemas/Count" } }
+        statuses: { type: array, items: { $ref: "#/components/schemas/Count" } }
+    StoreInfo:
+      type: object
+      required: [id, url, indexUrl, name, badge, website, signingKey, keyChanged, offeredKey, extensions, checkedAt, updatedAt, error]
+      properties:
+        id: { type: integer, format: int64 }
+        url: { type: string }
+        indexUrl: { type: string }
+        name: { type: string }
+        badge: { type: string }
+        website: { type: [string, "null"] }
+        signingKey: { type: string, description: "The key pinned when the store was added" }
+        keyChanged: { type: boolean, description: "True while the store publishes another key. Nothing installs from it until that is settled." }
+        offeredKey: { type: [string, "null"] }
+        extensions: { type: integer }
+        checkedAt: { type: [integer, "null"] }
+        updatedAt: { type: [integer, "null"] }
+        error: { type: [string, "null"] }
+    CatalogItem:
+      type: object
+      required: [storeId, pkg, name, versionName, versionCode, lib, contentWarning, iconUrl, languages, sourceCount, installable, installed, installedVersion, updateAvailable]
+      properties:
+        storeId: { type: integer, format: int64 }
+        pkg: { type: string }
+        name: { type: string }
+        versionName: { type: string }
+        versionCode: { type: integer }
+        lib: { type: string }
+        contentWarning: { type: integer, description: "0 or 1 safe, 2 mixed, 3 NSFW" }
+        iconUrl: { type: [string, "null"] }
+        languages: { type: array, items: { type: string } }
+        sourceCount: { type: integer }
+        installable: { type: boolean, description: "False for extensions published as an APK only" }
+        installed: { type: boolean }
+        installedVersion: { type: [string, "null"] }
+        updateAvailable: { type: boolean }
+        sources:
+          type: array
+          description: "Only for one extension asked by name"
+          items:
+            type: object
+            required: [id, name, lang, homeUrl]
+            properties:
+              id: { type: string }
+              name: { type: string }
+              lang: { type: string }
+              homeUrl: { type: [string, "null"] }
+    Installed:
+      type: object
+      required: [pkg, name, versionName, versionCode, lib, contentWarning, iconUrl, storeId, updateAvailable, availableVersion, sources]
+      properties:
+        pkg: { type: string }
+        name: { type: string }
+        versionName: { type: string }
+        versionCode: { type: integer }
+        lib: { type: string }
+        contentWarning: { type: integer, description: "0 or 1 safe, 2 mixed, 3 NSFW" }
+        iconUrl: { type: [string, "null"] }
+        storeId: { type: [integer, "null"], format: int64 }
+        updateAvailable: { type: boolean }
+        availableVersion: { type: [string, "null"] }
+        sources: { type: array, items: { $ref: "#/components/schemas/SourceInfo" } }
+    SourceInfo:
+      type: object
+      required: [id, pkg, name, lang, baseUrl, supportsLatest, pinned, hidden, folder]
+      properties:
+        id: { type: string, description: "A 64-bit number, sent as text" }
+        pkg: { type: string }
+        name: { type: string }
+        lang: { type: string }
+        baseUrl: { type: [string, "null"] }
+        supportsLatest: { type: boolean }
+        pinned: { type: boolean }
+        hidden: { type: boolean }
+        folder: { type: [string, "null"], description: "The folder the owner put it in on Browse" }
+    UpdateResult:
+      type: object
+      required: [pkg, versionName, error]
+      properties:
+        pkg: { type: string }
+        versionName: { type: [string, "null"] }
+        error: { type: [string, "null"] }
+    Listing:
+      type: object
+      required: [items, hasNextPage]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, sourceId, title, cover, inLibrary]
+            properties:
+              id: { type: integer, format: int64, description: "The title's id in Mango" }
+              sourceId: { type: string }
+              title: { type: string }
+              cover: { type: [string, "null"] }
+              inLibrary: { type: boolean }
+        hasNextPage: { type: boolean }
+    TitleView:
+      type: object
+      required: [id, sourceId, sourceName, sourceLang, webUrl, title, artist, author, description, genres, status, cover, inLibrary, addedAt, initialized, readerMode, readerFit, autoDownload, chaptersAt, releaseDays, categories, locked, scanlators, dedupe, groupOnly, mergedInto, members, chapters]
+      properties:
+        id: { type: integer, format: int64 }
+        sourceId: { type: string }
+        sourceName: { type: [string, "null"], description: "None when the extension that provides the source is not installed" }
+        sourceLang: { type: [string, "null"] }
+        webUrl: { type: [string, "null"], description: "The title's page on the source's site" }
+        title: { type: string }
+        artist: { type: [string, "null"] }
+        author: { type: [string, "null"] }
+        description: { type: [string, "null"] }
+        genres: { type: array, items: { type: string } }
+        status: { $ref: "#/components/schemas/TitleStatus" }
+        cover: { type: [string, "null"], description: "The cover's address" }
+        inLibrary: { type: boolean }
+        addedAt: { type: [integer, "null"] }
+        initialized: { type: boolean }
+        readerMode: { type: [string, "null"] }
+        readerFit: { type: [string, "null"] }
+        autoDownload: { type: boolean }
+        chaptersAt: { type: [integer, "null"], description: "When the chapter list was last fetched" }
+        releaseDays: { type: [integer, "null"], description: "How many days usually pass between two chapters, when the source's dates say" }
+        categories: { type: array, items: { type: integer, format: int64 } }
+        locked: { type: array, items: { type: string }, description: "The detail fields edited by hand, which a refresh leaves alone" }
+        scanlators: { type: array, items: { type: string }, description: "Scanlation groups in the order wanted" }
+        dedupe: { type: boolean }
+        groupOnly: { type: boolean }
+        mergedInto: { type: [integer, "null"], format: int64, description: "The title this one was merged into, when it was" }
+        members:
+          type: array
+          description: "This title and the titles merged into it, in their order"
+          items:
+            type: object
+            required: [id, title, sourceName, sourceLang]
+            properties:
+              id: { type: integer, format: int64 }
+              title: { type: string }
+              sourceName: { type: [string, "null"] }
+              sourceLang: { type: [string, "null"] }
+        chapters: { type: array, items: { $ref: "#/components/schemas/Chapter" }, description: "In the source's order: the first is usually the newest. With titles merged in, by number." }
+    TitleStatus:
+      type: integer
+      description: "0 unknown, 1 ongoing, 2 completed, 3 licensed, 4 finished, 5 cancelled, 6 hiatus"
+    Chapter:
+      type: object
+      required: [id, name, number, scanlator, dateUpload, fetchedAt, read, lastPageRead, pageCount, downloaded, bookmark, mangaId, volume, duplicate]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        number: { type: number, description: "-1 when neither the source nor the name gives one" }
+        scanlator: { type: [string, "null"] }
+        dateUpload: { type: integer, description: "Epoch milliseconds, 0 when unknown" }
+        fetchedAt: { type: integer }
+        read: { type: boolean }
+        lastPageRead: { type: integer }
+        pageCount: { type: [integer, "null"] }
+        downloaded: { type: boolean }
+        bookmark: { type: boolean }
+        mangaId: { type: integer, format: int64, description: "The title it belongs to: the one shown, or one merged into it" }
+        volume: { type: [number, "null"], description: "The volume its name gives, as Vol.2 Ch. 10 gives 2" }
+        duplicate: { type: boolean, description: "The title shows one upload per chapter, and prefers another upload of this one" }
+    ReaderView:
+      type: object
+      required: [chapter, mangaId, title, kind, readerMode, readerFit, readerPrefs, inLibrary, prev, next, ahead, group, chapters, marks]
+      properties:
+        chapter: { $ref: "#/components/schemas/Chapter" }
+        mangaId: { type: integer, format: int64 }
+        title: { type: string }
+        kind: { type: string, enum: [manga, manhwa, manhua, comic], description: "What sort of series it looks like" }
+        readerMode: { type: [string, "null"] }
+        readerFit: { type: [string, "null"] }
+        readerPrefs: { description: "The other reader settings the title keeps for itself, shaped by the web UI, or null" }
+        inLibrary: { type: boolean }
+        prev: { type: [integer, "null"], format: int64, description: "The chapter read before this one" }
+        next: { type: [integer, "null"], format: int64, description: "The chapter read after it" }
+        ahead: { type: array, items: { type: integer, format: int64 }, description: "The chapters read after this one, in turn, as many as may be downloaded ahead" }
+        group: { type: string, description: "The scanlation group reading follows, empty for uploads that name none" }
+        chapters:
+          type: array
+          description: "The chapters reading goes through, newest first"
+          items:
+            type: object
+            required: [id, name]
+            properties:
+              id: { type: integer, format: int64 }
+              name: { type: string }
+        marks: { type: array, items: { $ref: "#/components/schemas/PageMark" } }
+    PageMark:
+      type: object
+      required: [chapterId, chapterName, page, note, createdAt]
+      properties:
+        chapterId: { type: integer, format: int64 }
+        chapterName: { type: string }
+        page: { type: integer, description: "From 0" }
+        note: { type: string }
+        createdAt: { type: integer }
+    Namesake:
+      type: object
+      required: [id, title, cover, sourceName]
+      properties:
+        id: { type: integer, format: int64 }
+        title: { type: string }
+        cover: { type: [string, "null"] }
+        sourceName: { type: [string, "null"] }
+    Edit:
+      type: object
+      description: "Each field given is locked; an empty text clears it."
+      properties:
+        title: { type: [string, "null"] }
+        author: { type: [string, "null"] }
+        artist: { type: [string, "null"] }
+        description: { type: [string, "null"] }
+        genres: { type: [array, "null"], items: { type: string } }
+        status:
+          oneOf:
+            - type: "null"
+            - $ref: "#/components/schemas/TitleStatus"
+    MigrateOptions:
+      type: object
+      description: "What goes along. Left out, everything does and the old title leaves the library."
+      properties:
+        chapters: { type: boolean, description: "Read chapters, bookmarks, the page reached and the history" }
+        categories: { type: boolean }
+        tracks: { type: boolean, description: "Tracker links" }
+        keep: { type: boolean, description: "Leave the old title in the library with all it has: a copy, not a move" }
+    Side:
+      type: object
+      required: [id, title, cover, sourceName, sourceLang, inLibrary, chapters, read, latest, lastRead, downloaded]
+      properties:
+        id: { type: integer, format: int64 }
+        title: { type: string }
+        cover: { type: [string, "null"] }
+        sourceName: { type: [string, "null"] }
+        sourceLang: { type: [string, "null"] }
+        inLibrary: { type: boolean }
+        chapters: { type: integer }
+        read: { type: integer }
+        latest: { type: number, description: "The highest chapter number it has. -1 when there is none." }
+        lastRead: { type: number, description: "The highest that is read. -1 when there is none." }
+        downloaded: { type: integer }
+    Comparison:
+      type: object
+      required: [from, to, read, categories, tracks]
+      properties:
+        from: { $ref: "#/components/schemas/Side" }
+        to: { $ref: "#/components/schemas/Side" }
+        read: { type: integer, description: "Chapters of the new title that would be marked read" }
+        categories: { type: integer }
+        tracks: { type: integer }
+    Outcome:
+      type: object
+      required: [read, categories, tracks, marks]
+      properties:
+        read: { type: integer }
+        categories: { type: integer }
+        tracks: { type: integer }
+        marks: { type: integer, description: "Pages kept with a note" }
+    Category:
+      type: object
+      required: [id, name, parent]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        parent: { type: [integer, "null"], format: int64, description: "The category it sits inside, if any" }
+    LibraryView:
+      type: object
+      required: [items, categories, resume]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/LibraryItem" } }
+        categories: { type: array, items: { $ref: "#/components/schemas/Category" } }
+        resume:
+          description: "Where to pick up again: the chapter last opened, or the next unread one of that title"
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [mangaId, title, cover, chapterId, chapterName, page, pageCount]
+              properties:
+                mangaId: { type: integer, format: int64 }
+                title: { type: string }
+                cover: { type: [string, "null"] }
+                chapterId: { type: integer, format: int64 }
+                chapterName: { type: string }
+                page: { type: integer }
+                pageCount: { type: [integer, "null"] }
+    LibraryItem:
+      type: object
+      required: [id, title, cover, sourceName, status, addedAt, total, unread, downloaded, lastReadAt, latestAt, categories]
+      properties:
+        id: { type: integer, format: int64 }
+        title: { type: string }
+        cover: { type: [string, "null"] }
+        sourceName: { type: [string, "null"] }
+        author: { type: string }
+        artist: { type: string }
+        genre: { type: string, description: "As the source lists them" }
+        status: { $ref: "#/components/schemas/TitleStatus" }
+        addedAt: { type: integer }
+        total: { type: integer }
+        unread: { type: integer }
+        downloaded: { type: integer }
+        lastReadAt: { type: integer, description: "When a chapter of it was last opened in the reader; 0 for never" }
+        latestAt: { type: integer, description: "When its newest chapter came out, or was first seen when the source gives no date" }
+        categories: { type: array, items: { type: integer, format: int64 } }
+    HistoryEntry:
+      type: object
+      required: [chapterId, chapterName, readAt, page, pageCount, read, mangaId, title, cover]
+      properties:
+        chapterId: { type: integer, format: int64 }
+        chapterName: { type: string }
+        readAt: { type: integer }
+        page: { type: integer }
+        pageCount: { type: [integer, "null"] }
+        read: { type: boolean }
+        mangaId: { type: integer, format: int64 }
+        title: { type: string }
+        cover: { type: [string, "null"] }
+    UpdatesView:
+      type: object
+      required: [items, errors, fresh, status]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [chapterId, chapterName, fetchedAt, read, downloaded, mangaId, title, cover, sourceName]
+            properties:
+              chapterId: { type: integer, format: int64 }
+              chapterName: { type: string }
+              fetchedAt: { type: integer }
+              read: { type: boolean }
+              downloaded: { type: boolean }
+              mangaId: { type: integer, format: int64 }
+              title: { type: string }
+              cover: { type: [string, "null"] }
+              sourceName: { type: [string, "null"] }
+        errors:
+          type: array
+          items:
+            type: object
+            required: [mangaId, title, error, at]
+            properties:
+              mangaId: { type: integer, format: int64 }
+              title: { type: string }
+              error: { type: string }
+              at: { type: integer }
+        fresh: { type: integer, description: "Unread chapters found in the last week" }
+        status: { $ref: "#/components/schemas/UpdatesStatus" }
+    UpdatesStatus:
+      type: object
+      required: [running, stopped, done, total, waiting, found, failed, startedAt, finishedAt]
+      properties:
+        running: { type: boolean }
+        stopped: { type: boolean, description: "The run was stopped before it got through every title" }
+        done: { type: integer }
+        total: { type: integer }
+        waiting: { type: integer, description: "Titles this run left out because no chapter is expected of them yet" }
+        found: { type: integer, description: "New chapters found by this run" }
+        failed: { type: integer }
+        startedAt: { type: [integer, "null"] }
+        finishedAt: { type: [integer, "null"] }
+    QueueView:
+      type: object
+      required: [paused, held, queue]
+      properties:
+        paused: { type: boolean }
+        held: { type: boolean, description: "Whoever runs this Mango holds the queue: the reader's storage is full" }
+        queue:
+          type: array
+          items:
+            type: object
+            required: [chapterId, chapterName, mangaId, title, state, done, total, attempts, retryAt, error]
+            properties:
+              chapterId: { type: integer, format: int64 }
+              chapterName: { type: string }
+              mangaId: { type: integer, format: int64 }
+              title: { type: string }
+              state: { type: string, enum: [queued, downloading, failed] }
+              done: { type: integer }
+              total: { type: [integer, "null"] }
+              attempts: { type: integer }
+              retryAt: { type: [integer, "null"] }
+              error: { type: [string, "null"] }
+    Orphan:
+      type: object
+      required: [mangaId, title, sourceName, chapters, bytes]
+      properties:
+        mangaId: { type: integer, format: int64 }
+        title: { type: string }
+        sourceName: { type: [string, "null"] }
+        chapters: { type: integer }
+        bytes: { type: integer }
+    ReadFiles:
+      type: object
+      required: [chapters, bytes]
+      properties:
+        chapters: { type: integer }
+        bytes: { type: integer }
+    SourceNeed:
+      type: object
+      required: [id, name, titles, installed, pkg, storeId, extension]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        titles: { type: integer }
+        installed: { type: boolean }
+        pkg: { type: [string, "null"], description: "The extension that provides it, when an added store lists one" }
+        storeId: { type: [integer, "null"], format: int64 }
+        extension: { type: [string, "null"] }
+    ImportPreview:
+      type: object
+      required: [titles, inLibrary, chapters, readChapters, tracked, categories, sources, unreadable, settings]
+      properties:
+        titles: { type: integer }
+        inLibrary: { type: integer }
+        chapters: { type: integer }
+        readChapters: { type: integer }
+        tracked: { type: integer }
+        categories: { type: array, items: { type: string } }
+        sources: { type: array, items: { $ref: "#/components/schemas/SourceNeed" } }
+        unreadable: { type: integer, description: "Entries that could not be read at all" }
+        settings: { type: integer, description: "Mango settings the file carries; another app's backup has none" }
+    ImportStatus:
+      type: object
+      required: [running, done, total, report, error]
+      properties:
+        running: { type: boolean }
+        done: { type: integer }
+        total: { type: integer }
+        error: { type: [string, "null"] }
+        report:
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [titlesAdded, titlesMerged, chaptersAdded, chaptersUpdated, categoriesAdded, historyEntries, trackerLinks, skipped, settingsRestored, reasons, sources]
+              properties:
+                titlesAdded: { type: integer }
+                titlesMerged: { type: integer }
+                chaptersAdded: { type: integer }
+                chaptersUpdated: { type: integer, description: "Chapters Mango already had whose read state, page or bookmark moved forward" }
+                categoriesAdded: { type: integer }
+                historyEntries: { type: integer }
+                trackerLinks: { type: integer }
+                skipped: { type: integer }
+                settingsRestored: { type: integer, description: "Settings this Mango had no value for and took from the file" }
+                reasons: { type: array, items: { type: string }, description: "Why, for the first of the skipped: title: reason" }
+                sources: { type: array, items: { $ref: "#/components/schemas/SourceNeed" } }
+    FilesSize:
+      type: object
+      required: [titles, chapters, bytes]
+      properties:
+        titles: { type: integer }
+        chapters: { type: integer }
+        bytes: { type: integer }
+    Saved:
+      type: object
+      required: [name, bytes, madeAt]
+      properties:
+        name: { type: string }
+        bytes: { type: integer }
+        madeAt: { type: integer }
+        unchanged: { type: boolean, const: true, description: "Present when nothing had changed since this backup, the newest, so no new one was written" }
+        sent: { $ref: "#/components/schemas/Sent" }
+    Sent:
+      type: object
+      required: [at, ok]
+      description: "How copying a backup off the server went"
+      properties:
+        at: { type: integer }
+        ok: { type: boolean }
+        name: { type: string }
+        error: { type: string }
+    Place:
+      type: object
+      required: [kind, url]
+      description: "For WebDAV, url is the folder; for S3 it is the endpoint, with the bucket, region and a prefix for the names."
+      properties:
+        kind: { type: string, enum: [webdav, s3] }
+        url: { type: string }
+        bucket: { type: string, default: "" }
+        region: { type: string, default: "" }
+        prefix: { type: string, default: "" }
+        user: { type: string, default: "", description: "The user name or the access key" }
+        secret: { type: string, default: "", description: "The password or the secret key. Empty keeps the one set." }
+    TrackerInfo:
+      type: object
+      required: [id, name, login, signedIn, userName, statuses, scoreScale, scoreStep]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        login: { type: string, description: "How the tracker signs in" }
+        signedIn: { type: boolean }
+        userName: { type: [string, "null"] }
+        statuses:
+          type: array
+          items:
+            type: object
+            required: [value, label]
+            properties:
+              value: { type: integer }
+              label: { type: string }
+        scoreScale: { type: number }
+        scoreStep: { type: number }
+    Found:
+      type: object
+      required: [mediaId, title, summary, kind, year, totalChapters, url]
+      properties:
+        mediaId: { type: integer, format: int64 }
+        title: { type: string }
+        summary: { type: string }
+        kind: { type: string }
+        year: { type: [integer, "null"] }
+        totalChapters: { type: integer }
+        url: { type: string }
+    Pick:
+      type: object
+      required: [mediaId]
+      description: "The search result picked for a title"
+      properties:
+        mediaId: { type: integer, format: int64 }
+        title: { type: string, default: "" }
+        url: { type: string, default: "" }
+        totalChapters: { type: integer, default: 0 }
+    TrackChange:
+      type: object
+      properties:
+        status: { type: [integer, "null"], description: "One of the tracker's statuses" }
+        score: { type: [number, "null"] }
+        lastChapterRead: { type: [number, "null"] }
+    Track:
+      type: object
+      required: [tracker, libraryId, mediaId, url, title, lastChapterRead, totalChapters, score, status, error]
+      properties:
+        tracker: { type: integer }
+        libraryId: { type: integer, format: int64, description: "The entry's id on the tracker; 0 until it was sent once" }
+        mediaId: { type: integer, format: int64 }
+        url: { type: string }
+        title: { type: string }
+        lastChapterRead: { type: number }
+        totalChapters: { type: integer, description: "0 when the tracker does not know" }
+        score: { type: number }
+        status: { type: integer }
+        error: { type: [string, "null"], description: "Why the last sending failed. Set while Mango is ahead of the tracker." }
+    TrackersView:
+      type: object
+      required: [trackers, tracks]
+      properties:
+        trackers: { type: array, items: { $ref: "#/components/schemas/TrackerInfo" } }
+        tracks: { type: array, items: { $ref: "#/components/schemas/Track" } }
+    Credentials:
+      type: object
+      description: "What signs one in. Which fields count depends on the tracker."
+      properties:
+        token: { type: string, default: "" }
+        username: { type: string, default: "" }
+        password: { type: string, default: "" }
+        code: { type: string, default: "" }
+        state: { type: string, default: "" }
+    PushSubscription:
+      type: object
+      required: [endpoint, keys]
+      description: "What a browser's PushSubscription.toJSON() gives"
+      properties:
+        endpoint: { type: string }
+        keys:
+          type: object
+          required: [p256dh, auth]
+          properties:
+            p256dh: { type: string }
+            auth: { type: string }
