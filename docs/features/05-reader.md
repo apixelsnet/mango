@@ -4,7 +4,7 @@ The core of the app. Must feel instant.
 
 ## MVP
 
-- Modes: paged left-to-right, paged right-to-left, vertical paged, webtoon long strip. Remembered per title.
+- Modes: paged left-to-right, paged right-to-left, vertical paged, webtoon long strip, and since 2026-10-25 a sideways strip. Remembered per title.
 - Fit: width, height, original size. Zoom and pan.
 - Input: keyboard (arrows, space, J/K), touch zones, swipe, mouse wheel.
 - Progress saved per page; reopening resumes at the same page.
@@ -31,7 +31,7 @@ Code: `mango-reader/ui/src/routes/Reader.svelte`; pages come from `mango-reader/
 
 Checked in a browser against real sources: a 37-page chapter paged with keys and slider; an 82-image strip scrolled end to end at phone size with at most 12 images in the document and no slow frame; a reload came back to the same page; the chapter was marked read at the end. Page times: 0.3 s for the list, 0.3 to 0.5 s for a 3 MB page, 5 ms once cached.
 
-Not checked: a 200-image chapter, a real phone, touch gestures, the failed-page placeholder.
+Not checked: a 200-image chapter, a real phone. Failed pages and pinching were checked later; see 2026-11-11 below.
 
 ## Result (2026-10-11) — settings by kind of series
 
@@ -153,7 +153,7 @@ Not checked: a real phone; Safari itself (macOS); an online source. One Firefox 
 - When a reader asks for a page of a chapter that is neither downloaded nor local, the server fetches the next 12 pages from the source into the page cache, two at a time, and moves on as the reader does (`Images::reading`, `fetch_ahead`). Turning a page then waits only on the trip between the browser and Mango, not on the source too. With data saver on, the lighter copies are made ahead as well.
 - At most two chapters per account are fetched ahead: the one read and the next, whose first pages the reader asks for near the end. A third takes the place of the one touched longest ago. A chapter with no page asked for in two minutes, one whose page fails, or one whose pages are fetched again by hand stops. Pages already on their way are let finish.
 - A page asked for while it is being fetched ahead waits for that fetch instead of starting another (the per-page lock). Reading apps through OPDS get the same; downloads and CBZ packing do not trigger it, as they fetch every page anyway.
-- **Gentler on the source** (2026-12-09). A chapter just opened is fetched two pages ahead, and one page further for each page the reader moves on, up to 12 (`AHEAD_FIRST`, `ahead_of`). Checked on Linux against a local Komga with the Komga extension, two runs each against 1.6.0: a chapter opened and left after three pages cost the source 7 pages instead of 15; a reader opening 12 chapters one after another and leaving each at its first page, 3 pages a chapter instead of 13; four readers opening 20 chapters together, 54 pages instead of 156. Reading a page every 1.5 s still found each page waiting (9 ms a page, as before).
+- **Gentler on the source** (2026-12-09). A chapter just opened is fetched two pages ahead, and one page further for each page the reader moves on, up to 12 (`AHEAD_FIRST`, `ahead_of`). Checked on Linux against a comic server of one's own and its extension, two runs each against 1.6.0: a chapter opened and left after three pages cost the source 7 pages instead of 15; a reader opening 12 chapters one after another and leaving each at its first page, 3 pages a chapter instead of 13; four readers opening 20 chapters together, 54 pages instead of 156. Reading a page every 1.5 s still found each page waiting (9 ms a page, as before).
 
 Checked on Linux against real sources (pages 1 to 10 asked for one a second, after 8 s on page 0): one source 35 to 90 ms a page before, 1 ms after; another, with data saver, 143 to 228 ms before, 1 to 2 ms after. The window moved with the reader (pages 0 to 22 kept after reading to page 10 of 24), and a third chapter opened stopped the first after 5 pages. Smoke test and 142 unit tests pass.
 

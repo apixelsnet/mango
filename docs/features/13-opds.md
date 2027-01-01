@@ -38,7 +38,7 @@ Not checked: a real reading app. Packing a chapter that has to be fetched from a
 
 ## Progress from reading apps (2026-10-25)
 
-OPDS has no way for an app to report what was read, so a page fetched through OPDS-PSE is taken as read, as Kavita and Komga do.
+OPDS has no way for an app to report what was read, so a page fetched through OPDS-PSE is taken as read, as other servers with such a catalog do.
 
 - A streamed page further on than the chapter's place moves the place to it; the chapter's last page marks it read, with the same follow-ups as the reader in the browser (delete after reading, tracker update, other uploads marked read when that option is on). Going back moves nothing, and a chapter already read is left as it is.
 - A chapter's picture in a feed is its first page with `?look=1`, which does not count as reading. A title's thumbnail is now its small cover.

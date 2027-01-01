@@ -7,7 +7,7 @@ Add stores, browse the catalog, install, update and remove extensions.
 - Add a store by URL (`repo.json` or `index.pb`). More than one store allowed. A store that is there already under another address is recognized by its signing key and not added twice.
 - Parse the index in Rust. Browsing the catalog never starts the JVM.
 - List with search, language filter and content-warning filter. NSFW hidden by default.
-- Install: download the JAR (APK as fallback), check sha256 and signing key, hand to the host.
+- Install: download the JAR, check sha256 and signing key, hand to the host.
 - Pin the store's signing key on first add. Warn loudly if it changes.
 - Update check on a schedule, with "update all". Remove an extension.
 - Show per extension: name, version, lib version, languages, sources, installed or update available.
@@ -16,16 +16,16 @@ Add stores, browse the catalog, install, update and remove extensions.
 
 Code: `mango-reader/src/store/`. Test: `mango-reader/smoke.py`.
 
-- A store is a `repo.json` that points to an `index.pb`, a gzipped protobuf. The core parses it and keeps the catalog in SQLite. A refresh sends the ETag, so an unchanged store costs one small request.
+- A store is an `index.pb`, a gzipped protobuf, or a `repo.json` that points to one. The core parses it and keeps the catalog in SQLite. A refresh sends the ETag, so an unchanged store costs one small request.
 - The signing key is the certificate fingerprint in the index. It is pinned when the store is added. If a later index names another key, the catalog is left as it was, installs from that store are refused, and the store reports `keyChanged` until the owner accepts the new key or removes the store.
-- Install: the core downloads the jar and checks two things. Its sha256 against the store's `release-assets.json`, when the store publishes one. Its JAR signature against the pinned key. Then it gives the host the URL and the hash of the bytes that passed; the host downloads the same file and checks the hash again.
+- Install: the core downloads the jar and checks two things. Its sha256 against the store's `release-assets.json`, when the store publishes one. Its JAR signature against the pinned key. Then it gives the host the very file that passed, with its hash, which the host checks again (protocol 7, feature 01).
 - The signature check is the JAR v1 scheme, SHA-256 with RSA. Every file in the jar must be covered by it. Anything else is refused.
 - Updates come only from the store an extension was installed from.
 - Installed extensions and their sources are mirrored in the core's database, so listing them never starts the JVM. After each host start the core compares its list with the host's and follows the host.
 
 ## API
 
-Under `/api`. Errors are `{"error": {"code", "message"}}`.
+Under `/api`; every route is in [the API reference](../api.md). Errors are `{"error": {"code", "message"}}`.
 
 - `GET /stores` · `POST /stores {url}` · `DELETE /stores/{id}`
 - `POST /stores/{id}/refresh` · `POST /stores/refresh` · `POST /stores/{id}/accept-key`
@@ -35,7 +35,7 @@ Under `/api`. Errors are `{"error": {"code", "message"}}`.
 - `GET /extensions` · `POST /extensions/{pkg}/install` · `DELETE /extensions/{pkg}` · `POST /extensions/update-all`
 - `GET /sources` — sources of the installed extensions
 - `GET /sources/{id}/preferences` · `PUT /sources/{id}/preferences {position, key, value}` — what a source lets its user set; both answer `{preferences}`. Passed on to the host; see feature 01.
-- `GET /health` — version, and whether the host is asleep, starting, running, in backoff or missing
+- `GET /health` — version, whether the host is asleep, starting, running, in backoff or missing, and the Java it last ran on
 
 ## Result (2026-10-10) — core passed on Linux and Windows
 
@@ -54,12 +54,9 @@ Under `/api`. Errors are `{"error": {"code", "message"}}`.
 The binary is 8 MB. Also checked by hand: a killed host is restarted on the next call, a host that keeps dying is backed off, a wiped host folder is noticed, and the host exits with the core.
 
 Still open:
-- No UI. "Done when" below needs Browse, which is step 4.
-- No login until step 9. Until then the API is open to anyone who can reach the port, so it listens on loopback by default, and requests a browser marks as coming from another site are refused.
-- APK-only extensions are refused (`apk_not_supported`). The store tested against has none.
+- Extensions published as an APK alone are refused (`apk_not_supported`). The store tested against has none.
 - Jars signed with SHA-1, DSA or ECDSA are refused.
 - A store that keeps its extension list in a separate file (`extensionListUrl`) is handled in code but was never met in testing.
-- No endpoint yet that lists the languages a store has, for a filter menu.
 
 ## An extension's own page (2026-10-11)
 

@@ -112,9 +112,9 @@ extension is used and stops when it has been idle for a while.
 
 | | Measured, Linux x86_64 |
 |---|---|
-| Binary | 13 MB |
-| Docker image, unpacked | 368 MB (185 MB to pull) |
-| Memory, extension host asleep | 10 to 22 MB |
+| Binary | 28 MB |
+| Docker image, unpacked | 415 MB (226 MB to pull) |
+| Memory, extension host asleep | 17 to 26 MB |
 | Memory, extension host awake | about 180 MB |
 
 Each feature has a short description under [docs/features](docs/features): what
@@ -154,11 +154,18 @@ it does, how it was built, and what was and was not tried.
   a home screen as an app.
 * **Tour.** A new account is walked through the app once, and the reader shows
   where a tap goes.
+* **Notifications.** Word of new chapters to your phone or browser, or to an ntfy
+  topic, a Discord channel or a webhook.
+* **Offline.** Keep chapters on a phone or tablet and read them with no connection.
+* **Backups.** On a schedule, and copied to a WebDAV folder or an S3 bucket when
+  you name one.
 * **Accounts.** A password is asked for by default. More accounts can be added,
   each with repositories, extensions, a library, reading progress, downloads and
-  settings of its own.
+  settings of its own, and with limits when an admin sets them.
+* **Signing in.** Two-factor codes, passkeys, or an OpenID Connect provider of
+  yours. Scripts use a token for [the API](docs/api.md).
 * **Reading apps.** The library is an OPDS catalog: apps that read one browse it
-  and fetch chapters whole or page by page.
+  and fetch chapters whole or page by page. KOReader keeps its place in step.
 * **Cloudflare.** Sources behind a Cloudflare check hand it to a FlareSolverr
   you point Mango at.
 * **Web view.** When a site checks that a person is asking, or wants a sign-in,
@@ -219,11 +226,14 @@ as `HOW-TO-START.txt`.
 ### Prerequisites
 
 * With Docker: Docker with Compose. Nothing else.
-* Without Docker: Java 21 or newer on the `PATH`, for extensions. Without Java,
+* Without Docker: Java 21 or 25 on the `PATH`, for extensions. Without Java,
   Mango still reads the local source.
   ```sh
   java -version
   ```
+  Keep it up to date: 21.0.13.1, 25.0.5.1 or newer. Older ones have known security
+  holes, and Java 22, 23, 24 and 26 no longer get fixes. Mango says so under
+  **Settings › About** when yours is too old. The Docker images bring their own.
 
 ### Installation
 
@@ -421,8 +431,10 @@ are listed in [.github/labels.yml](.github/labels.yml).
 
 Every pull request is checked: `npm run check` and `npm run build` for the UI,
 `npm run e2e` for the UI in Chromium and Firefox against a stand-in API (run
-`npx playwright install chromium firefox` once first), `cargo test` for the core,
-`cargo check` for the desktop shell.
+`npx playwright install chromium firefox` once first), `cargo test`, `cargo clippy`
+and `cargo fmt --check` for the core, `cargo check` and `cargo fmt --check` for the
+desktop shell, a build of the extension host, and `npm audit` and `cargo audit` for
+known security holes.
 
 [docs/conventions.md](docs/conventions.md) says what a change keeps to, on the
 screens and in the server, with a checklist for before you open the pull request.
