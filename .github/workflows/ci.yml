@@ -92,7 +92,7 @@ jobs:
           # Nothing after the checkout pushes with git; the token is not left in the folder.
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -138,7 +138,7 @@ jobs:
           # Nothing after the checkout pushes with git; the token is not left in the folder.
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -190,7 +190,7 @@ jobs:
           # Nothing after the checkout pushes with git; the token is not left in the folder.
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 
@@ -201,11 +201,7 @@ jobs:
       - name: The core's and the shell's crates
         run: |
           cargo install cargo-audit --locked
-          # RUSTSEC-2023-0071: rsa only checks extensions' signatures, with public keys; the
-          # timing attack is on decryption with a private key, which Mango never does.
-          # RUSTSEC-2026-0387: crypto-bigint comes with p256, which signs Web Push messages;
-          # no release of p256 takes the fixed version yet.
-          cargo audit --file mango-reader/Cargo.lock --ignore RUSTSEC-2023-0071 --ignore RUSTSEC-2026-0387
+          cargo audit --file mango-reader/Cargo.lock
           cargo audit --file mango-desktop/Cargo.lock
 
   shell:

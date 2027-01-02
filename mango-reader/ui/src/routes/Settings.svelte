@@ -658,8 +658,11 @@
   const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '');
 
   let localDir = $state('');
-  get<{ version: string; localDir: string; proxySetting?: 'admin' | 'anyone' | 'off' }>('/health')
-    .then((health) => ((version = health.version), (localDir = health.localDir), (proxySetting = health.proxySetting ?? 'admin')))
+  // Why the Java that extensions run on should be updated; told once they have run.
+  let oldJava = $state<string | null>(null);
+  type Health = { version: string; localDir: string; proxySetting?: 'admin' | 'anyone' | 'off'; host?: { java?: { outdated: string | null } | null } };
+  get<Health>('/health')
+    .then((health) => ((version = health.version), (localDir = health.localDir), (proxySetting = health.proxySetting ?? 'admin'), (oldJava = health.host?.java?.outdated ?? null)))
     .catch(() => {});
 
   // What "Export downloads" would hold, asked for when the Downloads group opens.
@@ -2149,6 +2152,12 @@
               <p class="muted">Update checks are not available in this build. Set <code>MANGO_RELEASES_REPO</code> to <code>owner/name</code> to enable them.</p>
             {/if}
             <Notice error={versionError} />
+            {#if oldJava && session.admin}
+              <div class="warn" role="status">
+                <p><strong>Java needs an update.</strong></p>
+                <p>{oldJava} Extensions run on it. Restart Mango afterward.</p>
+              </div>
+            {/if}
           </div>
         </section>
 

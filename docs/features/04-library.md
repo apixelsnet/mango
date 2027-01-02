@@ -5,7 +5,7 @@ The home screen: what the user follows, and where they left off.
 ## MVP
 
 - Categories: create, rename, reorder; a title can be in several.
-- Views: cover grid and list.
+- Views: covers, spines (in Obi) and a list.
 - Sort: last read, last updated, unread count, title, date added.
 - Filter: unread, downloaded, completed. Search by title.
 - Unread badge on every title.
@@ -16,7 +16,7 @@ The home screen: what the user follows, and where they left off.
 
 ## Data
 
-SQLite: `extension`, `source`, `manga`, `chapter`, `category`, `manga_category`, `history`, `setting`.
+SQLite, a database for each account: `manga`, `chapters`, `categories`, `manga_categories`, `history` and `settings`, beside what the other features keep.
 
 ## Notes
 
@@ -34,7 +34,7 @@ Code: `mango-reader/src/library.rs`; UI in `routes/Library.svelte`, `History.sve
 
 Measured with 2,000 titles and 120,000 chapters, host asleep: the library call takes 35 ms (400 KB); in the browser the slowest frame while scrolling was 9 ms, a search took 5 to 26 ms, and going back to all titles 77 ms.
 
-Not built yet: download from the bulk bar and per-title auto-download, which belong to step 6. The bulk bar adds titles to a category; taking them out is done on the title page.
+The bulk bar also downloads, and adds titles to a category; taking them out is done on the title page, and so is downloading new chapters by themselves (06).
 
 ## Done when
 

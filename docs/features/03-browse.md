@@ -17,7 +17,7 @@ Find titles on installed sources and open their title page.
 - Covers and pages are fetched through the host, never directly, so each source's headers and cookies apply.
 - Errors from a source are shown as that source's error, with retry.
 
-## Result (2026-10-10) — built, with one gap
+## Result (2026-10-10) — built
 
 Code: `mango-reader/src/titles.rs`, `images.rs`; UI in `mango-reader/ui/src/routes/` (`Browse`, `Search`, `Source`, `Title`, `Extensions`).
 
@@ -27,9 +27,6 @@ Code: `mango-reader/src/titles.rs`, `images.rs`; UI in `mango-reader/ui/src/rout
 - Covers and pages go through the host and are kept on disk. Only what is recognizably an image is passed on to the browser.
 - A JPEG cover over 256 KB is decoded at a half, quarter or eighth of its size (no smaller than 600×900) and saved again before it is kept or sent, one at a time; some sources hand out 10 to 20 MB scans. Other formats, progressive JPEGs over 16 MP and covers with an EXIF turn are left as they came.
 - Checked on Linux and Windows by `smoke.py` (popular 0.3 to 0.7 s, title with chapters 0.9 s, cover 0.1 to 0.3 s) and by hand in a browser.
-
-Not built:
-- The source link opens the source's site in a new tab. It is put together from the source's base address, so it is missing for sources whose title keys are not paths.
 
 ## Filters (2026-10-12)
 

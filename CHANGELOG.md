@@ -2,6 +2,15 @@
 
 What changed for people who read with Mango, in plain words. Changes to how Mango is built and tested are left out; the release pages list every pull request. Versions follow `MAJOR.MINOR.PATCH`. Notes for versions before 1.5.2 are on the [releases page](https://github.com/apixelsnet/mango/releases).
 
+## Unreleased
+
+### Added
+- **Mango tells you when your Java is too old.** Outside Docker, extensions run on the Java you installed. In November 2026 Java fixed serious security holes. When yours is from before that, or of a version that gets no fixes any more (22, 23, 24 and 26), Mango says so under Settings › About and in its log, with the version to install. In Docker there is nothing to do: the images bring a current one.
+
+### Fixed
+- **One of those holes is shut whatever Java you have.** The part of Java that has it (CVE-2026-114938) is now always switched off for extensions. Mango never used it as shipped, but flags of your own (`jvm_args`) could turn it on. The others only go away with a newer Java.
+- **Two libraries with known security problems are gone**, one behind push notifications and one in the desktop app on Linux, and with them two that nobody looks after any more. Most of the others were brought up to date as well.
+
 ## 1.9.3 — 2026-12-31
 
 ### Added

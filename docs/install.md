@@ -134,33 +134,44 @@ https://github.com/apixelsnet/mango#docker
 1. Mango asks you to choose a password. Pick one and keep it: it protects your
    library.
 2. A short tour shows you around. You can skip it.
-3. To read your own files (`.cbz`, `.zip` or folders of pictures), see
-   "Your own files" in the README:
+3. To read your own files (`.cbz`, `.cbr`, `.epub`, `.pdf` or folders of
+   pictures), see "Your own files" in the README:
    https://github.com/apixelsnet/mango#your-own-files
 
 
 ## 5. Extensions need Java
 
 Mango reads online sources through extensions, and extensions need **Java 21
-or newer**. Without Java, Mango still opens and reads your own files; only
-extensions do not work.
+or 25, up to date**. Without Java, Mango still opens and reads your own files;
+only extensions do not work.
 
 To check, open a terminal (on Windows: press the Windows key, type `cmd`,
 press Enter) and type:
 
     java -version
 
-If it prints version 21 or higher, you are done. If it says the command is not
-found, or prints a lower number:
+Look at the number it prints:
 
-1. Go to https://adoptium.net and download **Temurin 21** or newer. The site
+| It prints                                        | What to do                          |
+| ------------------------------------------------ | ----------------------------------- |
+| `21.0.13.1`, `25.0.5.1`, `27.0.1.1` or higher    | Nothing. You are done.              |
+| An older `21`, `25` or `27`, such as `21.0.9`    | Update it: it has security holes.   |
+| `22`, `23`, `24` or `26`                         | Install 21 or 25: no more fixes.    |
+| A lower number, or "command not found"           | Install 21 or 25.                   |
+
+To install or update it:
+
+1. Go to https://adoptium.net and download **Temurin 21** or **25**. The site
    picks the right file for your system.
 2. Run the installer and click through it. On Windows, leave "Add to PATH"
    switched on (it is by default).
 3. Quit Mango (tray icon, **Quit**) and start it again, so it finds Java.
 
 On Linux, your package manager has it, for example
-`sudo apt install openjdk-21-jre-headless`.
+`sudo apt install openjdk-21-jre-headless`, and keeps it up to date with the rest.
+
+Mango looks at this too: when your Java is too old, it says so under **Settings**,
+**About**, once an extension has been used.
 
 Then open **Extensions** in Mango, add a repository by its link, and install the
 sources you want. More in the README:
@@ -224,8 +235,8 @@ run the lines for how you start Mango:
 
 Start Mango again and choose a new password.
 
-**Extensions say "Could not run Java".** Java is missing or too old. See
-step 5.
+**Extensions say "Could not run Java", or that the extension host exited while
+starting.** Java is missing, or older than 21. See step 5.
 
 **Reading on a phone or another computer.** At first only this computer can
 open Mango. The README's Settings section shows how to open it to your home

@@ -273,6 +273,8 @@ print("install")
 ext, ms = call("POST", f"/extensions/{TEST_PKG}/install")
 print(f"  {ext['name']} {ext['versionName']}, {len(ext['sources'])} sources, in {ms} ms from a sleeping host")
 check("the host is running", host()["state"] == "running")
+java = host()["java"]
+check("it says which Java the extensions run on", java["version"][:2].isdigit() and "outdated" in java)
 installed, _ = call("GET", "/extensions")
 check(
     "it is listed as installed and up to date",

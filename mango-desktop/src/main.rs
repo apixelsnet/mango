@@ -248,9 +248,9 @@ fn main() {
         });
     }
     let notes = event_loop.create_proxy();
-    MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+    MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
         let _ = notes.send_event(Note::Menu(event.id));
-    }));
+    })));
     let notes_for_newer = event_loop.create_proxy();
     let notes = event_loop.create_proxy();
     TrayIconEvent::set_event_handler(Some(move |event| {

@@ -32,6 +32,9 @@ use tokio::{
 /// The archive of classes the host writes as it stops, and starts from the next time.
 pub const CLASSES: &str = "host.jsa";
 const PROTOCOL: u32 = 8;
+/// The Java lines that get security fixes, each with its first release that has those of
+/// November 2026. A line that is not here, and is older than the last one, gets none any more.
+const SAFE_JAVA: [[u32; 4]; 3] = [[21, 0, 13, 1], [25, 0, 5, 1], [27, 0, 1, 1]];
 /// Cap on one image from a source.
 const MAX_IMAGE: usize = 64 << 20;
 const PING_EVERY: Duration = Duration::from_secs(15);
@@ -142,6 +145,39 @@ pub struct Host {
     web_view: std::result::Result<Option<PathBuf>, &'static str>,
     /// A person's web view was closed: the browser is not needed on, and goes at the next quiet moment.
     browser_left: AtomicBool,
+    /// The Java the host last ran on, kept while it sleeps. None: it has not run yet.
+    java: StdMutex<Option<Java>>,
+}
+
+/// The Java the host runs on.
+#[derive(Clone, PartialEq, Serialize)]
+struct Java {
+    version: String,
+    /// Why it should be updated. None: it need not be.
+    outdated: Option<String>,
+}
+
+impl Java {
+    fn new(version: &str) -> Self {
+        Self { version: version.to_owned(), outdated: outdated(version) }
+    }
+}
+
+/// Why a Java of this version should be updated. None: it has the fixes, or its version cannot be read.
+fn outdated(version: &str) -> Option<String> {
+    let numbers = version.split(|c: char| !(c.is_ascii_digit() || c == '.')).next()?;
+    let mut release = [0; 4];
+    for (place, number) in release.iter_mut().zip(numbers.split('.')) {
+        *place = number.parse().ok()?;
+    }
+    if release[0] > SAFE_JAVA[SAFE_JAVA.len() - 1][0] {
+        return None;
+    }
+    match SAFE_JAVA.iter().find(|safe| safe[0] == release[0]) {
+        Some(safe) if release >= *safe => None,
+        Some(safe) => Some(format!("Java {version} has known security holes. Update it to {} or newer.", safe.map(|n| n.to_string()).join("."))),
+        None => Some(format!("Java {version} no longer gets security fixes. Install Java 21 or 25 in its place.")),
+    }
 }
 
 /// Whether sources can be given a web view here. Its browser hangs without a display,
@@ -320,6 +356,7 @@ impl Host {
             proxy: StdMutex::default(),
             web_view: web_view(cfg.webview),
             browser_left: AtomicBool::new(false),
+            java: StdMutex::default(),
             cfg,
         }))
     }
@@ -480,8 +517,9 @@ impl Host {
     /// For the health endpoint. Never waits for a start in progress.
     pub fn status(&self) -> Value {
         let starts = *self.starts.borrow();
+        let java = self.java.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let Ok(slot) = self.slot.try_lock() else {
-            return json!({ "state": "starting", "starts": starts });
+            return json!({ "state": "starting", "starts": starts, "java": java });
         };
         let state = match &slot.running {
             Some(_) => "running",
@@ -494,7 +532,17 @@ impl Host {
             "starts": starts,
             "upSeconds": slot.running.as_ref().map(|r| r.since.elapsed().as_secs()),
             "health": slot.health,
+            "java": java,
         })
+    }
+
+    /// Takes note of the Java the host came up on, and says once in the log when it is an old one.
+    fn runs_on(&self, version: &str) {
+        let java = Java::new(version);
+        let before = self.java.lock().unwrap_or_else(|e| e.into_inner()).replace(java.clone());
+        if let Some(why) = java.outdated.as_ref().filter(|_| before.as_ref() != Some(&java)) {
+            tracing::warn!("{why} Mango runs extensions on it ({})", self.cfg.java);
+        }
     }
 
     pub async fn stop(&self) {
@@ -690,6 +738,10 @@ impl Host {
             // It says at length which classes it leaves out, such as an extension's, which are signed.
             .arg("-Xlog:cds=off")
             .arg("-Xlog:cds+dynamic=off")
+            // The fast path of Java's Base64 writes past its memory on some processors, in every
+            // Java from before November 2026 (CVE-2026-114938), and sources decode what sites
+            // send them. Mango's own `jvm_args` never reach it; other ones may.
+            .arg("-XX:-UseBASE64Intrinsics")
             // Without the web view Java needs no display at all.
             .args((!web_view).then_some("-Djava.awt.headless=true"))
             .arg(format!("-Duser.home={}", self.data.display()))
@@ -745,8 +797,8 @@ impl Host {
         }
 
         let limit = Duration::from_secs(self.cfg.start_timeout_secs);
-        let port = match tokio::time::timeout(limit, port).await {
-            Ok(Ok(Ok(port))) => port,
+        let Ready { port, java } = match tokio::time::timeout(limit, port).await {
+            Ok(Ok(Ok(ready))) => ready,
             Ok(Ok(Err(why))) => {
                 put_down(&mut child).await;
                 return Err(failed(why));
@@ -761,6 +813,9 @@ impl Host {
             }
         };
         tracing::info!("extension host ready in {} ms", started.elapsed().as_millis());
+        if let Some(java) = java {
+            self.runs_on(&java);
+        }
         Ok(Running { stdin: child.stdin.take(), child, port, token, since: Instant::now() })
     }
 
@@ -850,12 +905,21 @@ fn new_token() -> Result<String> {
     Ok(hex::encode(bytes))
 }
 
-/// The line the host prints once it listens: `MANGO_HOST_READY port=<n> protocol=<n>`.
-fn parse_ready(line: &str) -> Option<std::result::Result<u16, String>> {
+/// What a host says of itself once it listens.
+#[derive(Debug, PartialEq)]
+struct Ready {
+    port: u16,
+    /// The version of the Java it runs on.
+    java: Option<String>,
+}
+
+/// The line the host prints once it listens: `MANGO_HOST_READY port=<n> protocol=<n> java=<version>`.
+fn parse_ready(line: &str) -> Option<std::result::Result<Ready, String>> {
     let rest = line.strip_prefix("MANGO_HOST_READY ")?;
-    let field = |name: &str| rest.split_whitespace().find_map(|part| part.strip_prefix(name)?.parse::<u32>().ok());
+    let text = |name: &str| rest.split_whitespace().find_map(|part| part.strip_prefix(name));
+    let field = |name: &str| text(name)?.parse::<u32>().ok();
     Some(match (field("port="), field("protocol=")) {
-        (Some(port), Some(PROTOCOL)) if (1..=65535).contains(&port) => Ok(port as u16),
+        (Some(port), Some(PROTOCOL)) if (1..=65535).contains(&port) => Ok(Ready { port: port as u16, java: text("java=").map(str::to_owned) }),
         (_, Some(other)) if other != PROTOCOL => Err(format!("The extension host speaks protocol {other}; this Mango needs protocol {PROTOCOL}")),
         _ => Err("The extension host sent an unreadable ready line".into()),
     })
@@ -892,8 +956,53 @@ mod tests {
     }
 
     #[test]
+    fn an_old_java_is_told_from_one_with_the_fixes() {
+        for version in ["21.0.13.1", "21.0.13.1+2-LTS", "21.0.14", "25.0.5.1", "25.1", "27.0.1.1", "28", "29-ea", "", "unknown"] {
+            assert_eq!(outdated(version), None, "{version}");
+        }
+        for (version, instead) in [("21", "21.0.13.1"), ("21.0.13", "21.0.13.1"), ("21.0.13.0.3", "21.0.13.1"), ("25.0.5", "25.0.5.1"), ("27-ea", "27.0.1.1")] {
+            assert!(outdated(version).is_some_and(|why| why.contains(&format!("Update it to {instead} or newer"))), "{version}");
+        }
+        for version in ["22.0.2", "23", "24.0.1", "26.0.2.1"] {
+            assert!(outdated(version).is_some_and(|why| why.contains("no longer gets security fixes")), "{version}");
+        }
+    }
+
+    /// A stand-in for Java that writes down what it was started with.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_host_starts_without_javas_faulty_base64() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("mango-java-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for jar in ["mango-host.jar", "runtime.jar"] {
+            std::fs::write(dir.join(jar), "").unwrap();
+        }
+        let (java, seen) = (dir.join("java"), dir.join("seen"));
+        let script =
+            format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\necho 'MANGO_HOST_READY port=1 protocol={PROTOCOL} java=24.0.1'\ncat > /dev/null\n", seen.display());
+        std::fs::write(&java, script).unwrap();
+        std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        // Someone's own flags come first, so the last word is Mango's.
+        let own = vec!["-XX:+UseBASE64Intrinsics".to_owned()];
+        let cfg = HostConfig { java: java.display().to_string(), jvm_args: own, webview: false, ..HostConfig::default() };
+        let host = Host::new(cfg, dir.clone(), &dir).unwrap();
+        assert!(host.status()["java"].is_null(), "no Java has run yet");
+        let mut running = host.start().await.unwrap();
+        let flags: Vec<String> = std::fs::read_to_string(&seen).unwrap().lines().filter(|flag| flag.contains("BASE64")).map(str::to_owned).collect();
+        assert_eq!(flags, ["-XX:+UseBASE64Intrinsics", "-XX:-UseBASE64Intrinsics"]);
+        let status = host.status();
+        assert_eq!(status["java"]["version"], "24.0.1");
+        assert!(status["java"]["outdated"].as_str().is_some_and(|why| why.contains("no longer gets security fixes")));
+        put_down(&mut running.child).await;
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn ready_line() {
-        assert_eq!(parse_ready("MANGO_HOST_READY port=41233 protocol=8"), Some(Ok(41233)));
+        assert_eq!(parse_ready("MANGO_HOST_READY port=41233 protocol=8 java=21.0.13.1"), Some(Ok(Ready { port: 41233, java: Some("21.0.13.1".into()) })));
+        assert_eq!(parse_ready("MANGO_HOST_READY port=41233 protocol=8"), Some(Ok(Ready { port: 41233, java: None })));
         assert!(matches!(parse_ready("MANGO_HOST_READY port=41233 protocol=1"), Some(Err(why)) if why.contains("protocol 1")));
         assert!(matches!(parse_ready("MANGO_HOST_READY port=0 protocol=8"), Some(Err(_))));
         assert_eq!(parse_ready("some log line"), None);

@@ -41,7 +41,7 @@ Downloads
 
 Checked on Linux and Windows by `smoke.py` (64 checks in all): a 58-page chapter saved in 19 s as one CBZ with its `ComicInfo.xml`; with its page cache deleted and the JVM asleep it still read; an update found a chapter that had been removed from the database and queued it because the title asked for it. By hand: the queue went on after a restart, and both screens in a browser.
 
-Not checked: the timer itself (only the rule it applies), a real overnight run, a source that fails during an update, retries after a real failure, and delete after reading.
+Not checked: the timer itself (only the rule it applies), a real overnight run, and delete after reading. A source that fails was checked on 2026-12-23; see "What fails, and what then".
 
 ## Waiting for the day (2026-10-12)
 

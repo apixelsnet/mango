@@ -1485,5 +1485,5 @@ fun main(args: Array<String>) {
     }
 
     // The core waits for this line.
-    println("MANGO_HOST_READY port=${server.address.port} protocol=$PROTOCOL")
+    println("MANGO_HOST_READY port=${server.address.port} protocol=$PROTOCOL java=${System.getProperty("java.version")}")
 }

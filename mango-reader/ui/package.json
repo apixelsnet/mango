@@ -11,16 +11,16 @@
     "e2e": "playwright test"
   },
   "devDependencies": {
-    "@fontsource/dela-gothic-one": "^5.0.0",
-    "@fontsource/zen-kaku-gothic-new": "^5.3.1",
-    "@playwright/test": "1.65.0",
-    "@sveltejs/vite-plugin-svelte": "^7.3.1",
+    "@fontsource/dela-gothic-one": "^6.0.1",
+    "@fontsource/zen-kaku-gothic-new": "^6.0.1",
+    "@playwright/test": "1.66.1",
+    "@sveltejs/vite-plugin-svelte": "^7.4.0",
     "deepmerge": "file:./vendor/deepmerge",
     "qrcode-generator": "^2.0.4",
-    "svelte": "^5.57.3",
-    "svelte-check": "^4.7.8",
+    "svelte": "^5.64.0",
+    "svelte-check": "^4.8.2",
     "typescript": "^6.0.3",
-    "vite": "^8.3.8"
+    "vite": "^8.4.6"
   },
   "overrides": {
     "deepmerge": "$deepmerge"
