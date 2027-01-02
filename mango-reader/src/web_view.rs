@@ -245,7 +245,10 @@ pub async fn serve(mut cfg: Config, instance: String, shutdown: impl std::future
         cfg.host.webview_token.take().ok_or(format!("MANGO_WEBVIEW_TOKEN must be set, to {TOKEN_LEN} characters or more: whoever has it uses this browser"))?;
     cfg.host.webview = true;
     // The browser is the Java host's.
-    cfg.host.runtime = Runtime::Java;
+    if cfg.light() {
+        return Err("the browser comes with the Java host, which the light build leaves out: use the full image, or the build with Java".into());
+    }
+    cfg.host.runtime = Some(Runtime::Java);
     cfg.host.webview_shared = true;
     cfg.host.webview_sessions = Some(cfg.host.webview_sessions.unwrap_or(SESSIONS));
     let host = Host::new(cfg.host.clone(), cfg.host_dir(), &cfg.data_dir).map_err(|e| e.to_string())?;

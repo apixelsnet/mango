@@ -7,10 +7,11 @@ name: Release
 #     workflow tags the tip of the main branch and builds that tag.
 #   - Push a tag yourself:  git tag v0.2.0 && git push origin v0.2.0
 #
-# Out come a release with one archive per platform (the binary, the desktop shell
-# and the extension host's jars beside it; Linux on arm64 goes without the shell)
-# and two images for amd64 and arm64 on ghcr.io: the plain one, and `-full` with
-# what a web view needs. The version is the tag: the build is told it, so Cargo.toml does not have to be edited first.
+# Out come a release with two archives per platform (the binary, the desktop shell
+# and the extension host's jars beside it, and `-light` without those jars; Linux on
+# arm64 goes without the shell) and three images for amd64 and arm64 on ghcr.io: the
+# plain one, `-full` with what a web view needs, and `-light` without Java. The version
+# is the tag: the build is told it, so Cargo.toml does not have to be edited first.
 
 on:
   push:
@@ -162,26 +163,34 @@ jobs:
           args=(--build-arg "MANGO_VERSION=$VERSION" --build-arg "MANGO_COMMIT=$GITHUB_SHA" --build-arg "MANGO_REPO=$GITHUB_REPOSITORY")
           docker buildx build --platform linux/amd64,linux/arm64 "${args[@]}" --target dist --output type=local,dest=out .
           docker buildx build --platform linux/amd64 --target shell --output type=local,dest=out/linux_amd64 .
-          docker buildx build --platform linux/amd64 "${args[@]}" --tag "$TEST_IMAGE" --load .
+          for kind in mango light; do
+            docker buildx build --platform linux/amd64 "${args[@]}" --target "$kind" --tag "$TEST_IMAGE-$kind" --load .
+          done
 
-      - name: Try the image
+      - name: Try the images
         run: |
           set -euo pipefail
-          # On whichever port of this machine is free.
-          docker run -d --name "$TEST_NAME" -p 127.0.0.1::8787 "$TEST_IMAGE"
-          for _ in $(seq 30); do
-            docker exec "$TEST_NAME" mango health 2>/dev/null && break
-            sleep 1
+          for kind in mango light; do
+            name=$TEST_NAME-$kind
+            # On whichever port of this machine is free.
+            docker run -d --name "$name" -p 127.0.0.1::8787 "$TEST_IMAGE-$kind"
+            for _ in $(seq 30); do
+              docker exec "$name" mango health 2>/dev/null && break
+              sleep 1
+            done
+            docker exec "$name" mango health
+            at=http://$(docker port "$name" 8787/tcp | head -n 1)
+            # It says the version it was built as, asks for a password, and serves its page.
+            docker exec "$name" mango version | grep -F "mango $VERSION "
+            curl -fsS "$at/api/auth" | grep -F '"setup":true'
+            curl -sS -o /dev/null -w '%{http_code}\n' "$at/api/library" | grep -x 401
+            curl -fsS "$at/" | grep -cF '<title>Mango</title>'
+            # And it carries the licenses.
+            docker exec "$name" test -s /usr/share/doc/mango/LICENSE -a -s /usr/share/doc/mango/THIRD-PARTY-LICENSES.txt
           done
-          docker exec "$TEST_NAME" mango health
-          at=http://$(docker port "$TEST_NAME" 8787/tcp | head -n 1)
-          # It says the version it was built as, asks for a password, and serves its page.
-          docker exec "$TEST_NAME" mango version | grep -F "mango $VERSION "
-          curl -fsS "$at/api/auth" | grep -F '"setup":true'
-          curl -sS -o /dev/null -w '%{http_code}\n' "$at/api/library" | grep -x 401
-          curl -fsS "$at/" | grep -cF '<title>Mango</title>'
-          # And it carries the licenses.
-          docker exec "$TEST_NAME" test -s /usr/share/doc/mango/LICENSE -a -s /usr/share/doc/mango/THIRD-PARTY-LICENSES.txt
+          # The light one has no Java, and knows it.
+          docker exec "$TEST_NAME-light" test ! -e /opt/java -a ! -e /opt/mango/host
+          docker logs "$TEST_NAME-light" 2>&1 | grep -F 'this is the light build'
 
       - name: Pack
         run: |
@@ -194,7 +203,11 @@ jobs:
             cp README.md LICENSE NOTICE "pack/$name/"
             cp docs/install.md "pack/$name/HOW-TO-START.txt"
             chmod +x "pack/$name"/mango*
-            tar -C pack -czf "dist/$name.tar.gz" "$name"
+            # The light one is the same without the Java host: Mango then runs extensions itself.
+            # `-light` comes last: see `LIGHT` in mango-reader/src/version.rs.
+            cp -r "pack/$name" "pack/$name-light"
+            rm -r "pack/$name-light/host"
+            for each in "$name" "$name-light"; do tar -C pack -czf "dist/$each.tar.gz" "$each"; done
           done
           ls -l dist
 
@@ -215,17 +228,18 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-      - name: Push the image
+      - name: Push the images
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           image=ghcr.io/${GITHUB_REPOSITORY,,}
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          # The plain image, then the one with what a web view needs. They share every layer but the last.
-          for kind in mango full; do
-            tag=$VERSION
-            if [ "$kind" = full ]; then tag=$VERSION-full; fi
+          # The one without Java, then the plain one, which is that with Java, then that with what a
+          # web view needs. Each has every layer of the one before.
+          for kind in light mango full; do
+            tag=$VERSION-$kind
+            if [ "$kind" = mango ]; then tag=$VERSION; fi
             docker buildx build --platform linux/amd64,linux/arm64 --target "$kind" \
               --build-arg "MANGO_VERSION=$VERSION" --build-arg "MANGO_COMMIT=$GITHUB_SHA" --build-arg "MANGO_REPO=$GITHUB_REPOSITORY" \
               --label "org.opencontainers.image.title=Mango" \
@@ -240,8 +254,8 @@ jobs:
       - name: Clean up
         if: always()
         run: |
-          docker rm -f "$TEST_NAME" > /dev/null 2>&1 || true
-          docker rmi "$TEST_IMAGE" > /dev/null 2>&1 || true
+          docker rm -f "$TEST_NAME-mango" "$TEST_NAME-light" > /dev/null 2>&1 || true
+          docker rmi "$TEST_IMAGE-mango" "$TEST_IMAGE-light" > /dev/null 2>&1 || true
           docker logout ghcr.io > /dev/null 2>&1 || true
           docker buildx prune --builder mango --filter until=336h -f > /dev/null 2>&1 || true
 
@@ -306,13 +320,18 @@ jobs:
           cp -r shared/host "pack/$name/host"
           cp README.md LICENSE NOTICE shared/THIRD-PARTY-LICENSES.txt "pack/$name/"
           cp docs/install.md "pack/$name/HOW-TO-START.txt"
-          if [ "$RUNNER_OS" = Windows ]; then
-            cp "$built/mango.exe" "$shell/mango-desktop.exe" "pack/$name/"
-            (cd pack && 7z a -tzip "../dist/$name.zip" "$name" > /dev/null)
-          else
-            cp "$built/mango" "$shell/mango-desktop" "pack/$name/"
-            tar -C pack -czf "dist/$name.tar.gz" "$name"
-          fi
+          end=; if [ "$RUNNER_OS" = Windows ]; then end=.exe; fi
+          cp "$built/mango$end" "$shell/mango-desktop$end" "pack/$name/"
+          # The light one is the same without the Java host, as on Linux.
+          cp -r "pack/$name" "pack/$name-light"
+          rm -r "pack/$name-light/host"
+          for each in "$name" "$name-light"; do
+            if [ "$RUNNER_OS" = Windows ]; then
+              (cd pack && 7z a -tzip "../dist/$each.zip" "$each" > /dev/null)
+            else
+              tar -C pack -czf "dist/$each.tar.gz" "$each"
+            fi
+          done
           ls -l dist
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -372,9 +391,10 @@ jobs:
             echo "| mango-$VERSION-linux-x86_64.tar.gz | A Linux PC or server, with the desktop app. |"
             echo "| mango-$VERSION-linux-aarch64.tar.gz | Linux on ARM, such as a Raspberry Pi: the server, without the desktop app. |"
             echo "| \`$image:$VERSION\` | The Docker image, for a server. \`$VERSION-full\` can also open a source's own page, for sites that ask for a check. |"
+            echo "| The same with \`-light\` at the end | **Without Java**, and much smaller: Mango runs extensions by itself. New, and a few sources do not work with it. |"
             echo "| SHA256SUMS | Checksums of the files, to check a download (optional). |"
             echo
-            echo "Each archive has \`HOW-TO-START.txt\`. Extensions need Java 21 or 25, up to date, except in Docker."
+            echo "Each archive has \`HOW-TO-START.txt\`. Extensions need Java 21 or 25, up to date, except in Docker and in the \`-light\` files."
             echo
             echo "## Changes"
             echo
@@ -398,11 +418,13 @@ jobs:
             gh release create "$TAG" ./* "${flags[@]}" --repo "$GITHUB_REPOSITORY"
           fi
 
-      - name: Point the image's moving tags at it
+      - name: Point the images' moving tags at them
         if: needs.version.outputs.prerelease == 'false'
         run: |
           set -euo pipefail
           image=ghcr.io/${GITHUB_REPOSITORY,,}
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker buildx imagetools create --tag "$image:latest" --tag "$image:${VERSION%.*}" "$image:$VERSION"
-          docker buildx imagetools create --tag "$image:full" --tag "$image:${VERSION%.*}-full" "$image:$VERSION-full"
+          for kind in full light; do
+            docker buildx imagetools create --tag "$image:$kind" --tag "$image:${VERSION%.*}-$kind" "$image:$VERSION-$kind"
+          done

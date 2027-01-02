@@ -348,7 +348,7 @@ impl Host {
     pub fn new(cfg: HostConfig, dir: PathBuf, data_dir: &Path) -> Result<Arc<Self>> {
         // Loopback only: a proxy from the environment must never see these calls.
         let http = reqwest::Client::builder().no_proxy().build().map_err(|e| AppError::internal(e.to_string()))?;
-        let web_view = match cfg.runtime {
+        let web_view = match cfg.runtime() {
             Runtime::Java => web_view(cfg.webview),
             Runtime::Native => Err("The web view needs Java, or the browser of another Mango."),
         };
@@ -356,7 +356,7 @@ impl Host {
             dir,
             itself: std::env::current_exe().ok(),
             former: data_dir.join(Runtime::Java.folder()),
-            data: data_dir.join(cfg.runtime.folder()),
+            data: data_dir.join(cfg.runtime().folder()),
             http,
             slot: Mutex::new(Slot { running: None, failures: 0, retry_at: None, last_ping: Instant::now(), missed_pings: 0, health: None }),
             in_flight: AtomicUsize::new(0),
@@ -375,18 +375,18 @@ impl Host {
 
     /// What runs the extensions here.
     pub fn runtime(&self) -> Runtime {
-        self.cfg.runtime
+        self.cfg.runtime()
     }
 
     /// The files of the extensions the other runtime has here, by package. Mango keeps them,
     /// so that it can go back to that runtime, and sees from them who signed each.
     pub fn of_the_other(&self) -> HashMap<String, PathBuf> {
-        self.files_of(self.cfg.runtime.other())
+        self.files_of(self.cfg.runtime().other())
     }
 
     /// The same of the runtime in use, without starting it.
     pub fn of_this_one(&self) -> HashMap<String, PathBuf> {
-        self.files_of(self.cfg.runtime)
+        self.files_of(self.cfg.runtime())
     }
 
     fn files_of(&self, runtime: Runtime) -> HashMap<String, PathBuf> {
@@ -559,18 +559,18 @@ impl Host {
         let starts = *self.starts.borrow();
         let java = self.java.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let Ok(slot) = self.slot.try_lock() else {
-            return json!({ "state": "starting", "starts": starts, "runtime": self.cfg.runtime.as_str(), "java": java });
+            return json!({ "state": "starting", "starts": starts, "runtime": self.cfg.runtime().as_str(), "java": java });
         };
         let state = match &slot.running {
             Some(_) => "running",
-            None if self.cfg.runtime == Runtime::Java && self.jars().is_none() => "missing",
+            None if self.cfg.runtime() == Runtime::Java && self.jars().is_none() => "missing",
             None if slot.retry_at.is_some_and(|at| at > Instant::now()) => "backoff",
             None => "asleep",
         };
         json!({
             "state": state,
             "starts": starts,
-            "runtime": self.cfg.runtime.as_str(),
+            "runtime": self.cfg.runtime().as_str(),
             "upSeconds": slot.running.as_ref().map(|r| r.since.elapsed().as_secs()),
             "health": slot.health,
             "java": java,
@@ -741,7 +741,7 @@ impl Host {
 
     async fn start(&self) -> Result<Running> {
         let failed = |why: String| AppError::new(503, "host_unavailable", why);
-        let mut command = match self.cfg.runtime {
+        let mut command = match self.cfg.runtime() {
             Runtime::Java => self.java_command()?,
             Runtime::Native => {
                 let itself = self.itself.as_ref().ok_or_else(|| failed("Mango could not find its own program file".into()))?;
@@ -793,7 +793,7 @@ impl Host {
             .stderr(Stdio::piped())
             .kill_on_drop(true)
             .spawn()
-            .map_err(|e| match self.cfg.runtime {
+            .map_err(|e| match self.cfg.runtime() {
                 Runtime::Java => failed(format!("Could not run Java ({}): {e}", self.cfg.java)),
                 Runtime::Native => failed(format!("Could not start the extension host: {e}")),
             })?;

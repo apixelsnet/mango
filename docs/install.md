@@ -26,6 +26,11 @@ Under **Assets**, take the one file that matches your computer:
 `<version>` is a number such as `1.1.14`. Ignore `SHA256SUMS` and the
 "Source code" files.
 
+Each file is there a second time with `-light` at the end of its name, such as
+`mango-<version>-windows-x86_64-light.zip`. That one is much smaller and needs no
+Java: Mango runs extensions by itself. It is new, and a few sources do not work
+with it. See "5. Extensions need Java" before you choose.
+
 Not sure which Mac you have? Click the Apple menu, then **About This Mac**.
 "Chip: Apple M..." means an Apple chip; "Processor: ... Intel" means Intel.
 
@@ -36,7 +41,7 @@ Not sure which Mac you have? Click the Apple menu, then **About This Mac**.
 | ------------------------- | ------------------------------------------------------------------ |
 | `mango-desktop`           | **Start this one.** Mango in its own window, with a tray icon.     |
 | `mango`                   | Mango itself, without a window. `mango-desktop` starts it for you. |
-| `host` (folder)           | What extensions need. Leave it where it is.                        |
+| `host` (folder)           | What extensions need. Leave it where it is. Not in the light file. |
 | `README.md`, `LICENSE`... | Text files. Not needed to run Mango.                               |
 
 On Windows the two programs are `mango-desktop.exe` and `mango.exe`. If Windows
@@ -141,6 +146,9 @@ https://github.com/apixelsnet/mango#docker
 
 ## 5. Extensions need Java
 
+**Took the light file?** Then you need nothing here. Go on to the last lines of
+this step, "Then open **Extensions**".
+
 Mango reads online sources through extensions, and extensions need **Java 21
 or 25, up to date**. Without Java, Mango still opens and reads your own files;
 only extensions do not work.
@@ -173,10 +181,16 @@ On Linux, your package manager has it, for example
 Mango looks at this too: when your Java is too old, it says so under **Settings**,
 **About**, once an extension has been used.
 
-Rather without Java? Mango can run most extensions by itself. This is new and off
-unless you ask for it: start Mango with `MANGO_EXTENSIONS` set to `native`. A few
-sources need the web view and do not work that way. Take the setting away to go
-back; each way keeps its own extensions.
+Rather without Java? The light file runs extensions by itself. Most sources work
+with it. A few do not: those that open a web page of their own to read from, and
+a handful with very long lists. They say so when you open them.
+
+To change an installed Mango to the light one, update it with the light file as
+in "Updating to a new version" below, and delete the `host` folder. Your
+extensions are installed again by themselves, with their settings and sign-ins.
+To go back, update with the plain file. Each way keeps its own settings, so you
+find the plain one's as you left them. If you began with the light file, what you
+set for a source has to be set again in the plain one.
 
 Then open **Extensions** in Mango, add a repository by its link, and install the
 sources you want. More in the README:
@@ -199,6 +213,7 @@ Settings shows when a new version is out. Mango does not update itself:
 1. Quit Mango (tray icon, **Quit**).
 2. Download the new file as in step 1 and unpack it.
 3. Copy everything in it over your old Mango folder, replacing the old files.
+   Stay with the kind you have, plain or light: Settings offers the right one.
 4. Start `mango-desktop` again.
 
 Your library, progress and settings are not among the files you replace, so
@@ -242,6 +257,9 @@ Start Mango again and choose a new password.
 
 **Extensions say "Could not run Java", or that the extension host exited while
 starting.** Java is missing, or older than 21. See step 5.
+
+**An extension says "This source needs the web view".** The light Mango has none.
+Use the plain one for that source; step 5 says how to change.
 
 **Reading on a phone or another computer.** At first only this computer can
 open Mango. The README's Settings section shows how to open it to your home

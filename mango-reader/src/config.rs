@@ -161,8 +161,9 @@ impl Runtime {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct HostConfig {
-    /// What runs the extensions: `java`, or `native` for none of Java. `MANGO_EXTENSIONS`
-    pub runtime: Runtime,
+    /// What runs the extensions: `java`, or `native` for none of Java. Left out, it is `java`,
+    /// and `native` in a light build, which comes without the Java host. `MANGO_EXTENSIONS`
+    pub runtime: Option<Runtime>,
     /// Folder holding `mango-host.jar` and `runtime.jar`. Default: `host` beside the binary. `MANGO_HOST_DIR`
     pub dir: Option<PathBuf>,
     /// The Java launcher. `MANGO_JAVA`
@@ -245,7 +246,7 @@ impl Default for ReleasesConfig {
 impl Default for HostConfig {
     fn default() -> Self {
         Self {
-            runtime: Runtime::Java,
+            runtime: None,
             dir: None,
             java: "java".into(),
             jvm_args: ["-XX:+UseSerialGC", "-Xmx256m", "-Xss512k", "-XX:TieredStopAtLevel=1"].map(String::from).to_vec(),
@@ -261,6 +262,12 @@ impl Default for HostConfig {
             webview_sessions: None,
             webview_shared: false,
         }
+    }
+}
+
+impl HostConfig {
+    pub fn runtime(&self) -> Runtime {
+        self.runtime.unwrap_or_default()
     }
 }
 
@@ -285,6 +292,7 @@ impl Config {
         };
         cfg.apply_env(|name| env::var(name).ok())?;
         cfg.data_dir = std::path::absolute(&cfg.data_dir).map_err(|e| format!("bad data directory: {e}"))?;
+        cfg.settle_runtime();
         Ok(cfg)
     }
 
@@ -309,11 +317,11 @@ impl Config {
             self.host.java = v;
         }
         if let Some(v) = var("MANGO_EXTENSIONS") {
-            self.host.runtime = match v.trim().to_ascii_lowercase().as_str() {
+            self.host.runtime = Some(match v.trim().to_ascii_lowercase().as_str() {
                 "java" => Runtime::Java,
                 "native" => Runtime::Native,
                 _ => return Err("MANGO_EXTENSIONS must be java or native".into()),
-            };
+            });
         }
         if let Some(v) = var("MANGO_HOST_DIR") {
             self.host.dir = Some(v.into());
@@ -476,11 +484,42 @@ impl Config {
             exe.as_deref().and_then(Path::parent).unwrap_or(Path::new(".")).join("host")
         })
     }
+
+    /// The light build: the same program with no Java host beside it. Someone who names a
+    /// folder for that host wants Java, and hears of it when the folder is empty.
+    pub fn light(&self) -> bool {
+        self.host.dir.is_none() && !self.host_dir().join("mango-host.jar").is_file()
+    }
+
+    fn settle_runtime(&mut self) {
+        if self.host.runtime.is_none() && self.light() {
+            self.host.runtime = Some(Runtime::Native);
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn without_a_java_host_extensions_run_natively() {
+        // Nothing lies beside the program the tests are.
+        let mut light = Config::default();
+        light.settle_runtime();
+        assert!(light.light());
+        assert_eq!(light.host.runtime(), Runtime::Native);
+
+        let mut told: Config = toml::from_str("[host]\nruntime = \"java\"\n").unwrap();
+        told.settle_runtime();
+        assert_eq!(told.host.runtime(), Runtime::Java, "what someone sets goes first");
+
+        let dir = env::temp_dir().join(format!("mango-light-{}", std::process::id()));
+        let mut named = Config { host: HostConfig { dir: Some(dir), ..HostConfig::default() }, ..Config::default() };
+        named.settle_runtime();
+        assert!(!named.light());
+        assert_eq!(named.host.runtime(), Runtime::Java, "a folder that is named and empty is a mistake to hear of");
+    }
 
     #[test]
     fn file_then_environment() {
@@ -531,9 +570,9 @@ mod tests {
         cfg.apply_env(|name| (name == "MANGO_PROXY_SETTING").then(|| "off".into())).unwrap();
         assert_eq!(cfg.host.proxy_setting, ProxySetting::Off);
         assert!(cfg.apply_env(|name| (name == "MANGO_PROXY_SETTING").then(|| "everyone".into())).is_err());
-        assert_eq!(cfg.host.runtime, Runtime::Java, "extensions run on Java unless told otherwise");
+        assert_eq!(cfg.host.runtime(), Runtime::Java, "extensions run on Java unless told otherwise");
         cfg.apply_env(|name| (name == "MANGO_EXTENSIONS").then(|| "Native ".into())).unwrap();
-        assert_eq!(cfg.host.runtime, Runtime::Native);
+        assert_eq!(cfg.host.runtime(), Runtime::Native);
         assert!(cfg.apply_env(|name| (name == "MANGO_EXTENSIONS").then(|| "rust".into())).is_err());
         assert!(cfg.hosts.is_empty());
         cfg.apply_env(|name| (name == "MANGO_HOSTS").then(|| "mango.example.org, read.example.org,".into())).unwrap();

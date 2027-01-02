@@ -324,7 +324,9 @@ Checked by unit tests (versions of every line; a stand-in for Java that writes d
 
 ## Without Java (2027-01-02)
 
-`MANGO_EXTENSIONS=native` (`host.runtime`) runs extensions in Mango's own program, with no Java on the machine. `java` stays the default. Going back is the same setting, at any time.
+`MANGO_EXTENSIONS=native` (`host.runtime`) runs extensions in Mango's own program, with no Java on the machine. Going back is the same setting, at any time.
+
+Left out, the setting follows what Mango came with. Where the Java host lies beside the program, or `MANGO_HOST_DIR` names a folder for it, it is `java`. Where there is none, as in the light build ([09](09-packaging-auth.md)), it is `native`, and the log says so at the start.
 
 **How it works**
 
@@ -338,7 +340,7 @@ Checked by unit tests (versions of every line; a stand-in for Java that writes d
 
 - What the other runtime has is installed again from its repository, in the background, and only when the same key signed it. What cannot be brought over stays in the list and is tried again later.
 - Settings, sign-ins and cookies are taken from the Java host once, the first time. After that each runtime keeps its own: a setting changed under one is not changed under the other.
-- Nothing is taken out of `host/`, so the way back finds everything as it was.
+- Nothing is taken out of `host/`, so the way back finds everything as it was. Settings do not go from native to Java: who began with the light build gets the extensions there, with their settings as new.
 
 **What it does not do**
 

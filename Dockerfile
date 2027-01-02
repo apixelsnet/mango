@@ -3,6 +3,7 @@
 #
 #   docker build -t mango .                        the image
 #   docker build --target full -t mango:full .     the image with what a web view needs
+#   docker build --target light -t mango:light .   the image without Java
 #   docker buildx build --target dist -o out .     the binary and the host's jars, to run without a container
 #   docker buildx build --target jars -o out .     the host's jars alone
 #   docker build --target host -t mango-host .     the extension host on its own
@@ -248,18 +249,12 @@ RUN jlink --module-path /jmods --output /java \
  && rm -f /java/lib/server/classes_nocoops.jsa
 
 # ---------- the images ----------
-# `mango`, the last stage, is what a plain build gives. `full` is the same with what
-# a web view needs.
+# `mango`, the last stage, is what a plain build gives. It is `light` with Java and the
+# extension host's jars, and `full` is the same with what a web view needs.
 
-FROM debian:bookworm-slim AS base
-ARG SUWAYOMI_VERSION
-# Fonts are for the sources that draw text onto their pages.
-RUN apt-get update \
- && apt-get install -y --no-install-recommends fontconfig fonts-dejavu-core libfreetype6 \
- && rm -rf /var/lib/apt/lists/* \
- && useradd --system --uid 10001 --home-dir /data mango && mkdir /data && chown mango /data
-COPY --from=java /java /opt/java
-COPY --from=host-build /build/out /opt/mango/host
+# Mango finds no Java host here, and so runs the extensions itself.
+FROM debian:bookworm-slim AS light
+RUN useradd --system --uid 10001 --home-dir /data mango && mkdir /data && chown mango /data
 COPY LICENSE NOTICE /usr/share/doc/mango/
 COPY --from=notices-build /THIRD-PARTY-LICENSES.txt /usr/share/doc/mango/
 COPY --from=core /mango /usr/local/bin/mango
@@ -269,14 +264,25 @@ WORKDIR /data
 ENV HOME=/data \
     MANGO_DATA=/data \
     MANGO_LISTEN=0.0.0.0:8787 \
-    MANGO_HOST_DIR=/opt/mango/host \
-    MANGO_JAVA=/opt/java/bin/java \
-    MANGO_RUNTIME_VERSION=${SUWAYOMI_VERSION} \
     MANGO_DOCKER=1
 VOLUME /data
 EXPOSE 8787
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --start-interval=2s --retries=3 CMD ["mango", "health"]
 ENTRYPOINT ["mango"]
+
+FROM light AS base
+ARG SUWAYOMI_VERSION
+USER root
+# Fonts are for the sources that draw text onto their pages.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends fontconfig fonts-dejavu-core libfreetype6 \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=java /java /opt/java
+COPY --from=host-build /build/out /opt/mango/host
+ENV MANGO_HOST_DIR=/opt/mango/host \
+    MANGO_JAVA=/opt/java/bin/java \
+    MANGO_RUNTIME_VERSION=${SUWAYOMI_VERSION}
+USER mango
 
 # Some sources open a web view. Its browser is downloaded into the data volume the
 # first time one does; this image has the libraries the browser links and the

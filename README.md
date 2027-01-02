@@ -114,6 +114,7 @@ extension is used and stops when it has been idle for a while.
 |---|---|
 | Binary | 43 MB |
 | Docker image, unpacked | 429 MB (233 MB to pull) |
+| Docker image without Java | 129 MB (46 MB to pull) |
 | Memory, extension host asleep | 17 to 26 MB |
 | Memory, extension host awake | about 180 MB |
 
@@ -234,9 +235,10 @@ as `HOW-TO-START.txt`.
   Keep it up to date: 21.0.13.1, 25.0.5.1 or newer. Older ones have known security
   holes, and Java 22, 23, 24 and 26 no longer get fixes. Mango says so under
   **Settings › About** when yours is too old. The Docker images bring their own.
-* Or no Java at all: with `MANGO_EXTENSIONS=native` Mango runs extensions by
-  itself, in a quarter of the memory. This is new, and sources that need the web
-  view do not work with it. [What it does and does not do](docs/features/01-extension-host.md#without-java-2027-01-02).
+* Or no Java at all: the **light build** leaves it out, and Mango runs extensions by
+  itself, in a quarter of the memory. It is the `-light` download and the `light`
+  image. This is new, and sources that need the web view do not work with it.
+  [What it does and does not do](docs/features/01-extension-host.md#without-java-2027-01-02).
 
 ### Installation
 
@@ -260,15 +262,23 @@ image instead of building one:
 docker run -d --name mango -p 8787:8787 -v mango-data:/data ghcr.io/apixelsnet/mango
 ```
 
-There are two images. The plain one is small and cannot give a source a web
-view. `ghcr.io/apixelsnet/mango:full` can: it carries the libraries a browser
-links. To build that one from a checkout, uncomment `target: full` in
-`docker-compose.yml`.
+There are three images:
+
+| Image | Size | For |
+|---|---|---|
+| `ghcr.io/apixelsnet/mango:light` | 129 MB | Most sources. No Java, and no web view |
+| `ghcr.io/apixelsnet/mango` | 429 MB | Every source but those that need a web view |
+| `ghcr.io/apixelsnet/mango:full` | about 680 MB | Every source: it carries the libraries a browser links |
+
+They take the same volume, so you can change from one to another; extensions are
+installed again by themselves. What you set for a source comes along from Java to
+light, and not the other way. To build another than the plain one from a checkout,
+uncomment its `target` in `docker-compose.yml`.
 
 #### Without Docker
 
 1. Take the archive for your system from the [releases page][releases-url] and
-   unpack it.
+   unpack it. The one that ends in `-light` needs no Java.
 2. Start `mango-desktop` (`mango-desktop.exe` on Windows) for a window of its
    own, or `mango` (`mango.exe`) and open `http://127.0.0.1:8787`.
 3. Set a password.
@@ -341,7 +351,7 @@ folder, and runs it without a window while it is in use. That works on
 Windows as it is. On Linux it needs a display, or `xvfb-run` to lend one, and the
 libraries Chromium links: the `full` image has them, the plain image does not,
 and there Mango answers that it has no web view. There is none
-for macOS. `MANGO_WEBVIEW=off` turns it off anywhere. Several small Mangos can
+for macOS, nor in a light build. `MANGO_WEBVIEW=off` turns it off anywhere. Several small Mangos can
 share the browser of one: see [the web view](docs/features/16-web-view.md).
 
 Some sources sit behind a Cloudflare check that only a browser passes. Run a
@@ -460,7 +470,8 @@ problem does not go in an issue: [SECURITY.md](SECURITY.md) says where it goes.
    cd mango-reader
    cargo build --release
    ```
-3. Put the extension host's jars in a `host` folder beside the binary
+3. Put the extension host's jars in a `host` folder beside the binary. Without that
+   folder it is a light build, which runs extensions itself
    ```sh
    docker buildx build --target jars -o host .
    ```
