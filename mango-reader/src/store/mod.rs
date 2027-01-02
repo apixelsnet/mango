@@ -1,6 +1,6 @@
 //! Extension stores: add, refresh, browse the catalog, install, update, remove.
 //!
-//! Only install, remove and the comparison with the host start the JVM. Everything
+//! Only install, remove and the comparison with the host start the host. Everything
 //! else reads the index a store publishes and the database.
 
 pub mod blocklist;
@@ -9,6 +9,7 @@ pub mod verify;
 
 use crate::{
     auth::Who,
+    config::Runtime,
     db::{now, Db},
     error::{AppError, Result},
     host::{Call, Host},
@@ -22,9 +23,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, HashSet},
+    path::PathBuf,
     sync::{Arc, Mutex as StdMutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::sync::{watch, Mutex};
 use verify::VerifyError;
@@ -34,12 +36,20 @@ const MAX_DOWNLOAD: usize = 64 << 20;
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(180);
 /// How often an account looks whether the blocklist changed.
 const BLOCKLIST_EVERY: Duration = Duration::from_secs(60);
+/// How long an extension that could not be brought over from the other runtime is left alone.
+const MOVE_AGAIN: Duration = Duration::from_secs(6 * 3600);
 const KEY_CHANGED: &str = "The repository now publishes a different signing key. Accept it only if the repository announced the change.";
 
 const STORE_COLUMNS: &str = "SELECT s.id, s.url, s.index_url, s.name, s.badge, s.website, s.signing_key, s.offered_key, \
      s.checked_at, s.updated_at, s.error, (SELECT COUNT(*) FROM catalog c WHERE c.store_id = s.id) FROM stores s";
-const CATALOG_COLUMNS: &str = "SELECT c.store_id, c.pkg, c.name, c.version_name, c.version_code, c.lib, c.content_warning, \
-     c.icon_url, c.langs, c.source_count, c.jar_url IS NOT NULL, e.version_name, e.version_code, e.store_id";
+/// The columns of a catalog entry. What runs the extensions says which file makes one installable.
+fn catalog_columns(runtime: Runtime) -> String {
+    let file = runtime.file_column();
+    format!(
+        "SELECT c.store_id, c.pkg, c.name, c.version_name, c.version_code, c.lib, c.content_warning,
+             c.icon_url, c.langs, c.source_count, c.{file} IS NOT NULL, e.version_name, e.version_code, e.store_id"
+    )
+}
 const CATALOG_FROM: &str = " FROM catalog c LEFT JOIN extensions e ON e.pkg = c.pkg";
 
 #[derive(Serialize)]
@@ -76,7 +86,7 @@ pub struct CatalogItem {
     pub icon_url: Option<String>,
     pub languages: Vec<String>,
     pub source_count: i64,
-    /// False for extensions published as an APK only.
+    /// False for extensions that are not published as the file this Mango's host runs.
     pub installable: bool,
     pub installed: bool,
     pub installed_version: Option<String>,
@@ -238,6 +248,16 @@ pub struct Stores {
     account: i64,
     rules: Rules,
     blocked: Arc<Blocklist>,
+    /// When an extension could not be brought over from the other runtime.
+    stuck: Arc<StdMutex<HashMap<String, Instant>>>,
+}
+
+/// Who may have an extension installed that the host does not hold yet.
+enum Bring {
+    Yes,
+    No,
+    /// Only one signed by one of these certificates: the other runtime's file was.
+    SignedBy(Vec<String>),
 }
 
 impl Stores {
@@ -247,7 +267,7 @@ impl Stores {
             .connect_timeout(Duration::from_secs(15))
             .timeout(Duration::from_secs(120));
         let http = net::guard(http, rules.local).build().map_err(|e| AppError::internal(e.to_string()))?;
-        Ok(Self { db, http, host, fleet, account, rules, blocked })
+        Ok(Self { db, http, host, fleet, account, rules, blocked, stuck: Arc::default() })
     }
 
     /// Whether `who` may bring code into the extension host, which every account shares:
@@ -454,7 +474,8 @@ impl Stores {
     // ---------- catalog ----------
 
     pub async fn catalog(&self, query: CatalogQuery) -> Result<(Vec<CatalogItem>, i64)> {
-        self.db.call(move |conn| query_catalog(conn, &query)).await
+        let runtime = self.host.runtime();
+        self.db.call(move |conn| query_catalog(conn, &query, runtime)).await
     }
 
     /// Every language the repositories have something in.
@@ -464,10 +485,11 @@ impl Stores {
 
     /// One catalog entry with its sources.
     pub async fn catalog_item(&self, store: i64, pkg: String) -> Result<CatalogItem> {
+        let columns = catalog_columns(self.host.runtime());
         self.db
             .call(move |conn| {
                 let mut item = conn
-                    .query_row(&format!("{CATALOG_COLUMNS}{CATALOG_FROM} WHERE c.store_id = ?1 AND c.pkg = ?2"), params![store, pkg], catalog_row)
+                    .query_row(&format!("{columns}{CATALOG_FROM} WHERE c.store_id = ?1 AND c.pkg = ?2"), params![store, pkg], catalog_row)
                     .optional()?
                     .ok_or_else(|| AppError::new(404, "unknown_extension", "The repository does not list this extension"))?;
                 let mut stmt =
@@ -550,13 +572,17 @@ impl Stores {
 
     /// Installs an extension from a store, or replaces the installed version with the store's.
     ///
-    /// The jar is downloaded and checked here: its hash against the store's list when
-    /// there is one, its signature against the store's pinned key. The host then
-    /// fetches the same file and is given the hash of the bytes that passed.
+    /// The file the host runs, a jar or an Android package, is downloaded and checked here:
+    /// its hash against the store's list when there is one, its signature against the store's
+    /// pinned key. The host is then handed the bytes that passed.
     ///
     /// `may_bring` says whether the caller may put code into the host; see `open_to`.
     /// Without it, only what the host holds already is installed.
     pub async fn install(&self, pkg: &str, store: Option<i64>, may_bring: bool) -> Result<Installed> {
+        self.take(pkg, store, if may_bring { Bring::Yes } else { Bring::No }).await
+    }
+
+    async fn take(&self, pkg: &str, store: Option<i64>, bring: Bring) -> Result<Installed> {
         if !valid_pkg(pkg) {
             return Err(AppError::bad_request("Not a package name"));
         }
@@ -567,7 +593,7 @@ impl Stores {
 
         struct Pick {
             store_id: i64,
-            jar_url: Option<String>,
+            file_url: Option<String>,
             sha256: Option<String>,
             icon_url: Option<String>,
             version_code: i64,
@@ -576,24 +602,28 @@ impl Stores {
             key: String,
             key_changed: bool,
         }
-        let wanted = pkg.to_owned();
+        let (wanted, runtime) = (pkg.to_owned(), self.host.runtime());
+        // Stores publish hashes of their jars, if of anything.
+        let (file, hash) = (runtime.file_column(), if runtime == Runtime::Java { "jar_sha256" } else { "NULL" });
         let pick = self
             .db
             .call(move |conn| {
                 // The store it is installed from wins; otherwise the newest version on offer.
                 let pick = conn
                     .query_row(
-                        "SELECT c.store_id, c.jar_url, c.jar_sha256, c.icon_url, s.signing_key, s.offered_key IS NOT NULL, c.version_code,
-                                COALESCE((SELECT v.version_code FROM seen_versions v WHERE v.store_id = c.store_id AND v.pkg = c.pkg), 0)
-                         FROM catalog c JOIN stores s ON s.id = c.store_id
-                         WHERE c.pkg = ?1 AND (?2 IS NULL OR c.store_id = ?2)
-                         ORDER BY c.store_id = (SELECT store_id FROM extensions WHERE pkg = ?1) DESC, c.version_code DESC
-                         LIMIT 1",
+                        &format!(
+                            "SELECT c.store_id, c.{file}, {hash}, c.icon_url, s.signing_key, s.offered_key IS NOT NULL, c.version_code,
+                                    COALESCE((SELECT v.version_code FROM seen_versions v WHERE v.store_id = c.store_id AND v.pkg = c.pkg), 0)
+                             FROM catalog c JOIN stores s ON s.id = c.store_id
+                             WHERE c.pkg = ?1 AND (?2 IS NULL OR c.store_id = ?2)
+                             ORDER BY c.store_id = (SELECT store_id FROM extensions WHERE pkg = ?1) DESC, c.version_code DESC
+                             LIMIT 1"
+                        ),
                         params![wanted, store],
                         |r| {
                             Ok(Pick {
                                 store_id: r.get(0)?,
-                                jar_url: r.get(1)?,
+                                file_url: r.get(1)?,
                                 sha256: r.get(2)?,
                                 icon_url: r.get(3)?,
                                 key: r.get(4)?,
@@ -622,21 +652,30 @@ impl Stores {
             let why = "The repository lists an older version of this extension than it did before. Mango does not go back to one. Remove the repository and add it again if that is meant.";
             return Err(AppError::new(409, "older_version", why));
         }
-        let jar_url =
-            pick.jar_url.ok_or_else(|| AppError::new(501, "apk_not_supported", "This extension is published as an APK only, which Mango cannot install yet"))?;
+        if matches!(&bring, Bring::SignedBy(keys) if !keys.contains(&pick.key)) {
+            return Err(AppError::new(
+                422,
+                "signing_key_mismatch",
+                "The repository’s key is another than the one this extension was signed by when it was installed",
+            ));
+        }
+        let file_url = pick.file_url.ok_or_else(|| match runtime {
+            Runtime::Java => AppError::new(501, "apk_not_supported", "This extension is published as an APK only, which needs the extension runtime without Java"),
+            Runtime::Native => AppError::new(501, "apk_missing", "The repository does not publish this extension as an APK"),
+        })?;
 
-        let (bytes, _) = self.download(&jar_url).await?;
+        let (bytes, _) = self.download(&file_url).await?;
         let (key, expected) = (pick.key, pick.sha256);
-        let (sha256, bytes) = tokio::task::spawn_blocking(move || check_jar(&bytes, &key, expected.as_deref()).map(|sha256| (sha256, bytes)))
+        let (sha256, bytes) = tokio::task::spawn_blocking(move || check_file(&bytes, &key, expected.as_deref(), runtime).map(|sha256| (sha256, bytes)))
             .await
             .map_err(|e| AppError::internal(e.to_string()))??;
 
         // Another account may have brought this very version into the host already. Then
-        // there is nothing to fetch again: the jar passed this account's check just now.
+        // there is nothing to fetch again: the file passed this account's check just now.
         let there: HostExtensions = self.host.call(Method::GET, "/extensions", None, Call::default()).await?;
         let ext = match there.extensions.into_iter().find(|ext| ext.pkg == pkg && ext.version_code == pick.version_code) {
             Some(ext) => ext,
-            None if !may_bring => {
+            None if matches!(bring, Bring::No) => {
                 let why = "Only an admin can bring in an extension, or a version of one, that no account has yet. Ask one to install it first.";
                 return Err(AppError::new(403, "admin_only", why));
             }
@@ -740,6 +779,13 @@ impl Stores {
 
     /// Runs after each host start. Never returns.
     pub async fn keep_in_sync(self, mut starts: watch::Receiver<u64>) {
+        // After a change of runtime, extensions are brought over now, not when someone first
+        // wants to read. Most Mangos only ever had one.
+        if self.behind().await.unwrap_or(false) {
+            if let Err(e) = self.reconcile().await {
+                tracing::warn!("could not bring the extensions over: {e}");
+            }
+        }
         while starts.changed().await.is_ok() {
             if let Err(e) = self.reconcile().await {
                 tracing::warn!("could not compare the installed extensions with the host: {e}");
@@ -747,30 +793,61 @@ impl Stores {
         }
     }
 
+    /// Whether the other runtime has something of this account's that the present one lacks.
+    async fn behind(&self) -> Result<bool> {
+        let other = self.host.of_the_other();
+        if other.is_empty() {
+            return Ok(false);
+        }
+        let mine = self.installed().await?;
+        let present = self.host.of_this_one();
+        Ok(mine.iter().any(|ext| other.contains_key(&ext.pkg) && !present.contains_key(&ext.pkg)))
+    }
+
     /// Makes this account's list match what the host really has. The host owns the files,
     /// so it wins: what a wiped host folder lost is dropped, and a version another account
     /// installed is taken over. What the host has beyond that belongs to other accounts.
+    /// What the host lacks because the other runtime has it is installed anew from its store.
     async fn reconcile(&self) -> Result<()> {
+        let other = self.host.of_the_other();
+        let missing = self.compare(other.keys().cloned().collect()).await?;
+        for (pkg, store) in missing {
+            let Some(file) = other.get(&pkg).cloned() else { continue };
+            let lately = self.stuck.lock().unwrap_or_else(|e| e.into_inner()).get(&pkg).is_some_and(|at| at.elapsed() < MOVE_AGAIN);
+            if lately {
+                continue;
+            }
+            match self.bring_over(&pkg, store, file).await {
+                Ok(()) => tracing::info!("{pkg} was installed again, for the {} runtime", self.host.runtime().as_str()),
+                Err(e) => {
+                    tracing::warn!("{pkg} stays in the list, but the {} runtime does not have it: {e}", self.host.runtime().as_str());
+                    self.stuck.lock().unwrap_or_else(|e| e.into_inner()).insert(pkg, Instant::now());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Installs for this runtime what `file` is for the other. Whoever put it there was allowed
+    /// to; the same signer may follow, and no one else.
+    async fn bring_over(&self, pkg: &str, store: Option<i64>, file: PathBuf) -> Result<()> {
+        let store = store.ok_or_else(|| AppError::new(404, "unknown_store", "The repository it came from was removed"))?;
+        // Another account may have brought it over already.
+        let there: HostExtensions = self.host.call(Method::GET, "/extensions", None, Call::default()).await?;
+        if let Some(ext) = there.extensions.into_iter().find(|ext| ext.pkg == pkg) {
+            return self.db.call(move |conn| follow(conn, &ext)).await;
+        }
+        let signers =
+            tokio::task::spawn_blocking(move || std::fs::read(file).map(|bytes| verify::signers(&bytes))).await.map_err(|e| AppError::internal(e.to_string()))??;
+        self.take(pkg, Some(store), Bring::SignedBy(signers)).await.map(drop)
+    }
+
+    /// Compares the list with the host. Gives back what the host lacks of `elsewhere`, each
+    /// with the store it is from.
+    async fn compare(&self, elsewhere: HashSet<String>) -> Result<Vec<(String, Option<i64>)>> {
         let _one_at_a_time = self.fleet.changes.lock().await;
         let host: HostExtensions = self.host.call(Method::GET, "/extensions", None, Call::default()).await?;
-        self.db
-            .call(move |conn| {
-                let known: HashMap<String, i64> = {
-                    // The local source is listed like an extension but is not one the host knows.
-                    let mut stmt = conn.prepare("SELECT pkg, version_code FROM extensions WHERE pkg != ?1")?;
-                    let known = stmt.query_map([LOCAL_PKG], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
-                    known
-                };
-                for pkg in known.keys().filter(|pkg| !host.extensions.iter().any(|ext| &ext.pkg == *pkg)) {
-                    tracing::warn!("{pkg} is gone from the extension host; dropping it");
-                    conn.execute("DELETE FROM extensions WHERE pkg = ?1", [pkg])?;
-                }
-                for ext in host.extensions.iter().filter(|ext| known.get(&ext.pkg).is_some_and(|code| *code != ext.version_code)) {
-                    follow(conn, ext)?;
-                }
-                Ok(())
-            })
-            .await
+        self.db.call(move |conn| settle(conn, &host.extensions, &elsewhere)).await
     }
 
     /// Takes out of this account what the operator's blocklist names, each time the list
@@ -958,13 +1035,41 @@ fn like_escape(text: &str) -> String {
     text.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
 }
 
-/// Hash and signature check of a downloaded jar. Returns its sha256.
-fn check_jar(bytes: &[u8], key: &str, expected: Option<&str>) -> Result<String> {
+/// Makes the list match what the host has; see `Stores::compare`.
+fn settle(conn: &mut Connection, host: &[HostExtension], elsewhere: &HashSet<String>) -> Result<Vec<(String, Option<i64>)>> {
+    let known: HashMap<String, (i64, Option<i64>)> = {
+        // The local source is listed like an extension but is not one the host knows.
+        let mut stmt = conn.prepare("SELECT pkg, version_code, store_id FROM extensions WHERE pkg != ?1")?;
+        let known = stmt.query_map([LOCAL_PKG], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?.collect::<rusqlite::Result<_>>()?;
+        known
+    };
+    let mut missing = Vec::new();
+    for (pkg, (_, store)) in known.iter().filter(|(pkg, _)| !host.iter().any(|ext| &ext.pkg == *pkg)) {
+        if elsewhere.contains(pkg) {
+            missing.push((pkg.clone(), *store));
+            continue;
+        }
+        tracing::warn!("{pkg} is gone from the extension host; dropping it");
+        conn.execute("DELETE FROM extensions WHERE pkg = ?1", [pkg])?;
+    }
+    for ext in host.iter().filter(|ext| known.get(&ext.pkg).is_some_and(|(code, _)| *code != ext.version_code)) {
+        follow(conn, ext)?;
+    }
+    missing.sort();
+    Ok(missing)
+}
+
+/// Hash and signature check of a downloaded extension. Returns its sha256.
+fn check_file(bytes: &[u8], key: &str, expected: Option<&str>, runtime: Runtime) -> Result<String> {
     let sha256 = hex::encode(Sha256::digest(bytes));
     if expected.is_some_and(|want| !want.eq_ignore_ascii_case(&sha256)) {
         return Err(AppError::new(422, "sha256_mismatch", "The downloaded extension does not match the hash the repository publishes"));
     }
-    verify::verify_jar(bytes, key).map_err(|e| match e {
+    let checked = match runtime {
+        Runtime::Java => verify::verify_jar(bytes, key),
+        Runtime::Native => verify::verify_apk(bytes, key),
+    };
+    checked.map_err(|e| match e {
         VerifyError::Unsigned => AppError::new(422, "unsigned_extension", "The extension is not signed, so it cannot be checked against the repository’s key"),
         VerifyError::WrongKey(found) => {
             AppError::new(422, "signing_key_mismatch", format!("The extension is signed by another key than the repository’s: {}", found.join(", ")))
@@ -1072,7 +1177,7 @@ fn write_catalog(conn: &Connection, store_id: i64, pulled: &Pulled) -> Result<()
     Ok(())
 }
 
-fn query_catalog(conn: &Connection, query: &CatalogQuery) -> Result<(Vec<CatalogItem>, i64)> {
+fn query_catalog(conn: &Connection, query: &CatalogQuery, runtime: Runtime) -> Result<(Vec<CatalogItem>, i64)> {
     let mut filter = format!("{CATALOG_FROM} WHERE 1 = 1");
     let mut args: Vec<Sql> = Vec::new();
     if let Some(store) = query.store {
@@ -1100,7 +1205,7 @@ fn query_catalog(conn: &Connection, query: &CatalogQuery) -> Result<(Vec<Catalog
     let total = conn.query_row(&format!("SELECT COUNT(*){filter}"), params_from_iter(args.iter()), |r| r.get(0))?;
     args.push(query.limit.clamp(1, 500).into());
     args.push(query.offset.max(0).into());
-    let mut stmt = conn.prepare(&format!("{CATALOG_COLUMNS}{filter} ORDER BY c.name COLLATE NOCASE, c.pkg, c.store_id LIMIT ? OFFSET ?"))?;
+    let mut stmt = conn.prepare(&format!("{}{filter} ORDER BY c.name COLLATE NOCASE, c.pkg, c.store_id LIMIT ? OFFSET ?", catalog_columns(runtime)))?;
     let items = stmt.query_map(params_from_iter(args.iter()), catalog_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok((items, total))
 }
@@ -1255,7 +1360,7 @@ mod tests {
     }
 
     fn names(conn: &Connection, query: CatalogQuery) -> Vec<String> {
-        let (items, total) = query_catalog(conn, &CatalogQuery { limit: 50, ..query }).unwrap();
+        let (items, total) = query_catalog(conn, &CatalogQuery { limit: 50, ..query }, Runtime::Java).unwrap();
         assert_eq!(items.len() as i64, total);
         items.into_iter().map(|item| item.name).collect()
     }
@@ -1272,7 +1377,7 @@ mod tests {
         assert_eq!(names(&conn, CatalogQuery { langs: vec!["e".into()], ..Default::default() }), [] as [&str; 0]);
         assert_eq!(read_languages(&conn).unwrap(), ["en", "es", "ja"], "each once, in order");
 
-        let (items, _) = query_catalog(&conn, &CatalogQuery { limit: 1, offset: 1, ..Default::default() }).unwrap();
+        let (items, _) = query_catalog(&conn, &CatalogQuery { limit: 1, offset: 1, ..Default::default() }, Runtime::Java).unwrap();
         assert_eq!(items[0].name, "Gamma_x");
         assert_eq!(items[0].languages, ["ja"]);
         let name: String = conn.query_row("SELECT name FROM stores", [], |r| r.get(0)).unwrap();
@@ -1324,6 +1429,52 @@ mod tests {
         assert!(!read_installed(&conn, Some("example.alpha")).unwrap()[0].update_available);
         assert!(read_sources(&conn).unwrap().is_empty(), "sources follow the installed version");
         assert!(names(&conn, CatalogQuery { state: Some("updates".into()), ..Default::default() }).is_empty());
+    }
+
+    #[test]
+    fn what_only_the_other_runtime_has_stays_in_the_list() {
+        let mut conn = database();
+        let ext = |name: &str, code| HostExtension {
+            pkg: format!("example.{name}"),
+            name: name.into(),
+            version_name: format!("1.6.{code}"),
+            version_code: code,
+            lib: "1.6".into(),
+            content_warning: 1,
+            sources: vec![],
+        };
+        for name in ["alpha", "beta", "gone"] {
+            save_installed(&mut conn, &ext(name, 4), Some(1), None).unwrap();
+        }
+        conn.execute(
+            "INSERT INTO extensions SELECT ?1, NULL, name, version_name, version_code, lib, content_warning, icon_url, installed_at, updated_at
+                      FROM extensions WHERE pkg = 'example.alpha'",
+            [LOCAL_PKG],
+        )
+        .unwrap();
+        let elsewhere = HashSet::from(["example.alpha".to_owned(), "example.beta".to_owned(), "example.not_mine".to_owned()]);
+
+        // The host holds a newer Beta, and something of another account.
+        let missing = settle(&mut conn, &[ext("beta", 5), ext("others", 1)], &elsewhere).unwrap();
+        assert_eq!(missing, [("example.alpha".to_owned(), Some(1))]);
+        let list: Vec<(String, i64)> = read_installed(&conn, None).unwrap().into_iter().map(|e| (e.pkg, e.version_code)).collect();
+        assert!(list.contains(&("example.alpha".into(), 4)), "it is to be installed again, not dropped: {list:?}");
+        assert!(list.contains(&("example.beta".into(), 5)), "the host's version counts: {list:?}");
+        assert!(!list.iter().any(|(pkg, _)| pkg == "example.gone" || pkg == "example.others"), "{list:?}");
+        let local: i64 = conn.query_row("SELECT COUNT(*) FROM extensions WHERE pkg = ?1", [LOCAL_PKG], |r| r.get(0)).unwrap();
+        assert_eq!(local, 1, "the local source is not the host's");
+    }
+
+    #[test]
+    fn the_runtime_says_which_file_makes_an_extension_installable() {
+        let conn = database();
+        conn.execute("UPDATE catalog SET jar_url = NULL, apk_url = 'https://example.org/x.apk' WHERE pkg = 'example.alpha'", []).unwrap();
+        let installable = |runtime| {
+            let (items, _) = query_catalog(&conn, &CatalogQuery { limit: 50, ..Default::default() }, runtime).unwrap();
+            items.into_iter().filter(|item| item.installable).map(|item| item.name).collect::<Vec<_>>()
+        };
+        assert_eq!(installable(Runtime::Java), ["Gamma_x"]);
+        assert_eq!(installable(Runtime::Native), ["Alpha"]);
     }
 
     #[test]

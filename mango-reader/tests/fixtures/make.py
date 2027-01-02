@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
-"""Rebuilds the signed test jars in this folder. Needs the openssl command.
+"""Rebuilds the signed test files in this folder. Needs the openssl command.
 
     python3 make.py
 
 signed.jar is signed the way Android signs an extension: the signature is over the
 .SF file itself. signed-attrs.jar is signed the way jarsigner can: over a set of
-signed attributes. The key is made fresh and thrown away, so a run replaces all
-three files together.
+signed attributes. signed.apk is an Android package, signed by the v2 scheme over the
+whole file. The key is made fresh and thrown away, so a run replaces all four files
+together.
 """
 import base64
 import hashlib
+import io
 import pathlib
+import struct
 import subprocess
 import tempfile
 import zipfile
@@ -66,6 +69,37 @@ with tempfile.TemporaryDirectory() as tmp:
             archive.writestr("META-INF/CERT.SF", signature_file)
             archive.writestr("META-INF/CERT.RSA", (tmp / "CERT.RSA").read_bytes())
     certificate = openssl("x509", "-in", "cert.pem", "-outform", "DER")
+
+    # The v2 scheme: a block between the files and their list, signed over digests of all the rest.
+    RSA_SHA256 = 0x0103
+
+    def part(data):
+        return struct.pack("<I", len(data)) + data
+
+    plain = io.BytesIO()
+    with zipfile.ZipFile(plain, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+    plain = plain.getvalue()
+    end = plain.rindex(b"PK\x05\x06")
+    listed = struct.unpack_from("<I", plain, end + 16)[0]
+    chunks = [
+        section[at : at + (1 << 20)] for section in (plain[:listed], plain[listed:end], plain[end:]) for at in range(0, len(section), 1 << 20)
+    ]
+    digests = b"".join(hashlib.sha256(b"\xa5" + struct.pack("<I", len(chunk)) + chunk).digest() for chunk in chunks)
+    content = hashlib.sha256(b"\x5a" + struct.pack("<I", len(chunks)) + digests).digest()
+    signed = part(part(struct.pack("<I", RSA_SHA256) + part(content))) + part(part(certificate)) + part(b"")
+    (tmp / "signed").write_bytes(signed)
+    signature = openssl("dgst", "-sha256", "-sign", "key.pem", "signed")
+    public = openssl("pkey", "-in", "key.pem", "-pubout", "-outform", "DER")
+    signer = part(signed) + part(part(struct.pack("<I", RSA_SHA256) + part(signature))) + part(public)
+    value = struct.pack("<I", 0x7109871A) + part(part(signer))
+    pairs = struct.pack("<Q", len(value)) + value
+    size = struct.pack("<Q", len(pairs) + 24)
+    block = size + pairs + size + b"APK Sig Block 42"
+    moved = bytearray(plain[end:])
+    struct.pack_into("<I", moved, 16, listed + len(block))
+    (here / "signed.apk").write_bytes(plain[:listed] + block + plain[listed:end] + bytes(moved))
     (here / "fingerprint.txt").write_text(hashlib.sha256(certificate).hexdigest() + "\n")
 
-print("wrote signed.jar, signed-attrs.jar and fingerprint.txt")
+print("wrote signed.jar, signed-attrs.jar, signed.apk and fingerprint.txt")

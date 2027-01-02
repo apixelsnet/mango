@@ -273,8 +273,14 @@ print("install")
 ext, ms = call("POST", f"/extensions/{TEST_PKG}/install")
 print(f"  {ext['name']} {ext['versionName']}, {len(ext['sources'])} sources, in {ms} ms from a sleeping host")
 check("the host is running", host()["state"] == "running")
+# What runs the extensions, and where it keeps its list of them and their files.
+native = host()["runtime"] == "native"
+installed_list = ("extensions", "installed.json") if native else ("host", "extensions", "installed.json")
 java = host()["java"]
-check("it says which Java the extensions run on", java["version"][:2].isdigit() and "outdated" in java)
+if native:
+    check("no Java is named where none is used", java is None)
+else:
+    check("it says which Java the extensions run on", java["version"][:2].isdigit() and "outdated" in java)
 installed, _ = call("GET", "/extensions")
 check(
     "it is listed as installed and up to date",
@@ -624,7 +630,7 @@ if kid:
 
     def in_host():
         """The packages the extension host holds, read from its own list."""
-        with open(os.path.join(data_dir, "host", "extensions", "installed.json"), encoding="utf-8") as registry:
+        with open(os.path.join(data_dir, *installed_list), encoding="utf-8") as registry:
             return set(json.load(registry))
 
     if data_dir:
@@ -777,7 +783,7 @@ if db_path:
     db.execute("UPDATE stores SET signing_key = ?, etag = NULL WHERE id = ?", ("0" * 64, store["id"]))
     db.commit()
     err, _ = call("POST", f"/extensions/{TEST_PKG}/install", expect=422)
-    check("a jar signed by another key is refused", err["error"]["code"] == "signing_key_mismatch")
+    check("an extension signed by another key is refused", err["error"]["code"] == "signing_key_mismatch")
     check("and the host was not woken for it", host()["state"] == "asleep")
     changed, _ = call("POST", f"/stores/{store['id']}/refresh")
     check(
@@ -1067,7 +1073,7 @@ call("POST", "/notify/test", expect=400)
 call("PUT", "/settings", {"notify.url": None})
 status, got, _, _ = raw("GET", f"{site}/sw.js")
 check("the service worker is served", status == 200 and "javascript" in got["Content-Type"])
-if data_dir:
+if data_dir and not native:
     check("the host kept its classes for its next start", os.path.exists(os.path.join(data_dir, "host", "host.jsa")))
 
 print("remove")

@@ -148,7 +148,7 @@ impl Spaces {
         ];
         let app = AppState {
             me: Who::default(),
-            importer: Importer::new(db.clone()),
+            importer: Importer::new(db.clone(), shared.host.runtime()),
             trackers,
             notifier,
             backups,

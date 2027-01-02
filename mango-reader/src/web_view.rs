@@ -10,7 +10,7 @@
 
 use crate::{
     auth,
-    config::Config,
+    config::{Config, Runtime},
     error::{AppError, Result},
     host::{Call, Host, Proxy},
 };
@@ -244,6 +244,8 @@ pub async fn serve(mut cfg: Config, instance: String, shutdown: impl std::future
     let token =
         cfg.host.webview_token.take().ok_or(format!("MANGO_WEBVIEW_TOKEN must be set, to {TOKEN_LEN} characters or more: whoever has it uses this browser"))?;
     cfg.host.webview = true;
+    // The browser is the Java host's.
+    cfg.host.runtime = Runtime::Java;
     cfg.host.webview_shared = true;
     cfg.host.webview_sessions = Some(cfg.host.webview_sessions.unwrap_or(SESSIONS));
     let host = Host::new(cfg.host.clone(), cfg.host_dir(), &cfg.data_dir).map_err(|e| e.to_string())?;

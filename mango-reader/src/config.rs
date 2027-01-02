@@ -115,9 +115,54 @@ impl ProxySetting {
     }
 }
 
+/// What runs the extensions.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Runtime {
+    /// The Java host beside Mango, with the extensions' jar files.
+    #[default]
+    Java,
+    /// Mango itself, in a process of its own, with the extensions' Android packages.
+    Native,
+}
+
+impl Runtime {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Java => "java",
+            Self::Native => "native",
+        }
+    }
+
+    /// Its folder in the data folder. Each has its own, and leaves the other's alone.
+    pub fn folder(self) -> &'static str {
+        match self {
+            Self::Java => "host",
+            Self::Native => "extensions",
+        }
+    }
+
+    /// The column of a store's catalog with the address of the file it takes.
+    pub fn file_column(self) -> &'static str {
+        match self {
+            Self::Java => "jar_url",
+            Self::Native => "apk_url",
+        }
+    }
+
+    pub fn other(self) -> Self {
+        match self {
+            Self::Java => Self::Native,
+            Self::Native => Self::Java,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct HostConfig {
+    /// What runs the extensions: `java`, or `native` for none of Java. `MANGO_EXTENSIONS`
+    pub runtime: Runtime,
     /// Folder holding `mango-host.jar` and `runtime.jar`. Default: `host` beside the binary. `MANGO_HOST_DIR`
     pub dir: Option<PathBuf>,
     /// The Java launcher. `MANGO_JAVA`
@@ -200,6 +245,7 @@ impl Default for ReleasesConfig {
 impl Default for HostConfig {
     fn default() -> Self {
         Self {
+            runtime: Runtime::Java,
             dir: None,
             java: "java".into(),
             jvm_args: ["-XX:+UseSerialGC", "-Xmx256m", "-Xss512k", "-XX:TieredStopAtLevel=1"].map(String::from).to_vec(),
@@ -261,6 +307,13 @@ impl Config {
         }
         if let Some(v) = var("MANGO_JAVA") {
             self.host.java = v;
+        }
+        if let Some(v) = var("MANGO_EXTENSIONS") {
+            self.host.runtime = match v.trim().to_ascii_lowercase().as_str() {
+                "java" => Runtime::Java,
+                "native" => Runtime::Native,
+                _ => return Err("MANGO_EXTENSIONS must be java or native".into()),
+            };
         }
         if let Some(v) = var("MANGO_HOST_DIR") {
             self.host.dir = Some(v.into());
@@ -478,6 +531,10 @@ mod tests {
         cfg.apply_env(|name| (name == "MANGO_PROXY_SETTING").then(|| "off".into())).unwrap();
         assert_eq!(cfg.host.proxy_setting, ProxySetting::Off);
         assert!(cfg.apply_env(|name| (name == "MANGO_PROXY_SETTING").then(|| "everyone".into())).is_err());
+        assert_eq!(cfg.host.runtime, Runtime::Java, "extensions run on Java unless told otherwise");
+        cfg.apply_env(|name| (name == "MANGO_EXTENSIONS").then(|| "Native ".into())).unwrap();
+        assert_eq!(cfg.host.runtime, Runtime::Native);
+        assert!(cfg.apply_env(|name| (name == "MANGO_EXTENSIONS").then(|| "rust".into())).is_err());
         assert!(cfg.hosts.is_empty());
         cfg.apply_env(|name| (name == "MANGO_HOSTS").then(|| "mango.example.org, read.example.org,".into())).unwrap();
         assert_eq!(cfg.hosts, ["mango.example.org", "read.example.org"]);

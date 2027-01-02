@@ -1,11 +1,12 @@
-//! Supervisor for the extension host, a JVM child process.
+//! Supervisor for the extension host, a child process: a JVM, or `mango extensions`, which
+//! needs no Java. Both speak the same protocol, so only how they are started differs.
 //!
 //! The host is started on the first call, pinged while it runs, restarted with a
 //! backoff when it fails, and stopped once it has been idle. Every call carries a
 //! time limit, and calls to one source are capped.
 
 use crate::{
-    config::{HostConfig, ProxySetting},
+    config::{HostConfig, ProxySetting, Runtime},
     error::{AppError, Result},
     problems,
 };
@@ -127,6 +128,11 @@ impl Rest {
 pub struct Host {
     cfg: HostConfig,
     dir: PathBuf,
+    /// This program, for the host that is part of it. Found at the start: an update may put
+    /// another file in its place while it runs.
+    itself: Option<PathBuf>,
+    /// The Java host's folder, whose settings the other one takes over.
+    former: PathBuf,
     data: PathBuf,
     http: reqwest::Client,
     slot: Mutex<Slot>,
@@ -342,9 +348,15 @@ impl Host {
     pub fn new(cfg: HostConfig, dir: PathBuf, data_dir: &Path) -> Result<Arc<Self>> {
         // Loopback only: a proxy from the environment must never see these calls.
         let http = reqwest::Client::builder().no_proxy().build().map_err(|e| AppError::internal(e.to_string()))?;
+        let web_view = match cfg.runtime {
+            Runtime::Java => web_view(cfg.webview),
+            Runtime::Native => Err("The web view needs Java, or the browser of another Mango."),
+        };
         Ok(Arc::new(Self {
             dir,
-            data: data_dir.join("host"),
+            itself: std::env::current_exe().ok(),
+            former: data_dir.join(Runtime::Java.folder()),
+            data: data_dir.join(cfg.runtime.folder()),
             http,
             slot: Mutex::new(Slot { running: None, failures: 0, retry_at: None, last_ping: Instant::now(), missed_pings: 0, health: None }),
             in_flight: AtomicUsize::new(0),
@@ -354,11 +366,39 @@ impl Host {
             starts: watch::channel(0).0,
             solver: StdMutex::default(),
             proxy: StdMutex::default(),
-            web_view: web_view(cfg.webview),
+            web_view,
             browser_left: AtomicBool::new(false),
             java: StdMutex::default(),
             cfg,
         }))
+    }
+
+    /// What runs the extensions here.
+    pub fn runtime(&self) -> Runtime {
+        self.cfg.runtime
+    }
+
+    /// The files of the extensions the other runtime has here, by package. Mango keeps them,
+    /// so that it can go back to that runtime, and sees from them who signed each.
+    pub fn of_the_other(&self) -> HashMap<String, PathBuf> {
+        self.files_of(self.cfg.runtime.other())
+    }
+
+    /// The same of the runtime in use, without starting it.
+    pub fn of_this_one(&self) -> HashMap<String, PathBuf> {
+        self.files_of(self.cfg.runtime)
+    }
+
+    fn files_of(&self, runtime: Runtime) -> HashMap<String, PathBuf> {
+        let folder = self.data.with_file_name(runtime.folder());
+        let (list, files, field) = match runtime {
+            Runtime::Java => (folder.join("extensions").join("installed.json"), folder.join("extensions"), "jar"),
+            Runtime::Native => (folder.join("installed.json"), folder.join("files"), "file"),
+        };
+        let list: HashMap<String, Value> = std::fs::read(list).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
+        // One of them keeps whole paths, and the data folder may have moved since.
+        let place = |entry: &Value| Some(files.join(Path::new(entry[field].as_str()?).file_name()?)).filter(|file| file.is_file());
+        list.into_iter().filter_map(|(pkg, entry)| Some((pkg, place(&entry)?))).collect()
     }
 
     pub fn solver(&self) -> Solver {
@@ -519,17 +559,18 @@ impl Host {
         let starts = *self.starts.borrow();
         let java = self.java.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let Ok(slot) = self.slot.try_lock() else {
-            return json!({ "state": "starting", "starts": starts, "java": java });
+            return json!({ "state": "starting", "starts": starts, "runtime": self.cfg.runtime.as_str(), "java": java });
         };
         let state = match &slot.running {
             Some(_) => "running",
-            None if self.jars().is_none() => "missing",
+            None if self.cfg.runtime == Runtime::Java && self.jars().is_none() => "missing",
             None if slot.retry_at.is_some_and(|at| at > Instant::now()) => "backoff",
             None => "asleep",
         };
         json!({
             "state": state,
             "starts": starts,
+            "runtime": self.cfg.runtime.as_str(),
             "upSeconds": slot.running.as_ref().map(|r| r.since.elapsed().as_secs()),
             "health": slot.health,
             "java": java,
@@ -700,25 +741,23 @@ impl Host {
 
     async fn start(&self) -> Result<Running> {
         let failed = |why: String| AppError::new(503, "host_unavailable", why);
-        let (host_jar, runtime_jar) =
-            self.jars().ok_or_else(|| AppError::new(503, "host_missing", format!("The extension host is not installed (looked in {})", self.dir.display())))?;
+        let mut command = match self.cfg.runtime {
+            Runtime::Java => self.java_command()?,
+            Runtime::Native => {
+                let itself = self.itself.as_ref().ok_or_else(|| failed("Mango could not find its own program file".into()))?;
+                let mut command = Command::new(itself);
+                command.arg("extensions");
+                command
+            }
+        };
         std::fs::create_dir_all(&self.data)?;
         let token = new_token()?;
-        let class_path = std::env::join_paths([&host_jar, &runtime_jar]).map_err(|e| failed(e.to_string()))?;
 
         let started = Instant::now();
         let solver = self.solver();
         let proxy = self.proxy_in_use();
         let web_view = self.web_view.is_ok();
         self.browser_left.store(false, Ordering::SeqCst);
-        let mut command = match self.web_view.as_ref().ok().and_then(Option::as_ref) {
-            Some(lender) => {
-                let mut command = Command::new(lender);
-                command.arg("-a").arg(&self.cfg.java);
-                command
-            }
-            None => Command::new(&self.cfg.java),
-        };
         // The host, the browser it may start and a lent display end together; see `end`.
         #[cfg(unix)]
         command.process_group(0);
@@ -728,29 +767,10 @@ impl Host {
             command.env_remove(name);
         }
         let mut child = command
-            .args(&self.cfg.jvm_args)
-            // The classes a run loaded are kept in an archive beside the host's data when it
-            // stops, and mapped in at the next start: a host woken after idling is ready sooner.
-            // Java checks the archive against the jars and makes it anew when they changed.
-            .arg("-XX:+IgnoreUnrecognizedVMOptions")
-            .arg("-XX:+AutoCreateSharedArchive")
-            .arg(format!("-XX:SharedArchiveFile={}", self.data.join(CLASSES).display()))
-            // It says at length which classes it leaves out, such as an extension's, which are signed.
-            .arg("-Xlog:cds=off")
-            .arg("-Xlog:cds+dynamic=off")
-            // The fast path of Java's Base64 writes past its memory on some processors, in every
-            // Java from before November 2026 (CVE-2026-114938), and sources decode what sites
-            // send them. Mango's own `jvm_args` never reach it; other ones may.
-            .arg("-XX:-UseBASE64Intrinsics")
-            // Without the web view Java needs no display at all.
-            .args((!web_view).then_some("-Djava.awt.headless=true"))
-            .arg(format!("-Duser.home={}", self.data.display()))
-            .arg("-cp")
-            .arg(class_path)
-            .arg("mango.host.MainKt")
             .env("MANGO_HOST_TOKEN", &token)
             .env("MANGO_HOST_PORT", "0")
             .env("MANGO_HOST_DATA", &self.data)
+            .env("MANGO_HOST_FORMER", &self.former)
             .env("MANGO_HOST_IDLE_SECONDS", ORPHAN_SECS.to_string())
             .env("MANGO_HOST_CALL_TIMEOUT_SECONDS", self.cfg.source_timeout_secs.to_string())
             .env("MANGO_HOST_WATCH_STDIN", "1")
@@ -773,7 +793,10 @@ impl Host {
             .stderr(Stdio::piped())
             .kill_on_drop(true)
             .spawn()
-            .map_err(|e| failed(format!("Could not run Java ({}): {e}", self.cfg.java)))?;
+            .map_err(|e| match self.cfg.runtime {
+                Runtime::Java => failed(format!("Could not run Java ({}): {e}", self.cfg.java)),
+                Runtime::Native => failed(format!("Could not start the extension host: {e}")),
+            })?;
 
         // Both pipes are read for as long as the host lives, or it would block on a full one.
         let (ready, port) = oneshot::channel();
@@ -817,6 +840,43 @@ impl Host {
             self.runs_on(&java);
         }
         Ok(Running { stdin: child.stdin.take(), child, port, token, since: Instant::now() })
+    }
+
+    /// How the Java host is started, less what it is told through its environment.
+    fn java_command(&self) -> Result<Command> {
+        let (host_jar, runtime_jar) =
+            self.jars().ok_or_else(|| AppError::new(503, "host_missing", format!("The extension host is not installed (looked in {})", self.dir.display())))?;
+        let class_path = std::env::join_paths([&host_jar, &runtime_jar]).map_err(|e| AppError::new(503, "host_unavailable", e.to_string()))?;
+        let mut command = match self.web_view.as_ref().ok().and_then(Option::as_ref) {
+            Some(lender) => {
+                let mut command = Command::new(lender);
+                command.arg("-a").arg(&self.cfg.java);
+                command
+            }
+            None => Command::new(&self.cfg.java),
+        };
+        command
+            .args(&self.cfg.jvm_args)
+            // The classes a run loaded are kept in an archive beside the host's data when it
+            // stops, and mapped in at the next start: a host woken after idling is ready sooner.
+            // Java checks the archive against the jars and makes it anew when they changed.
+            .arg("-XX:+IgnoreUnrecognizedVMOptions")
+            .arg("-XX:+AutoCreateSharedArchive")
+            .arg(format!("-XX:SharedArchiveFile={}", self.data.join(CLASSES).display()))
+            // It says at length which classes it leaves out, such as an extension's, which are signed.
+            .arg("-Xlog:cds=off")
+            .arg("-Xlog:cds+dynamic=off")
+            // The fast path of Java's Base64 writes past its memory on some processors, in every
+            // Java from before November 2026 (CVE-2026-114938), and sources decode what sites
+            // send them. Mango's own `jvm_args` never reach it; other ones may.
+            .arg("-XX:-UseBASE64Intrinsics")
+            // Without the web view Java needs no display at all.
+            .args(self.web_view.is_err().then_some("-Djava.awt.headless=true"))
+            .arg(format!("-Duser.home={}", self.data.display()))
+            .arg("-cp")
+            .arg(class_path)
+            .arg("mango.host.MainKt");
+        Ok(command)
     }
 
     /// Drops a host that refused a connection, so the next `ensure` starts a new one.
