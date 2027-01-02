@@ -14,7 +14,7 @@ axum = { version = "0.8", default-features = false, features = ["http1", "json",
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "process", "io-util", "sync", "time", "signal"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "gzip"] }
 # Runs extensions without Java; see src/extensions. Pinned: its calls may still change.
-mango-ext-runtime = { git = "https://github.com/apixelsnet/mango-ext-runtime", rev = "fb52a05419fd949a2ea744da8da7712b0083e446" }
+mango-ext-runtime = { git = "https://github.com/apixelsnet/mango-ext-runtime", rev = "49e950e484f1f31ab2ed45525810ec633fbe2d5c" }
 httpdate = "1"
 rusqlite = { version = "0.44", features = ["bundled"] }
 rust-embed = "8"

@@ -87,8 +87,8 @@ paths:
               type: object
               required: [sha256]
               properties:
-                jar: { type: string, description: "The extension .jar itself, base64. Taken over url when both are given" }
-                url: { type: string, description: "URL of the extension .jar, downloaded when jar is left out" }
+                jar: { type: string, description: "The extension file itself, base64: the .jar for the Java host, the .apk for the one without Java. Taken over url when both are given" }
+                url: { type: string, description: "URL of that file, downloaded when jar is left out" }
                 sha256: { type: string, description: "Expected hash, hex" }
                 pkg: { type: string, description: "The package asked for. A file that declares another is refused: bad_extension" }
                 versionCode: { type: integer, description: "The version the store lists. A file that declares a lower one is refused: bad_extension" }
@@ -99,7 +99,7 @@ paths:
               schema: { $ref: "#/components/schemas/Extension" }
         "400": { description: "bad_request: neither jar nor url, or jar is not base64" }
         "422": { description: "sha256_mismatch or bad_extension" }
-        "501": { description: "apk_not_supported: only .jar in this host version" }
+        "501": { description: "apk_not_supported: the Java host takes only a .jar; jar_not_supported: the other only an .apk" }
         "502": { description: "download_failed" }
   /extensions/{pkg}:
     delete:
@@ -502,7 +502,7 @@ components:
       properties:
         protocol: { type: integer }
         host: { type: string }
-        runtime: { type: string, description: "Version of the bundled runtime" }
+        runtime: { type: string, description: "Version of the bundled runtime; of the interpreter, by name, without Java" }
         installedExtensions: { type: integer }
         loadedExtensions: { type: integer }
         loadedSources: { type: integer }

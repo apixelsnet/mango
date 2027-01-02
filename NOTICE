@@ -23,6 +23,14 @@ Suwayomi-Server
   `mango-extension-host/android/patch` of Mango's source, and are under the
   Mozilla Public License 2.0 as well.
 
+mango-ext-runtime
+  `mango` runs extensions without Java by means of this package
+  (https://github.com/apixelsnet/mango-ext-runtime), Copyright 2027 the Mango
+  contributors. It includes software developed at dexvm
+  (https://github.com/tachibana-shin/dexvm) and dexvm-wasm
+  (https://github.com/Yswag/dexvm-wasm), Copyright 2026 dexvm-wasm contributors.
+  All of it is under the Apache License, Version 2.0.
+
 Bouncy Castle
   The extension host's `bcprov.jar`, beside `runtime.jar`, is the Legion of the
   Bouncy Castle's signed provider jar, unchanged, at the version Mango's

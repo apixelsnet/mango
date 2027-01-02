@@ -56,7 +56,7 @@ A test in `api.rs` checks that every route the server answers is listed here.
 
 | Route | What it does |
 |---|---|
-| `GET /api/health` | The running version, and the extension host's state (`host`), with the Java it last ran on: `java: {version, outdated}`, `outdated` saying why it should be updated, or null |
+| `GET /api/health` | The running version, and the extension host's state (`host`), what runs the extensions (`runtime`: `java` or `native`), and the Java it last ran on: `java: {version, outdated}`, `outdated` saying why it should be updated, or null |
 | `GET /api/metrics` | The account's and the server's numbers in the Prometheus text format, for a monitoring tool; an API token works |
 | `GET /api/version` | This Mango's version, the API's (`api`), and the newest release when one was found |
 | `POST /api/version/check` | Asks the release list now |

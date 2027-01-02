@@ -4,7 +4,7 @@ Runs Mihon-compatible extensions for the Rust core. Lives in `mango-extension-ho
 
 ## Why a JVM
 
-Extensions are compiled Kotlin. They call OkHttp, Jsoup, kotlinx.serialization and Android APIs. They cannot be parsed into data or run from Rust. An existing open-source server already solved this with an Android compatibility layer; we take that part and nothing else.
+Extensions are compiled Kotlin. They call OkHttp, Jsoup, kotlinx.serialization and Android APIs. They cannot be parsed into data, and when this was built nothing in Rust could run them; now something does, see [Without Java](#without-java-2027-01-02). An existing open-source server already solved this with an Android compatibility layer; we take that part and nothing else.
 
 ## Facts (checked 2026-10)
 
@@ -13,7 +13,7 @@ Extensions are compiled Kotlin. They call OkHttp, Jsoup, kotlinx.serialization a
   - Extension: name=1, packageName=2, resources=3, extensionLib=4, versionCode=5, versionName=6, contentWarning=7, sources=8.
   - Resources: apkUrl=1, iconUrl=2, jarUrl=501.
   - Source: id=1, name=2, language=3, homeUrl=4, mirrorUrls=5, message=7.
-- The store tested against publishes a ready JVM `.jar` for each extension beside the APK, with a sha256 in `release-assets.json`. Mango uses the JAR. An extension published as an APK alone is not installed.
+- The store tested against publishes a ready JVM `.jar` for each extension beside the APK, with a sha256 in `release-assets.json`. The Java host uses the JAR, and does not install an extension published as an APK alone.
 - Extension API is `tachiyomix` 1.6, suspend-based: `getPopularManga`, `getLatestUpdates`, `getSearchManga`, `getMangaUpdate`, `getPageList`. Version 1.4 is still in use.
 - Manifest keys: `tachiyomi.extension.class`, `tachiyomix.extensionLib`, `tachiyomix.contentWarning`, `tachiyomix.name`.
 - Usage across 1,428 extensions (text search, approximate):
@@ -321,3 +321,46 @@ The images carry a current Java. Everywhere else the host runs on the reader's o
 - The same day's other fixes, in TLS for one, have no switch. Only the newer Java has them.
 
 Checked by unit tests (versions of every line; a stand-in for Java that writes down what it was started with, after flags that ask for the faulty code) and `e2e/releases.spec.ts`. Both smoke tests pass on Linux, in the image and on Windows; Windows had Java 24, which was told of once in the log while extensions went on working. The real Java process had the flag last on its command line on both. The hole itself was not tried out.
+
+## Without Java (2027-01-02)
+
+`MANGO_EXTENSIONS=native` (`host.runtime`) runs extensions in Mango's own program, with no Java on the machine. `java` stays the default. Going back is the same setting, at any time.
+
+**How it works**
+
+- `mango extensions` is the host: a process of its own, started, watched and stopped as the Java one is, with the same contract (protocol 8). An extension is other people's code, and what goes wrong in it does not take Mango along. Code: `mango-reader/src/extensions/`.
+- It reads the published APK as it is and runs its code in an interpreter. Nothing is built or converted per extension. The interpreter is a package of its own, [mango-ext-runtime](https://github.com/apixelsnet/mango-ext-runtime), pinned to a commit in `Cargo.toml`.
+- The core checks the APK's signature (scheme v2) against the repository's key, as it checks a JAR's.
+- An extension reaches files only in its own memory, and only public addresses or the host of the address in its own settings. One copy of it may hold 384 MB. Up to four run side by side; the spare ones close after 30 seconds, the last after five minutes.
+- Its files are in `extensions/` in the data directory: `installed.json`, `files/` (the APKs), `settings/`, `cookies.json`.
+
+**Changing over**
+
+- What the other runtime has is installed again from its repository, in the background, and only when the same key signed it. What cannot be brought over stays in the list and is tried again later.
+- Settings, sign-ins and cookies are taken from the Java host once, the first time. After that each runtime keeps its own: a setting changed under one is not changed under the other.
+- Nothing is taken out of `host/`, so the way back finds everything as it was.
+
+**What it does not do**
+
+- No web view of its own. Sources that open a browser by themselves (40 of 1,841) say "This source needs the web view". For a site that checks who is asking, another Mango's browser works (`MANGO_WEBVIEW_URL`, feature 16).
+- A few sources keep lists so long that they need more than 384 MB (four found), load more code while they run, or call something that is still missing. The message says which.
+
+**Measured** on Linux, 25 extensions used one after another, both hosts side by side
+
+| | Java | Native |
+|---|---|---|
+| Memory of the host, 25 extensions in use | 309 MB | 85 MB |
+| Memory right after 20 installs | | 100 MB |
+| Install | 0.60 s | 0.34 s |
+| Popular list | 0.94 s | 0.84 s |
+| Search | 0.74 s | 1.18 s |
+| Title with chapters | 0.90 s | 0.84 s |
+
+The middle one of each, and mostly the site's own time. Interpreted code is slower, which shows in searches. A source with a very long list can take the host to 1 GB for a moment, with several copies at work.
+
+**Checked**
+
+- All 1,841 extensions of a public repository were installed and taken through a list, a title, a chapter and a page with the runtime alone. 97 in 100 of the page lists that came under Java came here too, before the last missing calls were added. Each of the 1,842 published APKs passes the signature check, and is refused after one changed bit.
+- 47 of them through two Mangos at once, one on each runtime, comparing every answer. 39 gave the same on both, or failed on both for the site's sake. Two differ in line ends or an empty field of a title, two in the bytes or the format of a picture. The four with too long lists fail.
+- The change over and back on a data folder with 48 extensions: the list, all settings of 104 sources, a title of the library and every cookie still valid came along (20 s), and Java found its own as it left them.
+- Both smoke tests pass on Linux and on Windows. In a browser, at 1280 and 390 pixels: installing, removing, a source's settings, a source, a title, reading, and what a source that cannot work says.

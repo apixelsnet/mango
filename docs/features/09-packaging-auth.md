@@ -37,6 +37,7 @@ How Mango is shipped, configured, protected and kept up to date.
 | `oidc.client_secret` | `MANGO_OIDC_CLIENT_SECRET` | none, for a public client |
 | `oidc.name` | `MANGO_OIDC_NAME` | `single sign-on`; what the button calls the provider |
 | `oidc.signup` | `MANGO_OIDC_SIGNUP` | `false`; `on` makes a reader's account for whoever the provider signs in and no account is connected to |
+| `host.runtime` | `MANGO_EXTENSIONS` | `java`; `native` runs extensions without Java (feature 01) |
 | `host.dir` | `MANGO_HOST_DIR` | `host` beside the binary |
 | `host.java` | `MANGO_JAVA` | `java`; an old one is told of (feature 01) |
 | `host.idle_secs` | `MANGO_HOST_IDLE_SECS` | `300`; `0` never stops the host |
@@ -54,7 +55,7 @@ How Mango is shipped, configured, protected and kept up to date.
 
 File only, under `[host]`: `jvm_args`, `start_timeout_secs`, `call_timeout_secs`, `source_timeout_secs`, `per_source`. The image also sets `MANGO_DOCKER`, by which Settings knows to show the Docker command for an update.
 
-The data directory holds `mango.db`, `host/` (extension files, the host's own state), `cache/` (pages and covers, swept to stay under the cap), `covers/` (covers of library titles, kept), `downloads/` (CBZ files) and `local/` (the owner's own files). While Mango runs there is also `instance`, a mark made anew at each start, and until the first password is set `setup-code`. On Linux and macOS the databases, those two files, `host/` and `users/` are closed to every user but the one Mango runs as; the rest keeps the permissions the system gives.
+The data directory holds `mango.db`, `host/` (extension files, the host's own state), `extensions/` (the same without Java), `cache/` (pages and covers, swept to stay under the cap), `covers/` (covers of library titles, kept), `downloads/` (CBZ files) and `local/` (the owner's own files). While Mango runs there is also `instance`, a mark made anew at each start, and until the first password is set `setup-code`. On Linux and macOS the databases, those two files, `host/`, `extensions/` and `users/` are closed to every user but the one Mango runs as; the rest keeps the permissions the system gives.
 
 Commands: `mango` runs the server, `mango health` asks a running one whether it answers and has it show that it is the Mango of this data folder, `mango address` prints where a browser on the same machine finds it, `mango reset-password` removes the first account's password, `mango newer` prints the newest release when it is newer than this one, `mango web-view` lends this machine's browser to other Mangos (feature 16), `mango version` prints the version.
 

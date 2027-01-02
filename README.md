@@ -112,8 +112,8 @@ extension is used and stops when it has been idle for a while.
 
 | | Measured, Linux x86_64 |
 |---|---|
-| Binary | 28 MB |
-| Docker image, unpacked | 415 MB (226 MB to pull) |
+| Binary | 43 MB |
+| Docker image, unpacked | 429 MB (233 MB to pull) |
 | Memory, extension host asleep | 17 to 26 MB |
 | Memory, extension host awake | about 180 MB |
 
@@ -234,6 +234,9 @@ as `HOW-TO-START.txt`.
   Keep it up to date: 21.0.13.1, 25.0.5.1 or newer. Older ones have known security
   holes, and Java 22, 23, 24 and 26 no longer get fixes. Mango says so under
   **Settings › About** when yours is too old. The Docker images bring their own.
+* Or no Java at all: with `MANGO_EXTENSIONS=native` Mango runs extensions by
+  itself, in a quarter of the memory. This is new, and sources that need the web
+  view do not work with it. [What it does and does not do](docs/features/01-extension-host.md#without-java-2027-01-02).
 
 ### Installation
 

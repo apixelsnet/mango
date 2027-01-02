@@ -825,7 +825,7 @@ fn told(why: Error) -> Problem {
     if let Some((text, code)) = CHECKS.iter().find(|(text, _)| why.message.contains(text)) {
         return Problem::new(502, code, *text);
     }
-    if why.message.contains("there is no web view here") {
+    if ["there is no web view here", "WebView create failed: not provided"].iter().any(|text| why.message.contains(text)) {
         return Problem::source("This source needs the web view, which is not there without Java.");
     }
     // Java's own names for code that is not there.
@@ -1280,6 +1280,8 @@ mod tests {
         assert_eq!(told(thrown("java.io.IOException", BANNED_SAYS, None)).1, "site_refuses");
         assert_eq!(told(thrown("java.lang.Exception", "Log in first", None)).2, "Log in first");
         assert_eq!(told(thrown("java.lang.NoSuchMethodError", "a.b.c", None)).1, "needs_optional_module");
+        let no_view = told(thrown("java.io.IOException", "WebView create failed: not provided by the host", None));
+        assert!(no_view.2.contains("needs the web view"), "{}", no_view.2);
         assert_eq!(told(Error::new(Kind::Time, "")).0, 504);
         assert_eq!(told(Error::new(Kind::Runtime, "not there")).1, "needs_optional_module");
         let nameless = Error { said: None, ..thrown("java.util.NoSuchElementException", "", None) };

@@ -1631,7 +1631,7 @@ checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 [[package]]
 name = "mango-ext-runtime"
 version = "0.1.0"
-source = "git+https://github.com/apixelsnet/mango-ext-runtime?rev=fb52a05419fd949a2ea744da8da7712b0083e446#fb52a05419fd949a2ea744da8da7712b0083e446"
+source = "git+https://github.com/apixelsnet/mango-ext-runtime?rev=49e950e484f1f31ab2ed45525810ec633fbe2d5c#49e950e484f1f31ab2ed45525810ec633fbe2d5c"
 dependencies = [
  "aes 0.8.4",
  "base64 0.22.1",
@@ -1640,6 +1640,7 @@ dependencies = [
  "fancy-regex",
  "flate2",
  "getrandom 0.4.4",
+ "hayro",
  "hmac",
  "image-webp",
  "jpeg-encoder",
@@ -2452,18 +2453,18 @@ dependencies = [
 
 [[package]]
 name = "rquickjs"
-version = "0.12.2"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4e04e4eedfb060b503b5f0a2644abb890b0b3620d3fb674f9455f230014964e4"
+checksum = "7a4dcc7db1e888829a16605ecec1c3a9a77aced8f768f2edd8206aabfeeef5eb"
 dependencies = [
  "rquickjs-core",
 ]
 
 [[package]]
 name = "rquickjs-core"
-version = "0.12.2"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "16e4f499ac5b943d97ee6dbc44f23c2c10426f420f7d2f1793d6318911b6608c"
+checksum = "4e1d41096cc0f517c0549e590c4aeca7ddde905b5e8db4a30b184210378f5bc5"
 dependencies = [
  "hashbrown",
  "relative-path",
@@ -2472,9 +2473,9 @@ dependencies = [
 
 [[package]]
 name = "rquickjs-sys"
-version = "0.12.2"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a13ac243b86a74120814ef7e9e30ad5a2c1199b7b9963b1cf7c84e4cdc1cad99"
+checksum = "a0204d8d85764c3e52c58764a91cfcd962d4f3eeb7cba6f37f570e86d4c3a940"
 dependencies = [
  "cc",
 ]

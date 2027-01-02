@@ -5,6 +5,7 @@ What changed for people who read with Mango, in plain words. Changes to how Mang
 ## Unreleased
 
 ### Added
+- **Extensions without Java, if you want to try it.** Set `MANGO_EXTENSIONS=native` and Mango runs extensions by itself: nothing to install, and about a quarter of the memory. Your extensions are installed again by themselves, with their settings and sign-ins, and taking the setting away brings you back to where you were. Java stays the default for now. Sources that need the web view do not work this way, nor do a few with very long lists.
 - **Mango tells you when your Java is too old.** Outside Docker, extensions run on the Java you installed. In November 2026 Java fixed serious security holes. When yours is from before that, or of a version that gets no fixes any more (22, 23, 24 and 26), Mango says so under Settings › About and in its log, with the version to install. In Docker there is nothing to do: the images bring a current one.
 
 ### Fixed

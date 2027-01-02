@@ -173,6 +173,11 @@ On Linux, your package manager has it, for example
 Mango looks at this too: when your Java is too old, it says so under **Settings**,
 **About**, once an extension has been used.
 
+Rather without Java? Mango can run most extensions by itself. This is new and off
+unless you ask for it: start Mango with `MANGO_EXTENSIONS` set to `native`. A few
+sources need the web view and do not work that way. Take the setting away to go
+back; each way keeps its own extensions.
+
 Then open **Extensions** in Mango, add a repository by its link, and install the
 sources you want. More in the README:
 https://github.com/apixelsnet/mango#extensions
