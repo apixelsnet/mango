@@ -1,9 +1,14 @@
-//! JAR signature check: the v1 scheme that Android and jarsigner share.
+//! Signature checks of an extension's file: of its Android package, by the v2 scheme, and of
+//! the jar made from it, by the v1 scheme that Android and jarsigner share.
 //!
-//! An extension passes when a signer block in META-INF holds a valid signature by
+//! A package passes when its signing block holds a valid signature by the pinned certificate
+//! over the digest of every byte outside that block.
+//!
+//! A jar passes when a signer block in META-INF holds a valid signature by
 //! the pinned certificate, that signer's .SF file covers MANIFEST.MF, and the
-//! manifest covers every other file in the archive. Only SHA-256 with RSA is
-//! accepted; anything else is refused rather than guessed at.
+//! manifest covers every other file in the archive.
+//!
+//! Only SHA-256 with RSA is accepted; anything else is refused rather than guessed at.
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use cms::{
@@ -49,6 +54,156 @@ type Files = HashMap<String, Vec<u8>>;
 /// Checks that `jar` is signed by the certificate with fingerprint `pinned` (sha256, lower-case hex).
 pub fn verify_jar(jar: &[u8], pinned: &str) -> Result<(), VerifyError> {
     verify_files(&read_entries(jar)?, pinned)
+}
+
+/// Which certificates a file that is installed here was signed by, as fingerprints. It was
+/// checked when it came in, so only the signer is looked for.
+pub fn signers(file: &[u8]) -> Vec<String> {
+    let named = |outcome| match outcome {
+        Err(VerifyError::WrongKey(found)) => found,
+        _ => Vec::new(),
+    };
+    let found = named(verify_apk(file, ""));
+    if found.is_empty() {
+        named(verify_jar(file, ""))
+    } else {
+        found
+    }
+}
+
+/// The block of an Android package with its signatures, and what it holds them under.
+const SIGNING_BLOCK_MAGIC: &[u8] = b"APK Sig Block 42";
+const V2: u32 = 0x7109_871a;
+/// RSA with PKCS#1 v1.5 padding and SHA-256, over digests of 1 MB at a time.
+const RSA_SHA256_CHUNKED: u32 = 0x0103;
+
+/// Checks that the Android package `apk` is signed by the certificate with fingerprint
+/// `pinned`, by APK Signature Scheme v2.
+pub fn verify_apk(apk: &[u8], pinned: &str) -> Result<(), VerifyError> {
+    declared_entries(apk).ok_or_else(|| invalid("not an archive, or one that two readers could see differently"))?;
+    let record = end_record(apk).ok_or_else(|| invalid("the archive has no end"))?;
+    let directory = le32(apk, record + 16).ok_or_else(|| invalid("the archive has no list of its files"))? as usize;
+    if directory > record {
+        return Err(invalid("the archive's list of files is not where it says"));
+    }
+    // The block lies right before the list of files: its length, pairs of an id and a value,
+    // the length again, and its mark.
+    let head = &apk[..directory];
+    let Some(sizes) = head.strip_suffix(SIGNING_BLOCK_MAGIC) else { return Err(VerifyError::Unsigned) };
+    let size = sizes.len().checked_sub(8).and_then(|at| le64(sizes, at)).and_then(|size| usize::try_from(size).ok());
+    let broken = || invalid("the signing block is broken");
+    let size = size.filter(|size| *size >= 24).ok_or_else(broken)?;
+    let start = directory.checked_sub(size).and_then(|at| at.checked_sub(8)).ok_or_else(broken)?;
+    if le64(apk, start) != Some(size as u64) {
+        return Err(broken());
+    }
+    let mut pairs = &apk[start + 8..directory - 24];
+    let mut block = None;
+    while !pairs.is_empty() {
+        let length = le64(pairs, 0).and_then(|length| usize::try_from(length).ok()).filter(|length| *length >= 4).ok_or_else(broken)?;
+        let pair = pairs.get(8..).and_then(|rest| rest.get(..length)).ok_or_else(broken)?;
+        if le32(pair, 0) == Some(V2) && block.replace(&pair[4..]).is_some() {
+            return Err(invalid("the signing block has two sets of signatures"));
+        }
+        pairs = &pairs[8 + length..];
+    }
+    let mut block = block.ok_or(VerifyError::Unsigned)?;
+
+    let mut signers = part(&mut block).ok_or_else(broken)?;
+    let content = content_digest(&apk[..start], &apk[directory..record], &apk[record..], start as u32);
+    let mut found = Vec::new();
+    while !signers.is_empty() {
+        let mut signer = part(&mut signers).ok_or_else(broken)?;
+        found.push(apk_signer(&mut signer, &content).map_err(invalid)?);
+    }
+    match found.iter().any(|fingerprint| fingerprint == pinned) {
+        true => Ok(()),
+        false if found.is_empty() => Err(VerifyError::Unsigned),
+        false => Err(VerifyError::WrongKey(found)),
+    }
+}
+
+/// Checks one signer's signature and that it is over `content`. Gives the fingerprint of its certificate.
+fn apk_signer(signer: &mut &[u8], content: &[u8; 32]) -> Result<String, String> {
+    const BROKEN: &str = "a signer is broken";
+    let signed = part(signer).ok_or(BROKEN)?;
+    let mut signatures = part(signer).ok_or(BROKEN)?;
+    let key = part(signer).ok_or(BROKEN)?;
+
+    let mut signature = None;
+    while !signatures.is_empty() {
+        let mut one = part(&mut signatures).ok_or(BROKEN)?;
+        if number(&mut one).ok_or(BROKEN)? == RSA_SHA256_CHUNKED {
+            signature = part(&mut one);
+        }
+    }
+    let signature = signature.and_then(|bytes| Signature::try_from(bytes).ok()).ok_or("no signature of a kind Mango checks")?;
+    let public = PublicKey::from_public_key_der(key).map_err(|e| format!("unreadable key: {e}"))?;
+    VerifyingKey::<Sha256>::new(public).verify(signed, &signature).map_err(|_| "the signature is not by the key it names")?;
+
+    // From here on, what is read was signed.
+    let mut rest = signed;
+    let mut digests = part(&mut rest).ok_or(BROKEN)?;
+    let mut certificates = part(&mut rest).ok_or(BROKEN)?;
+    let mut digest = None;
+    while !digests.is_empty() {
+        let mut one = part(&mut digests).ok_or(BROKEN)?;
+        if number(&mut one).ok_or(BROKEN)? == RSA_SHA256_CHUNKED {
+            digest = part(&mut one);
+        }
+    }
+    if digest != Some(content.as_slice()) {
+        return Err("the file was changed after signing".into());
+    }
+    let certificate = part(&mut certificates).ok_or(BROKEN)?;
+    let read = cms::cert::x509::Certificate::from_der(certificate).map_err(|e| format!("unreadable certificate: {e}"))?;
+    let named = read.tbs_certificate.subject_public_key_info.to_der().map_err(|e| e.to_string())?;
+    if named != key {
+        return Err("the certificate is for another key than the one that signed".into());
+    }
+    Ok(hex::encode(Sha256::digest(certificate)))
+}
+
+/// The digest a v2 signature is over: of the files, their list, and the archive's end as it
+/// was before the signing block moved the list down. Each part is taken 1 MB at a time.
+fn content_digest(files: &[u8], list: &[u8], end: &[u8], list_at: u32) -> [u8; 32] {
+    let mut end = end.to_vec();
+    end[16..20].copy_from_slice(&list_at.to_le_bytes());
+    let chunks: Vec<&[u8]> = [files, list, &end].into_iter().flat_map(|part| part.chunks(1 << 20)).collect();
+    let mut all = Sha256::new();
+    all.update([0x5a]);
+    all.update((chunks.len() as u32).to_le_bytes());
+    for chunk in chunks {
+        let mut one = Sha256::new();
+        one.update([0xa5]);
+        one.update((chunk.len() as u32).to_le_bytes());
+        one.update(chunk);
+        all.update(one.finalize());
+    }
+    all.finalize().into()
+}
+
+fn le32(bytes: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(bytes.get(at..at.checked_add(4)?)?.try_into().ok()?))
+}
+
+fn le64(bytes: &[u8], at: usize) -> Option<u64> {
+    Some(u64::from_le_bytes(bytes.get(at..at.checked_add(8)?)?.try_into().ok()?))
+}
+
+/// Takes a number off the front.
+fn number(bytes: &mut &[u8]) -> Option<u32> {
+    let number = le32(bytes, 0)?;
+    *bytes = &bytes[4..];
+    Some(number)
+}
+
+/// Takes what a length before it says off the front.
+fn part<'a>(bytes: &mut &'a [u8]) -> Option<&'a [u8]> {
+    let length = number(bytes)? as usize;
+    let (taken, rest) = bytes.split_at_checked(length)?;
+    *bytes = rest;
+    Some(taken)
 }
 
 fn verify_files(files: &Files, pinned: &str) -> Result<(), VerifyError> {
@@ -110,13 +265,19 @@ fn read_entries(jar: &[u8]) -> Result<Files, VerifyError> {
 /// in no such record, or holds more than one place that could be it: readers do not
 /// agree on which of them counts.
 fn declared_entries(jar: &[u8]) -> Option<usize> {
+    let record = &jar[end_record(jar)?..];
+    Some(u16::from_le_bytes([record[10], record[11]]) as usize)
+}
+
+/// Where the archive's end-of-central-directory record starts, when it is the only one.
+fn end_record(jar: &[u8]) -> Option<usize> {
     const RECORD: usize = 22;
     let last = jar.len().checked_sub(RECORD)?;
     let mut marks = (last.saturating_sub(0xFFFF)..=last).filter(|at| jar[*at..*at + 4] == [0x50, 0x4b, 0x05, 0x06]);
     let (at, None) = (marks.next()?, marks.next()) else { return None };
     let record = &jar[at..];
     let comment = u16::from_le_bytes([record[20], record[21]]) as usize;
-    (RECORD + comment == record.len()).then(|| u16::from_le_bytes([record[10], record[11]]) as usize)
+    (RECORD + comment == record.len()).then_some(at)
 }
 
 /// Files that carry the signature itself and so cannot be covered by it.
@@ -261,6 +422,7 @@ mod tests {
     // Built by tests/fixtures/make.py with a throwaway key.
     const PLAIN: &[u8] = include_bytes!("../../tests/fixtures/signed.jar");
     const WITH_ATTRIBUTES: &[u8] = include_bytes!("../../tests/fixtures/signed-attrs.jar");
+    const PACKAGE: &[u8] = include_bytes!("../../tests/fixtures/signed.apk");
     const CLASS: &str = "example/Main.class";
 
     fn key() -> &'static str {
@@ -275,6 +437,33 @@ mod tests {
     fn accepts_a_signed_jar() {
         assert_eq!(verify_jar(PLAIN, key()), Ok(()));
         assert_eq!(verify_jar(WITH_ATTRIBUTES, key()), Ok(()));
+    }
+
+    #[test]
+    fn accepts_a_signed_package_and_names_its_signer() {
+        assert_eq!(verify_apk(PACKAGE, key()), Ok(()));
+        assert_eq!(verify_apk(PACKAGE, &"0".repeat(64)), Err(VerifyError::WrongKey(vec![key().to_owned()])));
+        assert_eq!(signers(PACKAGE), [key()]);
+        assert_eq!(signers(PLAIN), [key()]);
+        assert!(signers(b"neither").is_empty());
+    }
+
+    #[test]
+    fn refuses_a_package_with_any_byte_changed() {
+        // Every byte of the small file, one at a time: in its files, the signing block, the list and the end.
+        for at in 0..PACKAGE.len() {
+            let mut changed = PACKAGE.to_vec();
+            changed[at] ^= 1;
+            assert!(verify_apk(&changed, key()).is_err(), "byte {at} of {}", PACKAGE.len());
+        }
+        for more in [&b"x"[..], &[0u8; 30]] {
+            assert!(verify_apk(&[PACKAGE, more].concat(), key()).is_err());
+        }
+        for length in [0, 10, 30, PACKAGE.len() / 2, PACKAGE.len() - 1] {
+            assert!(verify_apk(&PACKAGE[..length], key()).is_err());
+        }
+        // A package that is signed the jar's way only.
+        assert_eq!(verify_apk(PLAIN, key()), Err(VerifyError::Unsigned));
     }
 
     #[test]

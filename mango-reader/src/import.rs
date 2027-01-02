@@ -10,6 +10,7 @@
 //! importing the same file twice changes nothing the second time.
 
 use crate::{
+    config::Runtime,
     db::Db,
     error::{AppError, Result},
 };
@@ -233,6 +234,8 @@ pub struct Status {
 #[derive(Clone)]
 pub struct Importer {
     db: Db,
+    /// What runs the extensions: which ones a store offers depends on it.
+    runtime: Runtime,
     status: Arc<Mutex<Status>>,
     /// The file last looked at, for a while: the import that follows a preview takes it
     /// from here instead of having it sent again.
@@ -243,8 +246,8 @@ pub struct Importer {
 const PREVIEW_KEPT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
 impl Importer {
-    pub fn new(db: Db) -> Self {
-        Self { db, status: Arc::default(), previewed: Arc::default() }
+    pub fn new(db: Db, runtime: Runtime) -> Self {
+        Self { db, runtime, status: Arc::default(), previewed: Arc::default() }
     }
 
     pub fn status(&self) -> Status {
@@ -272,7 +275,8 @@ impl Importer {
                 *held = None;
             }
         });
-        let sources = self.db.call(move |conn| needs(conn, &tally.per_source, &tally.source_names).map(|sources| (sources, tally))).await?;
+        let runtime = self.runtime;
+        let sources = self.db.call(move |conn| needs(conn, &tally.per_source, &tally.source_names, runtime).map(|sources| (sources, tally))).await?;
         let (sources, tally) = sources;
         Ok(Preview {
             titles: tally.titles,
@@ -307,14 +311,14 @@ impl Importer {
             }
             *status = Status { running: true, ..Status::default() };
         }
-        let (db, shared) = (self.db.clone(), self.status.clone());
+        let (db, shared, runtime) = (self.db.clone(), self.status.clone(), self.runtime);
         tokio::task::spawn_blocking(move || {
             let progress = |done: usize, total: usize| {
                 let mut status = shared.lock().unwrap_or_else(|e| e.into_inner());
                 (status.done, status.total) = (done, total);
             };
             let outcome = db.second().and_then(|mut conn| {
-                let outcome = run(&mut conn, &file, &progress);
+                let outcome = run(&mut conn, &file, &progress, runtime);
                 // What a limited account may not see comes in barred, also when the import broke off.
                 crate::limits::settle(&mut conn)?;
                 outcome
@@ -500,7 +504,8 @@ fn tally(file: &[u8]) -> Result<Tally> {
 }
 
 /// For each source the backup uses: is it installed, and if not, which extension would provide it.
-fn needs(conn: &Connection, per_source: &BTreeMap<i64, usize>, names: &HashMap<i64, String>) -> Result<Vec<SourceNeed>> {
+fn needs(conn: &Connection, per_source: &BTreeMap<i64, usize>, names: &HashMap<i64, String>, runtime: Runtime) -> Result<Vec<SourceNeed>> {
+    let file = runtime.file_column();
     let mut sources = Vec::new();
     for (&id, &titles) in per_source {
         let installed: Option<String> = conn.query_row("SELECT name FROM sources WHERE id = ?1", [id], |r| r.get(0)).optional()?;
@@ -508,8 +513,10 @@ fn needs(conn: &Connection, per_source: &BTreeMap<i64, usize>, names: &HashMap<i
             Some(_) => None,
             None => conn
                 .query_row(
-                    "SELECT c.pkg, c.store_id, c.name FROM catalog_sources s JOIN catalog c ON c.store_id = s.store_id AND c.pkg = s.pkg
-                     WHERE s.source_id = ?1 AND c.jar_url IS NOT NULL ORDER BY c.version_code DESC LIMIT 1",
+                    &format!(
+                        "SELECT c.pkg, c.store_id, c.name FROM catalog_sources s JOIN catalog c ON c.store_id = s.store_id AND c.pkg = s.pkg
+                         WHERE s.source_id = ?1 AND c.{file} IS NOT NULL ORDER BY c.version_code DESC LIMIT 1"
+                    ),
                     [id],
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )
@@ -544,7 +551,7 @@ fn reader_mode(viewer_flags: Option<i32>) -> Option<&'static str> {
 }
 
 /// Imports the whole file in one transaction. `progress` is told `(titles done, titles in all)`.
-pub fn run(conn: &mut Connection, file: &[u8], progress: &dyn Fn(usize, usize)) -> Result<Report> {
+pub fn run(conn: &mut Connection, file: &[u8], progress: &dyn Fn(usize, usize), runtime: Runtime) -> Result<Report> {
     let _one_at_a_time = UNPACKED.lock().unwrap_or_else(|e| e.into_inner());
     // First pass: categories and source names, which the file keeps after the titles.
     let survey = tally(file)?;
@@ -603,7 +610,7 @@ pub fn run(conn: &mut Connection, file: &[u8], progress: &dyn Fn(usize, usize)) 
         title(&tx, &manga, &category_ids, &mut report)
     })?;
 
-    report.sources = needs(&tx, &per_source, &survey.source_names)?;
+    report.sources = needs(&tx, &per_source, &survey.source_names, runtime)?;
     report.settings_restored = crate::settings::restore(&tx, &survey.settings)?;
     tx.commit()?;
     progress(total, total);
@@ -874,7 +881,7 @@ mod tests {
         let tally = tally(&file()).unwrap();
         assert_eq!((tally.titles, tally.in_library, tally.chapters, tally.read_chapters, tally.tracked, tally.unreadable), (2, 1, 3, 1, 1, 1));
         assert_eq!(tally.categories.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Reading"]);
-        let sources = needs(&conn, &tally.per_source, &tally.source_names).unwrap();
+        let sources = needs(&conn, &tally.per_source, &tally.source_names, Runtime::Java).unwrap();
         assert_eq!(
             sources.iter().map(|s| (s.name.as_str(), s.titles, s.pkg.as_deref())).collect::<Vec<_>>(),
             [("Seven", 1, None), ("Source 8", 1, Some("ext.eight"))]
@@ -885,7 +892,7 @@ mod tests {
     #[test]
     fn imports_then_changes_nothing_the_second_time() {
         let mut conn = database();
-        let report = run(&mut conn, &file(), &|_, _| {}).unwrap();
+        let report = run(&mut conn, &file(), &|_, _| {}, Runtime::Java).unwrap();
         assert_eq!((report.titles_added, report.titles_merged, report.chapters_added, report.categories_added), (2, 0, 3, 1));
         assert_eq!((report.history_entries, report.tracker_links, report.skipped), (1, 1, 1));
         assert!(report.reasons[0].starts_with("No address:"));
@@ -904,7 +911,7 @@ mod tests {
         assert_eq!(view.items[0].categories.len(), 1);
 
         let before = snapshot(&conn);
-        let again = run(&mut conn, &file(), &|_, _| {}).unwrap();
+        let again = run(&mut conn, &file(), &|_, _| {}, Runtime::Java).unwrap();
         assert_eq!((again.titles_added, again.titles_merged, again.chapters_added, again.chapters_updated), (0, 2, 0, 0));
         assert_eq!((again.categories_added, again.history_entries, again.tracker_links), (0, 0, 0));
         assert_eq!(snapshot(&conn), before, "the same file a second time changes nothing");
@@ -920,7 +927,7 @@ mod tests {
                  (1, 1, '/a/2', 'Two', 0, 1, 0, 30), (2, 1, '/a/1', 'One', 1, 1, 0, 3), (3, 1, '/a/9', 'Only here', 2, 1, 1, 0);",
         )
         .unwrap();
-        let report = run(&mut conn, &file(), &|_, _| {}).unwrap();
+        let report = run(&mut conn, &file(), &|_, _| {}, Runtime::Java).unwrap();
         assert_eq!((report.titles_added, report.titles_merged, report.chapters_added, report.chapters_updated), (1, 1, 1, 1));
 
         let state = |url: &str| -> (bool, i64) {
@@ -937,10 +944,10 @@ mod tests {
     #[test]
     fn refuses_what_is_not_a_backup() {
         let mut conn = database();
-        assert_eq!(run(&mut conn, b"plain text", &|_, _| {}).unwrap_err().code, "bad_backup");
+        assert_eq!(run(&mut conn, b"plain text", &|_, _| {}, Runtime::Java).unwrap_err().code, "bad_backup");
         let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
         gz.write_all(&[0x0a, 0xff, 0xff, 0xff, 0x0f, 1, 2, 3]).unwrap();
-        assert_eq!(run(&mut conn, &gz.finish().unwrap(), &|_, _| {}).unwrap_err().code, "bad_backup");
+        assert_eq!(run(&mut conn, &gz.finish().unwrap(), &|_, _| {}, Runtime::Java).unwrap_err().code, "bad_backup");
         assert_eq!(snapshot(&conn), "", "a refused file leaves nothing behind");
         assert_eq!(reader_mode(Some(0b1010)), Some("rtl"));
     }
@@ -953,7 +960,7 @@ mod tests {
              UPDATE manga SET merged_into = 1, merged_at = 5 WHERE id = 2;",
         )
         .unwrap();
-        run(&mut conn, &file(), &|_, _| {}).unwrap();
+        run(&mut conn, &file(), &|_, _| {}, Runtime::Java).unwrap();
         let state: (bool, Option<i64>) = conn.query_row("SELECT in_library, merged_into FROM manga WHERE id = 2", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert_eq!(state, (false, Some(1)), "it shows under the other title, not beside it");
         assert_eq!((number(10.1), number(7.5), number(0.0), number(-1.0)), (10.1, 7.5, 0.0, -1.0));

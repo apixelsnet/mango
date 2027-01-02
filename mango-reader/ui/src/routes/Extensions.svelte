@@ -321,7 +321,7 @@
                 {#if item.contentWarning >= 3}<span class="tag">18+</span>{/if}
                 <button class="btn go" disabled={!item.installable || busy[`install:${item.pkg}`]} aria-busy={busy[`install:${item.pkg}`]} onclick={() => install(item.pkg, item.storeId)}>
                   {#if !item.installable}
-                    APK only
+                    Not available
                   {:else if busy[`install:${item.pkg}`]}
                     <span class="spinner" aria-hidden="true"></span>Installing…
                   {:else}

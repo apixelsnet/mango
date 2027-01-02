@@ -44,9 +44,14 @@ pub fn describe() -> String {
     }
 }
 
-/// `linux-x86_64`, `macos-aarch64`, `windows-x86_64`: how release files are named.
-fn platform() -> String {
-    format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
+/// What ends the name of a release file without the Java host. It comes after the platform:
+/// a Mango from before there was one takes the file with its platform and a dot in the name,
+/// and must not find this one.
+const LIGHT: &str = "-light";
+
+/// `linux-x86_64`, `macos-aarch64`, `windows-x86_64-light`: how release files are named.
+fn platform(light: bool) -> String {
+    format!("{}-{}{}", std::env::consts::OS, std::env::consts::ARCH, if light { LIGHT } else { "" })
 }
 
 // ---------- comparing versions ----------
@@ -170,15 +175,24 @@ struct Asset {
     size: u64,
 }
 
+/// The file for this platform. A light build takes the plain one from a release with no light one.
+fn file_for(assets: Vec<Asset>, platform: &str) -> Option<Asset> {
+    let named = |platform: &str| {
+        let wanted = format!("-{platform}.");
+        assets.iter().position(|asset| asset.name.contains(&wanted))
+    };
+    let at = named(platform).or_else(|| platform.strip_suffix(LIGHT).and_then(named))?;
+    assets.into_iter().nth(at)
+}
+
 /// Drafts and tags that are not versions are left out. Newest first.
 fn tidy(listed: Vec<Listed>, platform: &str) -> Vec<Release> {
-    let wanted = format!("-{platform}.");
     let mut releases: Vec<(Version, Release)> = listed
         .into_iter()
         .filter(|release| !release.draft)
         .filter_map(|release| {
             let version = parse(&release.tag_name)?;
-            let download = release.assets.into_iter().find(|asset| asset.name.contains(&wanted));
+            let download = file_for(release.assets, platform);
             let tag = release.tag_name.trim().trim_start_matches(['v', 'V']).to_owned();
             Some((
                 version,
@@ -216,13 +230,14 @@ pub struct Releases {
     token: Option<String>,
     hours: u64,
     docker: bool,
+    platform: String,
     last: Mutex<Check>,
     /// One look at a time.
     checking: tokio::sync::Mutex<()>,
 }
 
 impl Releases {
-    pub async fn open(db: Db, cfg: &ReleasesConfig) -> Result<Arc<Self>> {
+    pub async fn open(db: Db, cfg: &ReleasesConfig, light: bool) -> Result<Arc<Self>> {
         let repo = cfg.repo.clone().or_else(|| Some(BUILT_FROM.to_owned())).filter(|repo| !repo.is_empty());
         let http = reqwest::Client::builder()
             .user_agent(format!("mango/{VERSION}"))
@@ -238,6 +253,7 @@ impl Releases {
             token: cfg.token.clone().filter(|token| !token.is_empty()),
             hours: cfg.check_hours,
             docker: std::env::var_os("MANGO_DOCKER").is_some(),
+            platform: platform(light),
             last: Mutex::new(stored.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()),
             checking: tokio::sync::Mutex::new(()),
         }))
@@ -251,7 +267,7 @@ impl Releases {
             api: API,
             current: VERSION,
             commit: COMMIT,
-            platform: platform(),
+            platform: self.platform.clone(),
             docker: self.docker,
             can_check: self.repo.is_some(),
             check_hours: self.hours,
@@ -302,7 +318,7 @@ impl Releases {
             status => return Err(format!("The release list answered {status}.")),
         }
         let listed: Vec<Listed> = response.json().await.map_err(|_| "The release list did not read as one.".to_owned())?;
-        Ok(tidy(listed, &platform()))
+        Ok(tidy(listed, &self.platform))
     }
 
     /// Looks at the list every `check_hours`. Returns at once when there is nothing to ask or the check is off.
@@ -359,6 +375,22 @@ mod tests {
         assert_eq!(newest(&releases, "0.2.0").unwrap().version, "0.10.0", "a pre-release is not offered to a release");
         assert_eq!(newest(&releases, "0.11.0-beta.1").unwrap().version, "0.11.0-rc.1");
         assert!(newest(&[], "0.2.0").is_none());
+    }
+
+    #[test]
+    fn each_build_is_offered_its_own_file() {
+        let offered = |names: &[&str], platform: &str| {
+            let assets = names.iter().map(|name| Asset { name: name.to_string(), browser_download_url: String::new(), size: 1 }).collect();
+            file_for(assets, platform).map(|asset| asset.name)
+        };
+        // In the order of the alphabet and the other way round: a release lists them as it likes.
+        let (light, plain) = ("mango-2.0.0-windows-x86_64-light.zip", "mango-2.0.0-windows-x86_64.zip");
+        for names in [[light, plain], [plain, light]] {
+            assert_eq!(offered(&names, "windows-x86_64").as_deref(), Some(plain));
+            assert_eq!(offered(&names, "windows-x86_64-light").as_deref(), Some(light));
+        }
+        assert_eq!(offered(&[plain], "windows-x86_64-light").as_deref(), Some(plain), "once there is only one build, it is that one");
+        assert_eq!(offered(&[light, plain], "linux-x86_64-light"), None);
     }
 
     #[test]

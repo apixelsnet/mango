@@ -16,6 +16,9 @@ The store and the extension are not named here. They come from the environment:
                        whose address is a setting; without it, nothing is checked about
                        a site that asks for fewer requests, nor with a solver
 
+With MANGO_SMOKE_APK set, the host is the one without Java (`mango extensions`), which
+takes an extension's Android package where the other takes its jar.
+
 With a solver address, which must be the one the host was started with
 (MANGO_HOST_SOLVER_URL) and on this machine, it stands in for that solver and for a
 site behind a Cloudflare check, and has a source fetch a picture from the site.
@@ -51,6 +54,7 @@ except KeyError as missing:
     sys.exit(f"Set {missing.args[0]}: the top of this file says what goes in it.")
 
 SERVER_PKG = os.environ.get("MANGO_SMOKE_SERVER_PKG")
+FILE = "apkUrl" if os.environ.get("MANGO_SMOKE_APK") else "jarUrl"
 base, token = sys.argv[1].rstrip("/"), sys.argv[2]
 solver = sys.argv[3].rstrip("/") if len(sys.argv) > 3 else None
 
@@ -90,8 +94,8 @@ by_pkg = {e["packageName"]: e for e in index}
 
 
 def install(pkg):
-    url, listed = by_pkg[pkg]["resources"]["jarUrl"], hashes.get(pkg)
-    if isinstance(listed, dict) and listed.get("jar"):
+    url, listed = by_pkg[pkg]["resources"][FILE], hashes.get(pkg)
+    if FILE == "jarUrl" and isinstance(listed, dict) and listed.get("jar"):
         sha256 = listed["jar"]["sha256"]
     else:
         # Not every store publishes the hashes of its files.
@@ -507,7 +511,7 @@ for e in index:
     if loaded >= 20:
         break
     pkg = e["packageName"]
-    if pkg == TEST_PKG or e["contentWarning"] != "CONTENT_WARNING_SAFE" or "jarUrl" not in e["resources"]:
+    if pkg == TEST_PKG or e["contentWarning"] != "CONTENT_WARNING_SAFE" or FILE not in e["resources"]:
         continue
     try:
         install(pkg)

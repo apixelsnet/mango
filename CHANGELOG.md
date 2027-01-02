@@ -5,6 +5,7 @@ What changed for people who read with Mango, in plain words. Changes to how Mang
 ## Unreleased
 
 ### Added
+- **Mango Light: nothing else to install.** There are two Mangos to choose from now. **Standard** is the one you know, and nothing changes for you if you stay with it. **Light** is new: a much smaller download that needs no Java and uses less memory. About 3 in 100 websites do not work with it yet, so take Standard when you want as many as possible. You can change from one to the other at any time and keep your library: [the guide](https://github.com/apixelsnet/mango/blob/main/docs/install.md#changing-between-standard-and-light) shows how. With Docker, Light is the image `light`.
 - **Mango tells you when your Java is too old.** Outside Docker, extensions run on the Java you installed. In November 2026 Java fixed serious security holes. When yours is from before that, or of a version that gets no fixes any more (22, 23, 24 and 26), Mango says so under Settings › About and in its log, with the version to install. In Docker there is nothing to do: the images bring a current one.
 
 ### Fixed

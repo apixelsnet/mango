@@ -235,8 +235,8 @@ jobs:
           cargo fmt --check
           cargo check --locked
 
-  # The image as it ships, built and started on each processor it ships for, the arm64 one
-  # on an arm64 machine rather than emulated. With the repository variables
+  # The image as it ships, with Java and without, built and started on each processor it ships
+  # for, the arm64 one on an arm64 machine rather than emulated. With the repository variables
   # MANGO_SMOKE_STORE, MANGO_SMOKE_STORE_LINK and MANGO_SMOKE_PKG set, smoke.py then runs
   # against a real store and extension; without them, only the start is checked. Not on
   # pull requests: it takes about as long as a release build.
@@ -256,17 +256,23 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Build the image
-        run: docker build --target mango --tag mango:ci .
+      - name: Build the images
+        run: |
+          docker build --target light --tag mango:ci-light .
+          docker build --target mango --tag mango:ci .
 
-      - name: Start it
+      - name: Start them
         run: |
           docker run -d --name mango -p 127.0.0.1:8787:8787 -e MANGO_PASSWORD=smoke-test-password -e MANGO_HOST_IDLE_SECS=10 mango:ci
+          docker run -d --name light -p 127.0.0.1:8788:8787 -e MANGO_PASSWORD=smoke-test-password -e MANGO_HOST_IDLE_SECS=10 mango:ci-light
           # /api/health wants a session, so it answers 401 even when Mango is up. `mango health` is
           # the image's own health check; the last one fails the step if Mango never came up.
-          for _ in $(seq 1 60); do docker exec mango mango health >/dev/null 2>&1 && break; sleep 2; done
-          docker exec mango mango health
-          docker exec mango mango version
+          for name in mango light; do
+            for _ in $(seq 1 60); do docker exec "$name" mango health >/dev/null 2>&1 && break; sleep 2; done
+            docker exec "$name" mango health
+            docker exec "$name" mango version
+          done
+          docker logs light 2>&1 | grep -F 'this is the light build'
           uname -m
 
       - name: Smoke test against a real store
@@ -275,8 +281,10 @@ jobs:
           MANGO_SMOKE_STORE: ${{ vars.MANGO_SMOKE_STORE }}
           MANGO_SMOKE_STORE_LINK: ${{ vars.MANGO_SMOKE_STORE_LINK }}
           MANGO_SMOKE_PKG: ${{ vars.MANGO_SMOKE_PKG }}
-        run: python3 mango-reader/smoke.py http://127.0.0.1:8787
+        run: |
+          python3 mango-reader/smoke.py http://127.0.0.1:8787
+          python3 mango-reader/smoke.py http://127.0.0.1:8788
 
-      - name: The log of a failed run
+      - name: The logs of a failed run
         if: failure()
-        run: docker logs mango
+        run: docker logs mango; docker logs light

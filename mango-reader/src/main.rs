@@ -1,7 +1,7 @@
 //! Mango: self-hosted manga and manhwa reader.
 //!
-//! This binary is the core. The extension host is a JVM process it starts on
-//! demand; see `host.rs`.
+//! This binary is the core. The extension host is a process it starts on demand: a JVM, or
+//! this same binary as `mango extensions`; see `host.rs`.
 
 mod api;
 mod auth;
@@ -11,6 +11,7 @@ mod db;
 mod downloads;
 mod error;
 mod export;
+mod extensions;
 mod files;
 mod gaps;
 mod host;
@@ -46,6 +47,10 @@ use std::{
     process::ExitCode,
     time::Duration,
 };
+
+/// Counts memory, so that one extension cannot take all there is; see `extensions`.
+#[global_allocator]
+static METER: mango_ext_runtime::meter::Meter = mango_ext_runtime::meter::Meter;
 
 const USAGE: &str = "\
 Usage: mango [command]
@@ -89,6 +94,8 @@ async fn main() -> ExitCode {
     let outcome = match std::env::args().nth(1).as_deref() {
         None | Some("serve") => run().await,
         Some("web-view") => web_view().await,
+        // What Mango starts for itself, to run extensions in. Of no use to a person.
+        Some("extensions") => extensions::serve().await,
         Some("health") => health(),
         Some("address") => here().map(|(addr, _)| println!("http://{addr}")),
         Some("reset-password") => reset_password(),
@@ -156,8 +163,10 @@ async fn run() -> Result<(), String> {
         None => drop(std::fs::remove_file(cfg.data_dir.join(SETUP_CODE))),
     }
     // What sources keep in the host's folder is as private as the databases: their cookies and sign-ins.
-    db::owner_only(&cfg.data_dir.join("host"));
-    let releases = version::Releases::open(db.clone(), &cfg.releases).await.map_err(|e| e.to_string())?;
+    for runtime in [cfg.host.runtime(), cfg.host.runtime().other()] {
+        db::owner_only(&cfg.data_dir.join(runtime.folder()));
+    }
+    let releases = version::Releases::open(db.clone(), &cfg.releases, cfg.light()).await.map_err(|e| e.to_string())?;
     let host = host::Host::new(cfg.host.clone(), cfg.host_dir(), &cfg.data_dir).map_err(|e| e.to_string())?;
     if let Some(solver) = db.call(|conn| Ok(settings::get::<host::Solver>(conn, host::Solver::KEY))).await.map_err(|e| e.to_string())? {
         host.set_solver(solver).await;
@@ -175,6 +184,9 @@ async fn run() -> Result<(), String> {
 
     let listener = tokio::net::TcpListener::bind(&cfg.listen).await.map_err(|e| format!("cannot listen on {}: {e}", cfg.listen))?;
     tracing::info!("Mango {} on http://{}, data in {}", version::describe(), cfg.listen, cfg.data_dir.display());
+    if cfg.light() && cfg.host.runtime() == config::Runtime::Native {
+        tracing::info!("this is the light build: extensions run without Java");
+    }
     if !cfg.login {
         tracing::warn!("login is switched off: anyone who can reach this address can use Mango");
     } else if let Some(code) = auth.setup_code() {

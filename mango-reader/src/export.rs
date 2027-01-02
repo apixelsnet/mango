@@ -212,7 +212,7 @@ pub fn file_name() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::import;
+    use crate::{config::Runtime, import};
 
     fn database() -> Connection {
         let mut conn = Connection::open_in_memory().unwrap();
@@ -281,7 +281,7 @@ mod tests {
         let file = write(&ours).unwrap();
 
         let mut fresh = database();
-        let report = import::run(&mut fresh, &file, &|_, _| {}).unwrap();
+        let report = import::run(&mut fresh, &file, &|_, _| {}, Runtime::Java).unwrap();
         assert_eq!((report.titles_added, report.chapters_added, report.categories_added), (2, 3, 3), "only the library goes out");
         assert_eq!((report.history_entries, report.tracker_links, report.skipped), (2, 2, 0));
         assert_eq!(carried(&fresh), carried(&ours));
@@ -298,12 +298,12 @@ mod tests {
         crate::settings::set(&ours, "reader.mode", &serde_json::json!("ltr")).unwrap();
         let mine = write(&ours).unwrap();
         crate::settings::set(&fresh, "reader.mode", &serde_json::json!("webtoon")).unwrap();
-        assert_eq!(import::run(&mut fresh, &mine, &|_, _| {}).unwrap().settings_restored, 0);
+        assert_eq!(import::run(&mut fresh, &mine, &|_, _| {}, Runtime::Java).unwrap().settings_restored, 0);
         assert_eq!(crate::settings::get::<String>(&fresh, "reader.mode").as_deref(), Some("webtoon"));
 
         // And taking its own backup in changes nothing.
         let before = carried(&ours);
-        let again = import::run(&mut ours, &file, &|_, _| {}).unwrap();
+        let again = import::run(&mut ours, &file, &|_, _| {}, Runtime::Java).unwrap();
         assert_eq!((again.titles_added, again.titles_merged, again.chapters_added, again.chapters_updated), (0, 2, 0, 0));
         assert_eq!((again.categories_added, again.history_entries, again.tracker_links), (0, 0, 0));
         assert_eq!(carried(&ours), before);
@@ -382,7 +382,7 @@ mod tests {
         )
         .unwrap();
         let mut fresh = database();
-        import::run(&mut fresh, &write(&conn).unwrap(), &|_, _| {}).unwrap();
+        import::run(&mut fresh, &write(&conn).unwrap(), &|_, _| {}, Runtime::Java).unwrap();
         let mut stmt = fresh.prepare("SELECT url FROM manga ORDER BY url").unwrap();
         let got = stmt.query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<Vec<String>>>().unwrap();
         assert_eq!(got, ["alpha", "beta", "epsilon", "zeta"]);

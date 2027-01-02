@@ -12,6 +12,8 @@ services:
       context: .
       # The image that can give sources a web view. Larger; see the README.
       # target: full
+      # Or the one without Java: a third of the size, for most sources.
+      # target: light
     restart: unless-stopped
     ports:
       - "${MANGO_PORT:-8787}:8787"

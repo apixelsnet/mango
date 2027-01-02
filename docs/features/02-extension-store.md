@@ -19,7 +19,7 @@ Code: `mango-reader/src/store/`. Test: `mango-reader/smoke.py`.
 - A store is an `index.pb`, a gzipped protobuf, or a `repo.json` that points to one. The core parses it and keeps the catalog in SQLite. A refresh sends the ETag, so an unchanged store costs one small request.
 - The signing key is the certificate fingerprint in the index. It is pinned when the store is added. If a later index names another key, the catalog is left as it was, installs from that store are refused, and the store reports `keyChanged` until the owner accepts the new key or removes the store.
 - Install: the core downloads the jar and checks two things. Its sha256 against the store's `release-assets.json`, when the store publishes one. Its JAR signature against the pinned key. Then it gives the host the very file that passed, with its hash, which the host checks again (protocol 7, feature 01).
-- The signature check is the JAR v1 scheme, SHA-256 with RSA. Every file in the jar must be covered by it. Anything else is refused.
+- The signature check is the JAR v1 scheme, SHA-256 with RSA. Every file in the jar must be covered by it. Anything else is refused. Without Java (`MANGO_EXTENSIONS=native`, feature 01) it is the APK that is downloaded, and its signature is the APK scheme v2, over the whole file.
 - Updates come only from the store an extension was installed from.
 - Installed extensions and their sources are mirrored in the core's database, so listing them never starts the JVM. After each host start the core compares its list with the host's and follows the host.
 
@@ -54,7 +54,7 @@ Under `/api`; every route is in [the API reference](../api.md). Errors are `{"er
 The binary is 8 MB. Also checked by hand: a killed host is restarted on the next call, a host that keeps dying is backed off, a wiped host folder is noticed, and the host exits with the core.
 
 Still open:
-- Extensions published as an APK alone are refused (`apk_not_supported`). The store tested against has none.
+- Extensions published as an APK alone are refused by the Java host (`apk_not_supported`), and run without Java. The store tested against has none.
 - Jars signed with SHA-1, DSA or ECDSA are refused.
 - A store that keeps its extension list in a separate file (`extensionListUrl`) is handled in code but was never met in testing.
 

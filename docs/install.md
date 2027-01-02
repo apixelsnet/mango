@@ -9,22 +9,45 @@ your computer.
 
 ## 1. Download the right file
 
+### Standard or Light?
+
+There are two Mangos. They look the same and work the same. The difference is in
+*extensions*, the add-ons that let Mango read from websites.
+
+|                                      | Standard                     | Light                                     |
+| ------------------------------------ | ---------------------------- | ----------------------------------------- |
+| Good for                             | As many websites as possible | A quick start, an older or small computer |
+| Do I have to install something else? | Yes, Java. Step 5 shows how  | No                                        |
+| Websites it can read from            | Almost all                   | Most. About 3 in 100 do not work yet      |
+| Your own files (CBZ, PDF, EPUB...)   | Yes                          | Yes                                       |
+| Size of the download                 | Large                        | Small                                     |
+
+- **Not sure?** Take **Standard**. You can change later and keep your library.
+- **You would rather not install Java?** Take **Light**. It is new, so if a
+  website you read from does not work with it, change to Standard.
+- **You have Mango already?** Take the kind you have. If its file did not have
+  `light` in the name, that is Standard.
+
+### Which file?
+
 Open the releases page:
 
     https://github.com/apixelsnet/mango/releases/latest
 
-Under **Assets**, take the one file that matches your computer:
+Under **Downloads**, find your computer in the table and click **Download** in the
+column of the one you chose.
 
-| Your computer                               | File to download                       |
-| ------------------------------------------- | -------------------------------------- |
-| Windows                                     | `mango-<version>-windows-x86_64.zip`   |
-| Mac with an Apple chip (M1, M2, M3, M4...)  | `mango-<version>-macos-aarch64.tar.gz` |
-| Mac with an Intel chip                      | `mango-<version>-macos-x86_64.tar.gz`  |
-| Linux, most PCs and laptops                 | `mango-<version>-linux-x86_64.tar.gz`  |
-| Linux on a Raspberry Pi or other ARM board  | `mango-<version>-linux-aarch64.tar.gz` |
+Or pick it from the list under **Assets**. The end of the name says which is which:
 
-`<version>` is a number such as `1.1.14`. Ignore `SHA256SUMS` and the
-"Source code" files.
+| Your computer                              | Standard               | Light                        |
+| ------------------------------------------ | ---------------------- | ---------------------------- |
+| Windows                                    | `windows-x86_64.zip`   | `windows-x86_64-light.zip`   |
+| Mac with an Apple chip (M1, M2, M3, M4...) | `macos-aarch64.tar.gz` | `macos-aarch64-light.tar.gz` |
+| Mac with an Intel chip                     | `macos-x86_64.tar.gz`  | `macos-x86_64-light.tar.gz`  |
+| Linux, most PCs and laptops                | `linux-x86_64.tar.gz`  | `linux-x86_64-light.tar.gz`  |
+| Linux on a Raspberry Pi or other ARM board | `linux-aarch64.tar.gz` | `linux-aarch64-light.tar.gz` |
+
+Ignore `SHA256SUMS` and the "Source code" files.
 
 Not sure which Mac you have? Click the Apple menu, then **About This Mac**.
 "Chip: Apple M..." means an Apple chip; "Processor: ... Intel" means Intel.
@@ -32,12 +55,12 @@ Not sure which Mac you have? Click the Apple menu, then **About This Mac**.
 
 ## 2. What is in the folder
 
-| File                      | What it is                                                         |
-| ------------------------- | ------------------------------------------------------------------ |
-| `mango-desktop`           | **Start this one.** Mango in its own window, with a tray icon.     |
-| `mango`                   | Mango itself, without a window. `mango-desktop` starts it for you. |
-| `host` (folder)           | What extensions need. Leave it where it is.                        |
-| `README.md`, `LICENSE`... | Text files. Not needed to run Mango.                               |
+| File                      | What it is                                                          |
+| ------------------------- | ------------------------------------------------------------------- |
+| `mango-desktop`           | **Start this one.** Mango in its own window, with a tray icon.      |
+| `mango`                   | Mango itself, without a window. `mango-desktop` starts it for you.  |
+| `host` (folder)           | What extensions need. Leave it where it is. Light does not have it. |
+| `README.md`, `LICENSE`... | Text files. Not needed to run Mango.                                |
 
 On Windows the two programs are `mango-desktop.exe` and `mango.exe`. If Windows
 hides file endings, they show as just `mango-desktop` and `mango`.
@@ -139,11 +162,13 @@ https://github.com/apixelsnet/mango#docker
    https://github.com/apixelsnet/mango#your-own-files
 
 
-## 5. Extensions need Java
+## 5. Java, for the Standard Mango
 
-Mango reads online sources through extensions, and extensions need **Java 21
-or 25, up to date**. Without Java, Mango still opens and reads your own files;
-only extensions do not work.
+**You took Light?** Skip this step. Go on to "6. Add websites to read from".
+
+The Standard Mango needs **Java 21 or 25, up to date**, to read from websites. Java is
+a free program that some computers have already. Without it, Mango still opens and
+reads your own files; only websites do not work.
 
 To check, open a terminal (on Windows: press the Windows key, type `cmd`,
 press Enter) and type:
@@ -152,12 +177,12 @@ press Enter) and type:
 
 Look at the number it prints:
 
-| It prints                                        | What to do                          |
-| ------------------------------------------------ | ----------------------------------- |
-| `21.0.13.1`, `25.0.5.1`, `27.0.1.1` or higher    | Nothing. You are done.              |
-| An older `21`, `25` or `27`, such as `21.0.9`    | Update it: it has security holes.   |
-| `22`, `23`, `24` or `26`                         | Install 21 or 25: no more fixes.    |
-| A lower number, or "command not found"           | Install 21 or 25.                   |
+| It prints                                     | What to do                        |
+| --------------------------------------------- | --------------------------------- |
+| `21.0.13.1`, `25.0.5.1`, `27.0.1.1` or higher | Nothing. You are done.            |
+| An older `21`, `25` or `27`, such as `21.0.9` | Update it: it has security holes. |
+| `22`, `23`, `24` or `26`                      | Install 21 or 25: no more fixes.  |
+| A lower number, or "command not found"        | Install 21 or 25.                 |
 
 To install or update it:
 
@@ -173,9 +198,20 @@ On Linux, your package manager has it, for example
 Mango looks at this too: when your Java is too old, it says so under **Settings**,
 **About**, once an extension has been used.
 
-Then open **Extensions** in Mango, add a repository by its link, and install the
-sources you want. More in the README:
-https://github.com/apixelsnet/mango#extensions
+Would you rather not install Java? Take Light: see "Changing between Standard and
+Light" below.
+
+
+## 6. Add websites to read from
+
+Mango comes without any. Each website is an *extension*, and extensions come from a
+list that someone else keeps, called a repository.
+
+1. In Mango, open **Extensions**.
+2. Add a repository by its link.
+3. Find the websites you want and install them. They show up under **Browse**.
+
+More in the README: https://github.com/apixelsnet/mango#extensions
 
 
 ## Every day after
@@ -198,6 +234,32 @@ Settings shows when a new version is out. Mango does not update itself:
 
 Your library, progress and settings are not among the files you replace, so
 they stay.
+
+Take the same kind you have, Standard or Light. The button in Settings, under
+**About**, always offers the right one.
+
+
+## Changing between Standard and Light
+
+You can change at any time. Your library, progress and downloads stay.
+
+**From Standard to Light**
+
+1. Quit Mango (tray icon, **Quit**).
+2. Open your Mango folder and delete the folder `host` in it. Only that one.
+3. Download the Light file as in step 1 and unpack it.
+4. Copy everything in it over your Mango folder, replacing the old files.
+5. Start `mango-desktop` again. Your extensions come back by themselves within a
+   few minutes, with their settings.
+
+**From Light to Standard**
+
+1. Quit Mango (tray icon, **Quit**).
+2. Download the Standard file as in step 1 and unpack it.
+3. Copy everything in it over your Mango folder, replacing the old files.
+4. Make sure you have Java: step 5.
+5. Start `mango-desktop` again. Your extensions come back by themselves. If you
+   changed a setting of a website in Light, such as its language, set it again.
 
 
 ## Where your data is
@@ -236,7 +298,13 @@ run the lines for how you start Mango:
 Start Mango again and choose a new password.
 
 **Extensions say "Could not run Java", or that the extension host exited while
-starting.** Java is missing, or older than 21. See step 5.
+starting.** Java is missing, or older than 21. See step 5, or change to Light,
+which needs no Java.
+
+**In Light, a website says "This source needs the web view" or "This needs more
+memory than the extension host has".** It is one of the few that do not work with
+Light yet. Change to Standard to read it. On a Mac, those that need the web view do
+not work with Standard either.
 
 **Reading on a phone or another computer.** At first only this computer can
 open Mango. The README's Settings section shows how to open it to your home

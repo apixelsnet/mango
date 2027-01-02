@@ -5,10 +5,10 @@ How Mango is shipped, configured, protected and kept up to date.
 ## MVP — packaging
 
 - One Rust binary with the UI embedded.
-- The extension host's jars in a folder beside it. The images have a trimmed Java to run them; anywhere else the machine's own does (21 or newer, feature 01). Mango runs without either, with only the local source.
+- The extension host's jars in a folder beside it. The images have a trimmed Java to run them; anywhere else the machine's own does (21 or newer, feature 01). The light build has neither: Mango runs extensions itself there (feature 01, "Without Java").
 - Config from a file and environment variables. One data directory: database, extensions, downloads, cache.
 - Docker: multi-stage build, non-root user, health check, one volume.
-  - Two images. The plain one has no way to give a source a web view. `full` adds the libraries Chromium links and `xvfb-run`; the browser itself is downloaded into the volume on first use.
+  - Three images. The plain one has no way to give a source a web view. `full` adds the libraries Chromium links and `xvfb-run`; the browser itself is downloaded into the volume on first use. `light` leaves out Java. Where readers choose (the release page, `docs/install.md`, the README) the plain build is called Standard and the other Light, and the words stay free of terms such as "runtime" or "web view".
 - Works behind a reverse proxy, including under a sub-path: the UI uses relative addresses, and the proxy strips the prefix.
 
 ## Config as built
@@ -37,6 +37,7 @@ How Mango is shipped, configured, protected and kept up to date.
 | `oidc.client_secret` | `MANGO_OIDC_CLIENT_SECRET` | none, for a public client |
 | `oidc.name` | `MANGO_OIDC_NAME` | `single sign-on`; what the button calls the provider |
 | `oidc.signup` | `MANGO_OIDC_SIGNUP` | `false`; `on` makes a reader's account for whoever the provider signs in and no account is connected to |
+| `host.runtime` | `MANGO_EXTENSIONS` | `java`, and `native` in a light build: extensions without Java (feature 01) |
 | `host.dir` | `MANGO_HOST_DIR` | `host` beside the binary |
 | `host.java` | `MANGO_JAVA` | `java`; an old one is told of (feature 01) |
 | `host.idle_secs` | `MANGO_HOST_IDLE_SECS` | `300`; `0` never stops the host |
@@ -54,7 +55,7 @@ How Mango is shipped, configured, protected and kept up to date.
 
 File only, under `[host]`: `jvm_args`, `start_timeout_secs`, `call_timeout_secs`, `source_timeout_secs`, `per_source`. The image also sets `MANGO_DOCKER`, by which Settings knows to show the Docker command for an update.
 
-The data directory holds `mango.db`, `host/` (extension files, the host's own state), `cache/` (pages and covers, swept to stay under the cap), `covers/` (covers of library titles, kept), `downloads/` (CBZ files) and `local/` (the owner's own files). While Mango runs there is also `instance`, a mark made anew at each start, and until the first password is set `setup-code`. On Linux and macOS the databases, those two files, `host/` and `users/` are closed to every user but the one Mango runs as; the rest keeps the permissions the system gives.
+The data directory holds `mango.db`, `host/` (extension files, the host's own state), `extensions/` (the same without Java), `cache/` (pages and covers, swept to stay under the cap), `covers/` (covers of library titles, kept), `downloads/` (CBZ files) and `local/` (the owner's own files). While Mango runs there is also `instance`, a mark made anew at each start, and until the first password is set `setup-code`. On Linux and macOS the databases, those two files, `host/`, `extensions/` and `users/` are closed to every user but the one Mango runs as; the rest keeps the permissions the system gives.
 
 Commands: `mango` runs the server, `mango health` asks a running one whether it answers and has it show that it is the Mango of this data folder, `mango address` prints where a browser on the same machine finds it, `mango reset-password` removes the first account's password, `mango newer` prints the newest release when it is newer than this one, `mango web-view` lends this machine's browser to other Mangos (feature 16), `mango version` prints the version.
 
@@ -179,19 +180,24 @@ The shell opens what `mango health` vouches for. Since 2026-10-11 that is more t
 ## Versions and releases
 
 - A release's version is its tag. The build is told it (`MANGO_VERSION`, with `MANGO_COMMIT` and `MANGO_REPO`); any other build goes by `Cargo.toml` and does not know where releases are listed.
-- Mango asks the repository's release list once a day and keeps the answer: `GET /api/version`, `POST /api/version/check`. Settings shows the running version, the newest release, its notes, and the file for this platform or the Docker command. A mark on the settings button says a newer one is out. A pre-release is offered only to someone already on one.
+- Mango asks the repository's release list once a day and keeps the answer: `GET /api/version`, `POST /api/version/check`. Settings shows the running version, the newest release, its notes, and the file for this platform or the Docker command; a light build is offered the light file. A mark on the settings button says a newer one is out. A pre-release is offered only to someone already on one.
 - Mango does not replace itself.
 - `.github/workflows/release.yml` makes a release: run it from the Actions tab (it works out the next version, or takes one, and tags the tip of the main branch) or push a `v1.2.3` tag. It builds `mango-<version>-<os>-<arch>` archives for Linux (x86_64, aarch64), macOS (aarch64, x86_64) and Windows (x86_64), each with the host's jars, `LICENSE`, `NOTICE`, `THIRD-PARTY-LICENSES.txt` and `HOW-TO-START.txt` (a copy of `docs/install.md`, the step-by-step guide for people new to this, 2026-10-24) beside the binary, and pushes an amd64 and arm64 image to `ghcr.io` as `<version>`, `<major.minor>` and `latest`.
+- Each archive is made a second time without the jars, as `mango-<version>-<os>-<arch>-light` (2027-01-02). `-light` has to come after the platform: an older Mango looks for its update by the platform with a dot after it, and would take the light file for its own.
 - The release's Linux job runs on GitHub's machine unless the repository variable `RELEASE_RUNNER` names another (`self-hosted`): a machine of the owner's keeps the build cache between releases. The job takes a builder that is already there, tries the image under a name and a port of the run's own, and removes both afterwards.
   - The variable alone is not what makes this safe. For a public repository to reach a runner, its runner group has to allow public repositories, and then every workflow in the repository reaches it. A pull request is run with the workflow files of its own branch, so a stranger's pull request can ask for that runner whatever `ci.yml` says here, and run its code on the owner's machine, which also builds the next release.
   - So, before the variable is set, one of two things: the runner group's workflow access is limited to `release.yml` on the main branch (then releases are started from the Actions tab; a tag pushed by hand does not match), or the repository asks for approval before any workflow of an outside contributor's pull request runs, and nobody approves one that touches `.github/workflows` unread. Without either, leave the variable unset: GitHub's machines cost a public repository nothing but time.
-- `.github/workflows/ci.yml` runs on every push to the main branch and every pull request: the UI's check and build, the browser suite, the core's tests with clippy and rustfmt, the extension host's build with its own check, the desktop shell, and the advisories for the UI's packages and the crates (`npm audit`, `cargo audit`, without exceptions since 2027-01-01). On the main branch the plain image is also built, started and tried on amd64 and arm64. What a change cannot touch is left out.
+- `.github/workflows/ci.yml` runs on every push to the main branch and every pull request: the UI's check and build, the browser suite, the core's tests with clippy and rustfmt, the extension host's build with its own check, the desktop shell, and the advisories for the UI's packages and the crates (`npm audit`, `cargo audit`, without exceptions since 2027-01-01). On the main branch the plain and the light image are also built, started and tried on amd64 and arm64. What a change cannot touch is left out.
 
 ## Docker image as built
 
 One `Dockerfile` at the repository root builds everything: the host's jars, the UI, the core (cross-compiled for arm64), a Java runtime linked with only the modules the host uses, on `debian:bookworm-slim`. It runs as uid 10001, writes only to the `/data` volume, reads `mango.toml` from there, and reports its health through `mango health`. `docker-compose.yml` beside it builds and runs it.
 
 The `full` image (`--target full`, published as `<version>-full` and `full`) is the same with one more layer: the libraries Chromium links and `xvfb-run`, 252 MB. That makes about 665 MB against about 415 MB for the plain one (2027-01-02: Java 143, host jars 149, base 85, binary 28). The browser is not in either; it goes into the volume when a source first opens a web view.
+
+The `light` image (`--target light`, published as `<version>-light` and `light`, 2027-01-02) is the first of the three in the `Dockerfile`: Debian, the binary and the licenses. The plain one is that with Java, the jars and the fonts on top, so taking Java out for good one day is taking that stage out. 129 MB unpacked, 46 MB to pull, against 429 and 233 MB. It is the same program in all three: what it finds beside it decides.
+
+Checked (2027-01-02): the smoke test on Linux against the light image (215 checks) and the plain one (216), and on Windows from a folder with the program alone (214). One volume taken from the plain image to the light one, back and there again, and another from light to plain and back: the extensions, a title and its pages were there each time. The release workflow's packing, tagging and notes ran with stand-in files; the archives hold what they should. Settings on Windows, against a stand-in release list, offered each build its own file. The light image for arm64 was built, not run. Not checked: macOS, and the release workflow as a whole.
 
 ## License and notices (2026-10-11)
 
