@@ -365,9 +365,10 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
-      # The notes: what to download, then the version's section of CHANGELOG.md (or
-      # its Unreleased section), in words for readers, then the list of pull requests
-      # GitHub writes.
+      # The notes: which build to take and where it is, in words for people who never saw
+      # a release page, then the version's section of CHANGELOG.md (or its Unreleased
+      # section), then the list of pull requests GitHub writes. Settings in Mango shows the
+      # part under "## Changes" alone, out of the first 8,000 characters.
       - name: Write the release notes
         run: |
           set -euo pipefail
@@ -380,22 +381,64 @@ jobs:
           section "$VERSION" > changes.md
           if ! grep -q . changes.md; then section Unreleased > changes.md; fi
           image=ghcr.io/${GITHUB_REPOSITORY,,}
+          at=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY
+          guide=$at/blob/$TAG/docs/install.md
+          # Megabytes, as GitHub's list of files and Windows count them. A file that is missing stops the release here,
+          # which takes this setting: without it an error inside $(...) goes unnoticed.
+          shopt -s inherit_errexit
+          size() { local bytes; bytes=$(stat -c %s "dist/$1"); echo "$(((bytes + 1048575) / 1048576)) MB"; }
+          link() { local of; of=$(size "$1"); echo "[Download]($at/releases/download/$TAG/$1) ($of)"; }
+          row() {
+            local normal light
+            normal=$(link "mango-$VERSION-$2")
+            light=$(link "mango-$VERSION-${2/./-light.}")
+            echo "| $1 | $normal | $light |"
+          }
+          big=$(size "mango-$VERSION-windows-x86_64.zip")
+          small=$(size "mango-$VERSION-windows-x86_64-light.zip")
           {
-            echo "## Downloads"
-            echo
-            echo "| File | What it is |"
-            echo "| --- | --- |"
-            echo "| **mango-$VERSION-windows-x86_64.zip** | **Windows 10 or 11.** Unpack it into a folder of your own and start \`mango-desktop.exe\`. |"
-            echo "| mango-$VERSION-macos-aarch64.tar.gz | A Mac with an Apple chip (M1 or later). |"
-            echo "| mango-$VERSION-macos-x86_64.tar.gz | A Mac with an Intel chip. |"
-            echo "| mango-$VERSION-linux-x86_64.tar.gz | A Linux PC or server, with the desktop app. |"
-            echo "| mango-$VERSION-linux-aarch64.tar.gz | Linux on ARM, such as a Raspberry Pi: the server, without the desktop app. |"
-            echo "| \`$image:$VERSION\` | The Docker image, for a server. \`$VERSION-full\` can also open a source's own page, for sites that ask for a check. |"
-            echo "| The same with \`-light\` at the end | **Without Java**, and much smaller: Mango runs extensions by itself. New, and a few sources do not work with it. |"
-            echo "| SHA256SUMS | Checksums of the files, to check a download (optional). |"
-            echo
-            echo "Each archive has \`HOW-TO-START.txt\`. Extensions need Java 21 or 25, up to date, except in Docker and in the \`-light\` files."
-            echo
+            cat <<END
+          ## Which Mango should I download?
+
+          There are two: **Normal** and **Light**. They look the same and work the same. The difference is in *extensions*, the add-ons that let Mango read from websites.
+
+          | | Normal | Light |
+          | --- | --- | --- |
+          | **Good for** | Reading from as many websites as possible | Starting quickly, or an older or small computer |
+          | **Do I have to install something else?** | Yes, Java. It is free, and [the guide]($guide#5-java-for-the-normal-mango) shows how | No |
+          | **Websites it can read from** | Almost all | Most. About 3 in 100 do not work yet |
+          | **Your own files** (CBZ, PDF, EPUB...) | Yes | Yes |
+          | **Download** | Large, about $big | Small, about $small |
+
+          - **Not sure?** Take **Normal**. You can change later and keep your library.
+          - **You would rather not install Java?** Take **Light**. It is new, so if a website you read from does not work with it, change to Normal.
+          - **You have Mango already?** Take the kind you have. If its file did not have \`light\` in the name, that is Normal.
+
+          ## Downloads
+
+          | Your computer | Normal | Light |
+          | --- | --- | --- |
+          END
+            row "**Windows** 10 or 11" windows-x86_64.zip
+            row "**Mac** with an Apple chip (M1 or newer)" macos-aarch64.tar.gz
+            row "**Mac** with an Intel chip" macos-x86_64.tar.gz
+            row "**Linux** PC" linux-x86_64.tar.gz
+            row "**Raspberry Pi** and other small ARM boards with Linux (opens in your browser)" linux-aarch64.tar.gz
+            cat <<END
+
+          **Then:** unpack the file, open the folder and start \`mango-desktop\` (on a Raspberry Pi: \`mango\`). [How to start Mango]($guide) goes through it step by step. The same guide is in the folder, as \`HOW-TO-START.txt\`.
+
+          **With Docker, on a server:** nothing else to install with any of these.
+
+          | Image | Take it for |
+          | --- | --- |
+          | \`$image:$VERSION\` | **Normal.** Almost all websites |
+          | \`$image:$VERSION-light\` | **Light.** A small server. Most websites |
+          | \`$image:$VERSION-full\` | **Full.** The largest. Also the websites that first check that you are a person |
+
+          You can ignore \`SHA256SUMS\` and the "Source code" files in the list below.
+
+          END
             echo "## Changes"
             echo
             cat changes.md

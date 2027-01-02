@@ -8,7 +8,7 @@ How Mango is shipped, configured, protected and kept up to date.
 - The extension host's jars in a folder beside it. The images have a trimmed Java to run them; anywhere else the machine's own does (21 or newer, feature 01). The light build has neither: Mango runs extensions itself there (feature 01, "Without Java").
 - Config from a file and environment variables. One data directory: database, extensions, downloads, cache.
 - Docker: multi-stage build, non-root user, health check, one volume.
-  - Three images. The plain one has no way to give a source a web view. `full` adds the libraries Chromium links and `xvfb-run`; the browser itself is downloaded into the volume on first use. `light` leaves out Java.
+  - Three images. The plain one has no way to give a source a web view. `full` adds the libraries Chromium links and `xvfb-run`; the browser itself is downloaded into the volume on first use. `light` leaves out Java. Where readers choose (the release page, `docs/install.md`, the README) the plain build is called Normal and the other Light, and the words stay free of terms such as "runtime" or "web view".
 - Works behind a reverse proxy, including under a sub-path: the UI uses relative addresses, and the proxy strips the prefix.
 
 ## Config as built

@@ -100,7 +100,8 @@ body:
         - Docker, full image (ghcr.io/apixelsnet/mango:full)
         - Docker, light image (ghcr.io/apixelsnet/mango:light)
         - Docker, built from a checkout
-        - Release archive
+        - Downloaded file, Normal
+        - Downloaded file, Light
         - Desktop shell (mango-desktop)
         - Built by hand
         - The hosted demo (mangoreader.org)
