@@ -9,12 +9,12 @@ your computer.
 
 ## 1. Download the right file
 
-### Normal or Light?
+### Standard or Light?
 
 There are two Mangos. They look the same and work the same. The difference is in
 *extensions*, the add-ons that let Mango read from websites.
 
-|                                      | Normal                       | Light                                     |
+|                                      | Standard                     | Light                                     |
 | ------------------------------------ | ---------------------------- | ----------------------------------------- |
 | Good for                             | As many websites as possible | A quick start, an older or small computer |
 | Do I have to install something else? | Yes, Java. Step 5 shows how  | No                                        |
@@ -22,11 +22,11 @@ There are two Mangos. They look the same and work the same. The difference is in
 | Your own files (CBZ, PDF, EPUB...)   | Yes                          | Yes                                       |
 | Size of the download                 | Large                        | Small                                     |
 
-- **Not sure?** Take **Normal**. You can change later and keep your library.
+- **Not sure?** Take **Standard**. You can change later and keep your library.
 - **You would rather not install Java?** Take **Light**. It is new, so if a
-  website you read from does not work with it, change to Normal.
+  website you read from does not work with it, change to Standard.
 - **You have Mango already?** Take the kind you have. If its file did not have
-  `light` in the name, that is Normal.
+  `light` in the name, that is Standard.
 
 ### Which file?
 
@@ -39,7 +39,7 @@ column of the one you chose.
 
 Or pick it from the list under **Assets**. The end of the name says which is which:
 
-| Your computer                              | Normal                 | Light                        |
+| Your computer                              | Standard               | Light                        |
 | ------------------------------------------ | ---------------------- | ---------------------------- |
 | Windows                                    | `windows-x86_64.zip`   | `windows-x86_64-light.zip`   |
 | Mac with an Apple chip (M1, M2, M3, M4...) | `macos-aarch64.tar.gz` | `macos-aarch64-light.tar.gz` |
@@ -162,11 +162,11 @@ https://github.com/apixelsnet/mango#docker
    https://github.com/apixelsnet/mango#your-own-files
 
 
-## 5. Java, for the normal Mango
+## 5. Java, for the Standard Mango
 
 **You took Light?** Skip this step. Go on to "6. Add websites to read from".
 
-The normal Mango needs **Java 21 or 25, up to date**, to read from websites. Java is
+The Standard Mango needs **Java 21 or 25, up to date**, to read from websites. Java is
 a free program that some computers have already. Without it, Mango still opens and
 reads your own files; only websites do not work.
 
@@ -198,7 +198,7 @@ On Linux, your package manager has it, for example
 Mango looks at this too: when your Java is too old, it says so under **Settings**,
 **About**, once an extension has been used.
 
-Would you rather not install Java? Take Light: see "Changing between Normal and
+Would you rather not install Java? Take Light: see "Changing between Standard and
 Light" below.
 
 
@@ -235,15 +235,15 @@ Settings shows when a new version is out. Mango does not update itself:
 Your library, progress and settings are not among the files you replace, so
 they stay.
 
-Take the same kind you have, Normal or Light. The button in Settings, under
+Take the same kind you have, Standard or Light. The button in Settings, under
 **About**, always offers the right one.
 
 
-## Changing between Normal and Light
+## Changing between Standard and Light
 
 You can change at any time. Your library, progress and downloads stay.
 
-**From Normal to Light**
+**From Standard to Light**
 
 1. Quit Mango (tray icon, **Quit**).
 2. Open your Mango folder and delete the folder `host` in it. Only that one.
@@ -252,10 +252,10 @@ You can change at any time. Your library, progress and downloads stay.
 5. Start `mango-desktop` again. Your extensions come back by themselves within a
    few minutes, with their settings.
 
-**From Light to Normal**
+**From Light to Standard**
 
 1. Quit Mango (tray icon, **Quit**).
-2. Download the Normal file as in step 1 and unpack it.
+2. Download the Standard file as in step 1 and unpack it.
 3. Copy everything in it over your Mango folder, replacing the old files.
 4. Make sure you have Java: step 5.
 5. Start `mango-desktop` again. Your extensions come back by themselves. If you
@@ -303,8 +303,8 @@ which needs no Java.
 
 **In Light, a website says "This source needs the web view" or "This needs more
 memory than the extension host has".** It is one of the few that do not work with
-Light yet. Change to Normal to read it. On a Mac, those that need the web view do
-not work with Normal either.
+Light yet. Change to Standard to read it. On a Mac, those that need the web view do
+not work with Standard either.
 
 **Reading on a phone or another computer.** At first only this computer can
 open Mango. The README's Settings section shows how to open it to your home

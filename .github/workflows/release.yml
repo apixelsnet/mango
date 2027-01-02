@@ -389,10 +389,10 @@ jobs:
           size() { local bytes; bytes=$(stat -c %s "dist/$1"); echo "$(((bytes + 1048575) / 1048576)) MB"; }
           link() { local of; of=$(size "$1"); echo "[Download]($at/releases/download/$TAG/$1) ($of)"; }
           row() {
-            local normal light
-            normal=$(link "mango-$VERSION-$2")
+            local standard light
+            standard=$(link "mango-$VERSION-$2")
             light=$(link "mango-$VERSION-${2/./-light.}")
-            echo "| $1 | $normal | $light |"
+            echo "| $1 | $standard | $light |"
           }
           big=$(size "mango-$VERSION-windows-x86_64.zip")
           small=$(size "mango-$VERSION-windows-x86_64-light.zip")
@@ -400,23 +400,23 @@ jobs:
             cat <<END
           ## Which Mango should I download?
 
-          There are two: **Normal** and **Light**. They look the same and work the same. The difference is in *extensions*, the add-ons that let Mango read from websites.
+          There are two: **Standard** and **Light**. They look the same and work the same. The difference is in *extensions*, the add-ons that let Mango read from websites.
 
-          | | Normal | Light |
+          | | Standard | Light |
           | --- | --- | --- |
           | **Good for** | Reading from as many websites as possible | Starting quickly, or an older or small computer |
-          | **Do I have to install something else?** | Yes, Java. It is free, and [the guide]($guide#5-java-for-the-normal-mango) shows how | No |
+          | **Do I have to install something else?** | Yes, Java. It is free, and [the guide]($guide#5-java-for-the-standard-mango) shows how | No |
           | **Websites it can read from** | Almost all | Most. About 3 in 100 do not work yet |
           | **Your own files** (CBZ, PDF, EPUB...) | Yes | Yes |
           | **Download** | Large, about $big | Small, about $small |
 
-          - **Not sure?** Take **Normal**. You can change later and keep your library.
-          - **You would rather not install Java?** Take **Light**. It is new, so if a website you read from does not work with it, change to Normal.
-          - **You have Mango already?** Take the kind you have. If its file did not have \`light\` in the name, that is Normal.
+          - **Not sure?** Take **Standard**. You can change later and keep your library.
+          - **You would rather not install Java?** Take **Light**. It is new, so if a website you read from does not work with it, change to Standard.
+          - **You have Mango already?** Take the kind you have. If its file did not have \`light\` in the name, that is Standard.
 
           ## Downloads
 
-          | Your computer | Normal | Light |
+          | Your computer | Standard | Light |
           | --- | --- | --- |
           END
             row "**Windows** 10 or 11" windows-x86_64.zip
@@ -432,7 +432,7 @@ jobs:
 
           | Image | Take it for |
           | --- | --- |
-          | \`$image:$VERSION\` | **Normal.** Almost all websites |
+          | \`$image:$VERSION\` | **Standard.** Almost all websites |
           | \`$image:$VERSION-light\` | **Light.** A small server. Most websites |
           | \`$image:$VERSION-full\` | **Full.** The largest. Also the websites that first check that you are a person |
 

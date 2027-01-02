@@ -224,20 +224,20 @@ step for Windows, macOS and Linux: which file to download, which one to open,
 and what to do when something goes wrong. Every download carries the same guide
 as `HOW-TO-START.txt`.
 
-### Normal or Light?
+### Standard or Light?
 
 There are two Mangos. They look the same and work the same. The difference is in
 extensions, the add-ons that let Mango read from websites.
 
-| | Normal | Light |
+| | Standard | Light |
 |---|---|---|
 | Good for | As many websites as possible | A quick start, an older or small computer |
 | Something else to install? | Java, which is free. Not with Docker | No |
 | Websites it can read from | Almost all | Most. About 3 in 100 do not work yet |
 | Size | Large | Small |
 
-**Not sure? Take Normal.** You can change later and keep your library:
-[how to change](docs/install.md#changing-between-normal-and-light).
+**Not sure? Take Standard.** You can change later and keep your library:
+[how to change](docs/install.md#changing-between-standard-and-light).
 
 What Light cannot do, and why, is in
 [the notes on it](docs/features/01-extension-host.md#without-java-2027-01-02).
@@ -246,7 +246,7 @@ What Light cannot do, and why, is in
 
 * With Docker: Docker with Compose. Nothing else.
 * Light, without Docker: nothing.
-* Normal, without Docker: Java 21 or 25 on the `PATH`, for extensions. Without
+* Standard, without Docker: Java 21 or 25 on the `PATH`, for extensions. Without
   Java, Mango still reads the local source.
   ```sh
   java -version
@@ -281,12 +281,12 @@ There are three images:
 
 | Image | Size | Take it for |
 |---|---|---|
-| `ghcr.io/apixelsnet/mango` | 429 MB | **Normal.** Almost all websites |
+| `ghcr.io/apixelsnet/mango` | 429 MB | **Standard.** Almost all websites |
 | `ghcr.io/apixelsnet/mango:light` | 129 MB | **Light.** A small server. Most websites |
 | `ghcr.io/apixelsnet/mango:full` | about 680 MB | **Full.** Also the websites that first check that you are a person, or that need a browser |
 
 To change, start another image with the same volume. Your library stays, and your
-extensions are installed again by themselves. From Normal to Light their settings
+extensions are installed again by themselves. From Standard to Light their settings
 come along; the other way you set them again. To build Light or Full from a
 checkout, uncomment its `target` in `docker-compose.yml`.
 
@@ -364,7 +364,7 @@ sources open a web view themselves to read a page the way a browser does. For
 both the extension host downloads a Chromium, once, about 550 MB, into the data
 folder, and runs it without a window while it is in use. That works on
 Windows as it is. On Linux it needs a display, or `xvfb-run` to lend one, and the
-libraries Chromium links: the `full` image has them, the plain image does not,
+libraries Chromium links: the `full` image has them, the Standard one does not,
 and there Mango answers that it has no web view. There is none
 for macOS, nor in Light. `MANGO_WEBVIEW=off` turns it off anywhere. Several small Mangos can
 share the browser of one: see [the web view](docs/features/16-web-view.md).
